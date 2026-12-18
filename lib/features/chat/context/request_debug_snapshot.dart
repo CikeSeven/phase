@@ -53,6 +53,11 @@ abstract final class RequestRedactor {
     r'(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,})',
   );
 
+  static final _inlineSensitivePairPattern = RegExp(
+    r'''(["']?[A-Za-z0-9_.\-]*(?:access_token|refresh_token|id_token|api[_-]?key|apikey|private_key|authorization|credential|password|passwd|secret|cookie|bearer|token)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,}\]]+)''',
+    caseSensitive: false,
+  );
+
   static Map<String, String> redactHeaders(
     Map<String, String> headers, {
     Set<String> secretHeaderNames = const {},
@@ -110,6 +115,7 @@ abstract final class RequestRedactor {
       parentKey: null,
       normalizedSecrets: normalizedSecrets,
       redactedAttachments: normalizedAttachments,
+      inToolResult: false,
     );
     return result is Map<String, dynamic> ? result : const {};
   }
@@ -119,6 +125,7 @@ abstract final class RequestRedactor {
     required String? parentKey,
     required List<String> normalizedSecrets,
     required List<RedactedAttachmentText> redactedAttachments,
+    required bool inToolResult,
   }) {
     if (value == null || value is num || value is bool) return value;
     if (value is String) {
@@ -130,6 +137,13 @@ abstract final class RequestRedactor {
       }
       if (_looksLikeLargeBase64(value)) {
         return '[REDACTED_BINARY:${value.length}B]';
+      }
+      if (inToolResult &&
+          (parentKey == 'content' ||
+              parentKey == 'output' ||
+              parentKey == 'text' ||
+              parentKey == 'result')) {
+        return _redactToolResultString(value, normalizedSecrets);
       }
       var text = value;
       if (redactedAttachments.isNotEmpty &&
@@ -150,10 +164,17 @@ abstract final class RequestRedactor {
             parentKey: parentKey,
             normalizedSecrets: normalizedSecrets,
             redactedAttachments: redactedAttachments,
+            inToolResult: inToolResult,
           ),
       ];
     }
     if (value is Map) {
+      final isToolResultNode =
+          inToolResult ||
+          parentKey == 'functionResponse' ||
+          value['role'] == 'tool' ||
+          value['type'] == 'tool_result' ||
+          value['type'] == 'function_call_output';
       final out = <String, dynamic>{};
       for (final entry in value.entries) {
         final key = entry.key.toString();
@@ -169,6 +190,7 @@ abstract final class RequestRedactor {
             parentKey: key,
             normalizedSecrets: normalizedSecrets,
             redactedAttachments: redactedAttachments,
+            inToolResult: isToolResultNode,
           );
         }
       }
@@ -231,6 +253,7 @@ abstract final class RequestRedactor {
           parentKey: null,
           normalizedSecrets: normalizedSecrets,
           redactedAttachments: const [],
+          inToolResult: false,
         );
         return jsonEncode(redacted);
       } on FormatException {
@@ -245,6 +268,48 @@ abstract final class RequestRedactor {
       if (trimmed.contains(secret)) return '[REDACTED_ARGUMENTS]';
     }
     return _redactStringNormalized(raw, normalizedSecrets);
+  }
+
+  /// 对各协议序列化后的工具回执文本执行结构化脱敏：
+  /// 1. 合法 JSON 对象/数组先解析并递归脱敏全部敏感键与嵌套 JSON；
+  /// 2. 非法/截断 JSON 若含敏感键则整体遮蔽，普通文本按敏感键值对正则遮蔽。
+  static String _redactToolResultString(
+    String raw,
+    List<String> normalizedSecrets,
+  ) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return raw;
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        final redacted = _redactValue(
+          decoded,
+          parentKey: null,
+          normalizedSecrets: normalizedSecrets,
+          redactedAttachments: const [],
+          inToolResult: true,
+        );
+        return jsonEncode(redacted);
+      } on FormatException {
+        // 截断或非法 JSON 回落至下方的安全遮蔽路径。
+      }
+    }
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      final lower = trimmed.toLowerCase();
+      for (final token in _sensitiveHeaderOrKeyTokens) {
+        if (lower.contains(token)) return '[REDACTED_TOOL_OUTPUT]';
+      }
+      for (final secret in normalizedSecrets) {
+        if (trimmed.contains(secret)) return '[REDACTED_TOOL_OUTPUT]';
+      }
+    }
+    var out = raw.replaceAllMapped(
+      _inlineSensitivePairPattern,
+      (m) => '${m.group(1)}"[REDACTED]"',
+    );
+    out = _redactStringNormalized(out, normalizedSecrets);
+    return out;
   }
 
   static String _redactStringNormalized(

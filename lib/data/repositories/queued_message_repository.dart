@@ -217,7 +217,19 @@ class QueuedMessageRepository {
           return (message: messageFromRow(existing), inserted: false);
         }
 
-        // 校验并继承父消息持久分支 ID（禁止将原分支的排队消息与冻结草稿误投到已切换的分支）。
+        // 校验会话当前末尾指针与父消息持久分支 ID（禁止将原分支的排队消息与冻结草稿误投到已切换的分支）。
+        if (verifyBranch) {
+          final convRow =
+              await (_db.select(_db.conversations)
+                    ..where((t) => t.id.equals(queued.conversationId)))
+                  .getSingleOrNull();
+          if (convRow == null) {
+            throw const OperationFailure('会话已不存在');
+          }
+          if (convRow.currentMessageId != parentId) {
+            throw const OperationFailure('当前分支已切换或会话进度已变化，已暂停发送');
+          }
+        }
         var resolvedBranchId = queued.branchId;
         if (parentId != null) {
           final parentRow = await (_db.select(

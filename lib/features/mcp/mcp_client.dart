@@ -366,9 +366,11 @@ abstract class McpClient {
     Map<String, dynamic> arguments,
     RunCancellation cancellation, {
     required Future<void> Function() beforeDispatch,
+    void Function()? onDispatched,
   }) async {
     await beforeDispatch();
     cancellation.throwIfCancelled();
+    onDispatched?.call();
     return request('tools/call', {
       'name': snapshot.source.originalName,
       'arguments': arguments,

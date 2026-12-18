@@ -168,6 +168,7 @@ void main() {
             ConversationsCompanion.insert(
               id: 'conv-1',
               title: '测试会话',
+              currentMessageId: const Value('msg-parent'),
               createdAt: now,
               updatedAt: now,
             ),

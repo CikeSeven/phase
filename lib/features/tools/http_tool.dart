@@ -49,6 +49,9 @@ class HttpRequestTool extends Tool {
   Set<String> get requiredCapabilities => const {'network'};
 
   @override
+  bool get reportsExternalDispatch => true;
+
+  @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
 
   @override
@@ -118,6 +121,7 @@ class HttpRequestTool extends Tool {
     onProgress?.call('正在请求 $method ${uri.host}');
 
     try {
+      context.markExternalActionDispatched?.call();
       final result = await fetch(
         HttpFetchRequest(
           uri: uri,

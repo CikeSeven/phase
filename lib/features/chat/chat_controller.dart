@@ -624,6 +624,7 @@ class ChatController extends _$ChatController {
         operation: operation,
         attachments: attachments,
         uiEvents: uiEvents,
+        expectedConversationId: expectedConversationId ?? activeId,
         expectedBranchId: expectedBranchId,
         onAccepted: onAccepted,
       );
@@ -854,6 +855,7 @@ class ChatController extends _$ChatController {
     required ChatOperation operation,
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
+    String? expectedConversationId,
     String? expectedBranchId,
     void Function()? onAccepted,
     RunCancellation? panelCancellation,
@@ -861,6 +863,13 @@ class ChatController extends _$ChatController {
   }) async {
     final trimmed = text.trim();
     final activeId = ref.read(activeConversationProvider).conversationId;
+    if (expectedConversationId != null && activeId != expectedConversationId) {
+      throw const OperationFailure('会话已切换，请重新发送');
+    }
+    if (operation.conversationId != null &&
+        activeId != operation.conversationId) {
+      throw const OperationFailure('会话已切换，请重新发送');
+    }
     final owner = activeId == null ? null : _conversationOperations[activeId];
     if ((trimmed.isEmpty && attachments.isEmpty && uiEvents.isEmpty) ||
         (owner != null && !identical(owner, operation))) {
@@ -881,7 +890,13 @@ class ChatController extends _$ChatController {
     final assistant = await awaitAssistantContext(ref);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
     final active = ref.read(activeConversationProvider);
-    var conversationId = active.conversationId;
+    final boundConversationId =
+        expectedConversationId ?? operation.conversationId;
+    if (boundConversationId != null &&
+        active.conversationId != boundConversationId) {
+      throw const OperationFailure('会话已切换，请重新发送');
+    }
+    var conversationId = boundConversationId ?? active.conversationId;
     _checkRecoveredConversation(conversationId);
     final existing = conversationId == null
         ? null
@@ -1987,6 +2002,7 @@ class ChatController extends _$ChatController {
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
+    var alreadyConsumed = false;
     try {
       await _sendForConversation(
         conversationId: conversationId,
@@ -2001,8 +2017,17 @@ class ChatController extends _$ChatController {
               ],
         queuedForAtomicConsume: removed.message,
         onAccepted: () => accepted = true,
+        onAlreadyConsumed: () {
+          accepted = true;
+          alreadyConsumed = true;
+        },
       );
-      if (!accepted && ref.mounted) {
+      if (alreadyConsumed && ref.mounted) {
+        _syncMessageQueue(conversationId);
+        if (_canAutoDrainQueue(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        }
+      } else if (!accepted && ref.mounted) {
         _messageQueues.restore(removed.message, index: removed.index);
         if (_busyFor(conversationId)) {
           final promoted = _messageQueues.promoteQueuedToSteer(
@@ -2198,6 +2223,7 @@ class ChatController extends _$ChatController {
     (_inFlightQueuedIds[conversationId] ??= <String>{}).add(next.id);
     _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
+    var alreadyConsumed = false;
     try {
       await _sendForConversation(
         conversationId: conversationId,
@@ -2212,8 +2238,17 @@ class ChatController extends _$ChatController {
               ],
         queuedForAtomicConsume: next,
         onAccepted: () => accepted = true,
+        onAlreadyConsumed: () {
+          accepted = true;
+          alreadyConsumed = true;
+        },
       );
-      if (!accepted && ref.mounted) {
+      if (alreadyConsumed && ref.mounted) {
+        _syncMessageQueue(conversationId);
+        if (_canAutoDrainQueue(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        }
+      } else if (!accepted && ref.mounted) {
         _messageQueues.restore(next, index: 0);
         if (_busyFor(conversationId)) {
           if (next.isSteering) {
@@ -2248,6 +2283,7 @@ class ChatController extends _$ChatController {
     List<UiEventPart> uiEvents = const [],
     QueuedChatMessage? queuedForAtomicConsume,
     void Function()? onAccepted,
+    void Function()? onAlreadyConsumed,
   }) async {
     _checkPermissionSave();
     final trimmed = text.trim();
@@ -2323,6 +2359,8 @@ class ChatController extends _$ChatController {
           parts: parts,
         );
         if (!consumed.inserted) {
+          operation.markOperationCompleted();
+          onAlreadyConsumed?.call();
           return;
         }
         userMessage = consumed.message;

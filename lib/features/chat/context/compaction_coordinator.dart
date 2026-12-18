@@ -86,6 +86,7 @@ class CompactionCoordinator {
     bool force = false,
     bool measureOnly = false,
     bool allowInvalidBudget = false,
+    bool isTemporarySession = false,
     AssembledSystemPrompt? assembledPrompt,
     SummaryModelTarget? summaryTarget,
     String? summaryUnavailableNotice,
@@ -405,7 +406,9 @@ class CompactionCoordinator {
                 : ModelRequestPurpose.contextSummary,
             summaryId: candidate.id,
             summaryJobId: jobId,
-            contextSnapshot: summaryMeasurement.toSnapshot(),
+            contextSnapshot: isTemporarySession
+                ? const {}
+                : summaryMeasurement.toSnapshot(),
             createdAt: DateTime.now(),
           ),
         );

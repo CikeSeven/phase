@@ -111,12 +111,53 @@ class ToolSearchTool extends Tool {
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.allow;
 
+  static String? _optionalTrimmedString(
+    Map<String, dynamic> arguments,
+    String key,
+  ) {
+    final value = arguments[key];
+    return value is String ? value.trim() : null;
+  }
+
+  @override
+  String? validateArguments(Map<String, dynamic> arguments) {
+    for (final key in const [
+      'query',
+      'category',
+      'tool',
+      'server',
+      'propertyPath',
+    ]) {
+      final raw = arguments[key];
+      if (raw != null && raw is! String) {
+        return '参数「$key」必须为字符串';
+      }
+    }
+    final rawLimit = arguments['limit'];
+    if (rawLimit != null) {
+      if (rawLimit is! int) return '参数「limit」必须为整数';
+      if (rawLimit < 1) return '参数「limit」必须大于等于 1';
+    }
+    final rawOffset = arguments['offset'];
+    if (rawOffset != null) {
+      if (rawOffset is! int) return '参数「offset」必须为整数';
+      if (rawOffset < 0) return '参数「offset」不能为负数';
+    }
+    for (final key in const ['includeSchema', 'activate']) {
+      final raw = arguments[key];
+      if (raw != null && raw is! bool) {
+        return '参数「$key」必须为布尔值';
+      }
+    }
+    return null;
+  }
+
   @override
   String describeAction(Map<String, dynamic> arguments) {
-    final exactTool = (arguments['tool'] as String?)?.trim();
-    final query = (arguments['query'] as String?)?.trim();
-    final server = (arguments['server'] as String?)?.trim();
-    final category = (arguments['category'] as String?)?.trim();
+    final exactTool = _optionalTrimmedString(arguments, 'tool');
+    final query = _optionalTrimmedString(arguments, 'query');
+    final server = _optionalTrimmedString(arguments, 'server');
+    final category = _optionalTrimmedString(arguments, 'category');
     if (exactTool != null && exactTool.isNotEmpty) return '查看工具：$exactTool';
     if (query != null && query.isNotEmpty) return '发现工具：$query';
     if (server != null && server.isNotEmpty) return '检索服务「$server」的工具';
@@ -136,22 +177,25 @@ class ToolSearchTool extends Tool {
   }) async {
     cancellation.throwIfCancelled();
 
-    final query = ((arguments['query'] as String?) ?? '').trim();
-    final rawCategory = ((arguments['category'] as String?) ?? 'all')
-        .trim()
+    final query = _optionalTrimmedString(arguments, 'query') ?? '';
+    final rawCategory = (_optionalTrimmedString(arguments, 'category') ?? 'all')
         .toLowerCase();
     final category = const {'all', 'builtin', 'mcp'}.contains(rawCategory)
         ? rawCategory
         : 'all';
-    final exactTool = (arguments['tool'] as String?)?.trim();
-    final serverFilter = (arguments['server'] as String?)?.trim();
+    final exactTool = _optionalTrimmedString(arguments, 'tool');
+    final serverFilter = _optionalTrimmedString(arguments, 'server');
     final limit =
-        ((arguments['limit'] as num?)?.toInt() ??
+        ((arguments['limit'] is num
+                    ? (arguments['limit'] as num).toInt()
+                    : null) ??
                 ToolCatalogSearchEngine.defaultLimit)
             .clamp(1, ToolCatalogSearchEngine.maxLimit);
-    final offset = (arguments['offset'] as num?)?.toInt() ?? 0;
+    final offset = arguments['offset'] is num
+        ? (arguments['offset'] as num).toInt()
+        : 0;
     final includeSchema = arguments['includeSchema'] == true;
-    final propertyPath = (arguments['propertyPath'] as String?)?.trim();
+    final propertyPath = _optionalTrimmedString(arguments, 'propertyPath');
     final explicitActivate = arguments['activate'] is bool
         ? arguments['activate'] as bool
         : null;

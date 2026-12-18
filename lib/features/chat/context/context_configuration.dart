@@ -299,6 +299,7 @@ class PreparedContext {
     this.reloadRequest,
     this.authorizationFingerprint,
     this.assistantId,
+    this.isTemporarySession = false,
     this.assembledPrompt,
     this.personalizationDiagnostics,
   });
@@ -320,6 +321,7 @@ class PreparedContext {
   reloadRequest;
   final String? authorizationFingerprint;
   final String? assistantId;
+  final bool isTemporarySession;
 
   /// 只读预览阶段装配的稳定系统提示词与模块追踪，供 `previewNextTurn` 复用。
   final AssembledSystemPrompt? assembledPrompt;

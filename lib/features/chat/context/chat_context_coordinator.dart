@@ -615,6 +615,7 @@ class ChatContextCoordinator {
       configuration: configuration,
       protectedIds: protectedIds,
       authorizationFingerprint: assembled.policy?.authorizationFingerprint,
+      isTemporarySession: thread.conversation.isTemporary,
       assembledPrompt: assembled.assembledPrompt,
       personalizationDiagnostics: assembled.diagnostics,
       reloadMessages: () async {
@@ -705,6 +706,7 @@ class ChatContextCoordinator {
     force: !measureOnly,
     measureOnly: measureOnly,
     allowInvalidBudget: allowInvalidBudget,
+    isTemporarySession: prepared.isTemporarySession,
     assembledPrompt: prepared.assembledPrompt,
     summaryTarget: summaryTarget,
     summaryUnavailableNotice: summaryUnavailableNotice,
@@ -855,6 +857,7 @@ class ChatContextCoordinator {
                   policy: prepared.configuration.contextPolicy,
                   force: false,
                   measureOnly: true,
+                  isTemporarySession: prepared.isTemporarySession,
                 );
             return rebuilt.withPersonalizationDiagnostics(
               rebuilt.personalizationDiagnostics,
@@ -937,6 +940,7 @@ class ChatContextCoordinator {
             branchHeadId: thread!.currentMessageId!,
             profile: selection.profile,
             provider: provider,
+            isTemporarySession: thread.conversation.isTemporary,
             request: buildRunRequest(
               assembled.systemPrompt,
               assembled.messages,
@@ -1049,6 +1053,8 @@ class ChatContextCoordinator {
                 policy: config.contextPolicy,
                 force: false,
                 measureOnly: true,
+                isTemporarySession:
+                    (latestThread ?? thread).conversation.isTemporary,
                 assembledPrompt: refreshed.assembledPrompt,
               );
           final measurement = rebuilt.measurement;

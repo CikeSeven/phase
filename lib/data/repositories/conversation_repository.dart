@@ -779,9 +779,15 @@ class ConversationRepository {
                 createdAt: b.createdAt,
               ),
           ]);
-          final forkActiveBranchId = selectedMessages.isEmpty
+          final selectedTailBranchId = selectedMessages.isEmpty
               ? kRootBranchId
               : selectedMessages.last.branchId;
+          final activeChain = sourceLineage.ancestorChain(
+            source.activeBranchId,
+          );
+          final forkActiveBranchId = activeChain.contains(selectedTailBranchId)
+              ? source.activeBranchId
+              : selectedTailBranchId;
           final forkAncestorChain = sourceLineage.ancestorChain(
             forkActiveBranchId,
           );

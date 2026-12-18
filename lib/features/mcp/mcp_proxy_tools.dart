@@ -72,11 +72,44 @@ class McpSearchTool extends Tool {
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.allow;
 
+  static String? _optionalTrimmedString(
+    Map<String, dynamic> arguments,
+    String key,
+  ) {
+    final value = arguments[key];
+    return value is String ? value.trim() : null;
+  }
+
+  @override
+  String? validateArguments(Map<String, dynamic> arguments) {
+    for (final key in const ['query', 'tool', 'server', 'propertyPath']) {
+      final raw = arguments[key];
+      if (raw != null && raw is! String) {
+        return '参数「$key」必须为字符串';
+      }
+    }
+    final rawLimit = arguments['limit'];
+    if (rawLimit != null) {
+      if (rawLimit is! int) return '参数「limit」必须为整数';
+      if (rawLimit < 1) return '参数「limit」必须大于等于 1';
+    }
+    final rawOffset = arguments['offset'];
+    if (rawOffset != null) {
+      if (rawOffset is! int) return '参数「offset」必须为整数';
+      if (rawOffset < 0) return '参数「offset」不能为负数';
+    }
+    final rawIncludeSchema = arguments['includeSchema'];
+    if (rawIncludeSchema != null && rawIncludeSchema is! bool) {
+      return '参数「includeSchema」必须为布尔值';
+    }
+    return null;
+  }
+
   @override
   String describeAction(Map<String, dynamic> arguments) {
-    final tool = (arguments['tool'] as String?)?.trim();
-    final query = (arguments['query'] as String?)?.trim();
-    final server = (arguments['server'] as String?)?.trim();
+    final tool = _optionalTrimmedString(arguments, 'tool');
+    final query = _optionalTrimmedString(arguments, 'query');
+    final server = _optionalTrimmedString(arguments, 'server');
     if (tool != null && tool.isNotEmpty) return '查看 MCP 工具：$tool';
     if (query != null && query.isNotEmpty) return '搜索 MCP 工具：$query';
     if (server != null && server.isNotEmpty) return '列出 MCP 服务「$server」的工具';
@@ -91,16 +124,20 @@ class McpSearchTool extends Tool {
     ToolProgress? onProgress,
   }) async {
     cancellation.throwIfCancelled();
-    final query = ((arguments['query'] as String?) ?? '').trim();
-    final exactTool = (arguments['tool'] as String?)?.trim();
-    final serverFilter = (arguments['server'] as String?)?.trim();
+    final query = _optionalTrimmedString(arguments, 'query') ?? '';
+    final exactTool = _optionalTrimmedString(arguments, 'tool');
+    final serverFilter = _optionalTrimmedString(arguments, 'server');
     final limit =
-        ((arguments['limit'] as num?)?.toInt() ??
+        ((arguments['limit'] is num
+                    ? (arguments['limit'] as num).toInt()
+                    : null) ??
                 ToolCatalogSearchEngine.defaultLimit)
             .clamp(1, ToolCatalogSearchEngine.maxLimit);
-    final offset = ((arguments['offset'] as num?)?.toInt() ?? 0);
+    final offset = arguments['offset'] is num
+        ? (arguments['offset'] as num).toInt()
+        : 0;
     final includeSchema = arguments['includeSchema'] == true;
-    final propertyPath = (arguments['propertyPath'] as String?)?.trim();
+    final propertyPath = _optionalTrimmedString(arguments, 'propertyPath');
 
     final sortedEntries = [...runtime.activeEntries]
       ..sort((a, b) => a.profile.id.compareTo(b.profile.id));
@@ -225,6 +262,9 @@ class McpCallTool extends Tool {
 
   @override
   Set<String> get requiredCapabilities => const {'network'};
+
+  @override
+  bool get reportsExternalDispatch => true;
 
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;

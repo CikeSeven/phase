@@ -421,6 +421,7 @@ class McpRunRuntime {
       snapshot,
       arguments,
       cancellation,
+      onDispatched: context.markExternalActionDispatched,
       beforeDispatch: () async {
         await checkAvailable(snapshot);
         final policy = await currentPolicy(snapshot);

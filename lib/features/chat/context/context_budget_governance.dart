@@ -574,7 +574,8 @@ abstract final class ContextBudgetGovernance {
   ) {
     return [
       for (final msg in messages)
-        if (msg.isDynamicContext)
+        if (msg.isDynamicContext &&
+            !msg.runtimeContextSections.contains('memory_delta'))
           ResolvedMessage(
             role: msg.role,
             parts: [

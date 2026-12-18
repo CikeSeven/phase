@@ -534,6 +534,7 @@ class ToolExecutor {
     );
     await toolCalls.markExecuting(record.id);
 
+    var externalActionDispatched = false;
     final context = ToolContext(
       conversationId: request.conversationId,
       runId: request.runId,
@@ -545,6 +546,7 @@ class ToolExecutor {
       confirmed: grant != null,
       permissionGrant: grant,
       remainingContextBudgetBytes: request.remainingContextBudgetBytes,
+      markExternalActionDispatched: () => externalActionDispatched = true,
       checkPermission: () async {
         cancellation.throwIfCancelled();
         final (latest, revision) = await _permissionFor(
@@ -573,14 +575,15 @@ class ToolExecutor {
 
     ToolOutcome outcome;
     var acceptingProgress = true;
-    var dispatchedToTool = false;
     try {
       try {
         cancellation.throwIfCancelled();
         onExecuting?.call(tool, arguments, record.id);
         cancellation.throwIfCancelled();
         await context.checkPermission?.call();
-        dispatchedToTool = true;
+        if (!tool.reportsExternalDispatch) {
+          externalActionDispatched = true;
+        }
         outcome = await tool.execute(
           arguments,
           context,
@@ -620,7 +623,7 @@ class ToolExecutor {
 
     final uncertainCancelled =
         outcome.cancelled &&
-        dispatchedToTool &&
+        externalActionDispatched &&
         ToolCallRecord.isIrreversibleExternalTool(
           tool.name,
           arguments,
