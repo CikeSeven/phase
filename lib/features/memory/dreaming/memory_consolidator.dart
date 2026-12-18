@@ -28,12 +28,14 @@ import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
+import '../../../data/repositories/agent_context_repository.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/memory_consolidation_repository.dart';
 import '../../../data/repositories/memory_governance.dart';
 import '../../../data/repositories/memory_repository.dart';
+import '../../../data/repositories/memory_summary_resolver.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
@@ -42,6 +44,7 @@ import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../../tools/memory_history_redaction.dart';
 import '../memory_embedding_service.dart';
+import 'consolidation_heuristics.dart';
 
 /// 异步增量记忆整理执行结果摘要。
 class ConsolidationRunSummary {
@@ -80,10 +83,12 @@ class MemoryConsolidator {
     required this.keys,
     required this.buildProvider,
     this.runs,
+    this.contextSummaries,
     this.credentials,
     this.settings,
     this.loadModelCatalog,
     this.embeddingService,
+    this.clock = DateTime.now,
   });
 
   final ConversationRepository conversations;
@@ -93,6 +98,7 @@ class MemoryConsolidator {
   final MemoryConsolidationRepository consolidation;
   final ModelRequestRepository requests;
   final AgentRunRepository? runs;
+  final AgentContextRepository? contextSummaries;
   final ProviderProfileRepository profiles;
   final SecureKeyStorage keys;
   final ProviderCredentialResolver? credentials;
@@ -100,22 +106,28 @@ class MemoryConsolidator {
   final Future<ModelCatalog> Function()? loadModelCatalog;
   final MemoryEmbeddingService? embeddingService;
   final AiProvider Function(ProviderProfile, String) buildProvider;
+  final DateTime Function() clock;
 
   AgentRunRepository get _runRepo =>
       runs ?? AgentRunRepository(consolidation.db);
+
+  AgentContextRepository get _summaryRepo =>
+      contextSummaries ?? AgentContextRepository(consolidation.db);
 
   static const int maxInitialScanMessages = 40;
   static const int maxBatchMessages = 40;
   static const int maxConsecutiveFailures = 3;
   static const Duration initialFailureBackoff = Duration(minutes: 2);
 
-  /// 计算同一批次连续失败后的指数退避窗口（1 次 2 分钟，2 次 8 分钟，上限 60 分钟）。
+  /// 计算同一检查点批次连续失败后的冷却窗口（1 次 2 分钟，2 次 8 分钟，3 次 30 分钟，≥4 次 60 分钟；永不永久拉黑）。
   static Duration failureBackoffForAttempts(int consecutiveFailures) {
     if (consecutiveFailures <= 0) return Duration.zero;
-    final minutes =
-        initialFailureBackoff.inMinutes *
-        (1 << ((consecutiveFailures - 1) * 2).clamp(0, 6));
-    return Duration(minutes: math.min(60, minutes));
+    return switch (consecutiveFailures) {
+      1 => initialFailureBackoff,
+      2 => const Duration(minutes: 8),
+      3 => const Duration(minutes: 30),
+      _ => const Duration(minutes: 60),
+    };
   }
 
   static const _systemPrompt =
@@ -134,12 +146,17 @@ class MemoryConsolidator {
       '如无需要保存或更新的内容，返回 {"operations":[]}。';
 
   /// 检查指定会话是否有足够的新增有效消息并按幂等键入队；不扫描临时会话、临时消息或未授权会话。
+  ///
+  /// 重试冷却与批次幂等去重分离：满批（40 条）连续失败 3 次后仍允许冷却到期后自动重试或手动恢复，
+  /// 避免第 41 条消息无法改变首批哈希导致的永久停摆。
   Future<MemoryConsolidationJob?> enqueueConversationIfEligible(
     String conversationId, {
     bool ignoreThreshold = false,
     bool? respectBackoff,
+    bool clearFailureCooldown = false,
     DateTime? now,
   }) async {
+    final current = now ?? clock();
     final global = await personalization.load();
     if (!global.personalizationEnabled ||
         !global.memoryEnabled ||
@@ -168,12 +185,23 @@ class MemoryConsolidator {
       return null;
     }
 
+    var scheduleState = await consolidation.getScheduleState(conversationId);
+    if (clearFailureCooldown && scheduleState != null) {
+      await consolidation.clearBatchFailure(conversationId, now: current);
+      scheduleState = await consolidation.getScheduleState(conversationId);
+    }
     final checkpoint = await consolidation.getCheckpoint(conversationId);
+
     final incremental = _selectIncrementalMessages(
       thread.branch,
       checkpoint: checkpoint,
     );
-    if (incremental.isEmpty) return null;
+    if (incremental.isEmpty) {
+      if (scheduleState != null && scheduleState.hasPendingWork) {
+        await consolidation.clearPendingState(conversationId, now: current);
+      }
+      return null;
+    }
     if (!ignoreThreshold &&
         incremental.length < global.dreaming.messageThreshold) {
       return null;
@@ -183,28 +211,42 @@ class MemoryConsolidator {
     final batch = incremental.length <= maxBatchMessages
         ? incremental
         : incremental.sublist(0, maxBatchMessages);
-    final messageIds = [for (final m in batch) m.id];
     final versionHash = _messagesVersionHash(batch);
 
-    // 同一增量批次连续失败达上限后暂停入队（直至新消息改变 sourceVersionHash）；未达上限时按指数退避冷却。
-    final failureState = await consolidation.getBatchFailureBackoff(
-      conversationId,
-      versionHash,
-    );
-    if (failureState.count >= maxConsecutiveFailures) {
+    // 跳过明显无新增信息的纯寒暄/确认词批次：直接推进检查点，零模型调用。
+    if (ConsolidationHeuristics.isTrivialIncrementalBatch(batch)) {
+      final remainingAfterBatch = incremental.length - batch.length;
+      await _advanceCheckpoint(
+        conversationId: conversationId,
+        messages: batch,
+        versionHash: versionHash,
+        hasMoreBacklog: remainingAfterBatch > 0,
+        latestPendingMessageId: remainingAfterBatch > 0
+            ? incremental.last.id
+            : null,
+        remainingPendingCount: remainingAfterBatch,
+        now: current,
+      );
+      if (remainingAfterBatch > 0) {
+        return enqueueConversationIfEligible(
+          conversationId,
+          ignoreThreshold: ignoreThreshold,
+          respectBackoff: respectBackoff,
+          now: current,
+        );
+      }
       return null;
     }
+
+    // 重试时机仅受检查点冷却时间控制（与批次幂等去重解耦）；冷却到期后或手动恢复均可再次入队。
     final enforceBackoff = respectBackoff ?? !ignoreThreshold;
     if (enforceBackoff &&
-        failureState.count > 0 &&
-        failureState.lastFailedAt != null) {
-      final current = now ?? DateTime.now();
-      final backoff = failureBackoffForAttempts(failureState.count);
-      if (current.difference(failureState.lastFailedAt!) < backoff) {
-        return null;
-      }
+        scheduleState != null &&
+        scheduleState.isInRetryCooldown(current)) {
+      return null;
     }
 
+    final messageIds = [for (final m in batch) m.id];
     final idempotencyKey = sha256
         .convert(
           utf8.encode(
@@ -224,10 +266,92 @@ class MemoryConsolidator {
       messageIds: messageIds,
       sourceVersionHash: versionHash,
       status: ConsolidationJobStatus.queued,
-      createdAt: now ?? DateTime.now(),
+      createdAt: current,
     );
     final result = await consolidation.enqueueIfAbsent(job);
     return result.job;
+  }
+
+  /// 判断指定会话是否存在检查点之后的待整理增量消息（纯只读）。
+  Future<({bool hasIncremental, int count, String? latestMessageId})>
+  inspectPendingIncremental(String conversationId) async {
+    final thread = await conversations.getThread(conversationId);
+    if (thread == null || thread.conversation.isTemporary) {
+      return (hasIncremental: false, count: 0, latestMessageId: null);
+    }
+    final checkpoint = await consolidation.getCheckpoint(conversationId);
+    final incremental = _selectIncrementalMessages(
+      thread.branch,
+      checkpoint: checkpoint,
+    );
+    return (
+      hasIncremental: incremental.isNotEmpty,
+      count: incremental.length,
+      latestMessageId: incremental.isEmpty ? null : incremental.last.id,
+    );
+  }
+
+  /// 手动恢复因故障冷却或积压暂停的会话：清除冷却锁并按序逐批消化完积压。
+  Future<ConsolidationRunSummary> retryFailedConversation(
+    String conversationId, {
+    int maxBatches = 8,
+    DateTime? now,
+  }) async {
+    final current = now ?? clock();
+    await consolidation.clearBatchFailure(conversationId, now: current);
+
+    var processed = 0;
+    var committed = 0;
+    var awaiting = 0;
+    var failed = 0;
+    for (var i = 0; i < maxBatches; i++) {
+      final job = await enqueueConversationIfEligible(
+        conversationId,
+        ignoreThreshold: true,
+        respectBackoff: false,
+        now: current,
+      );
+      if (job == null) break;
+      final outcome = await runJob(job.id);
+      if (outcome == null) break;
+      processed++;
+      switch (outcome.status) {
+        case ConsolidationJobStatus.completed:
+          committed += outcome.candidateOps
+              .where((op) => op.approved == true)
+              .length;
+        case ConsolidationJobStatus.awaitingApproval:
+          awaiting += outcome.pendingOps.length;
+        case ConsolidationJobStatus.failed:
+        case ConsolidationJobStatus.cancelled:
+        case ConsolidationJobStatus.rejected:
+          failed++;
+          // 失败不越过检查点，停止继续推进后续积压，等待下次冷却到期或再次手动恢复。
+          return ConsolidationRunSummary(
+            processedJobs: processed,
+            committedOps: committed,
+            awaitingApprovalOps: awaiting,
+            skippedOrFailedJobs: failed,
+            message: outcome.errorMessage ?? '整理仍未成功，已保留检查点等待重试',
+          );
+        default:
+          break;
+      }
+    }
+    final msg = awaiting > 0
+        ? '已恢复整理，生成 $awaiting 条待审批记忆建议'
+        : committed > 0
+        ? '已恢复整理，写入 $committed 条记忆'
+        : processed > 0
+        ? '已按序处理完积压增量'
+        : '当前会话暂无待处理积压';
+    return ConsolidationRunSummary(
+      processedJobs: processed,
+      committedOps: committed,
+      awaitingApprovalOps: awaiting,
+      skippedOrFailedJobs: failed,
+      message: msg,
+    );
   }
 
   /// 执行队列中等待处理的整理任务（最多处理 [maxJobs] 条）。
@@ -257,8 +381,33 @@ class MemoryConsolidator {
           committed += outcome.candidateOps
               .where((op) => op.approved == true)
               .length;
+          // 检查点推进后若仍有剩余积压，立即排入下一批以按序消化完 40/41/80 条积压。
+          final cp = await consolidation.getCheckpoint(outcome.conversationId);
+          if (cp != null &&
+              cp.pendingLastMessageId != null &&
+              cp.dueAt != null &&
+              !cp.dueAt!.isAfter(clock())) {
+            await enqueueConversationIfEligible(
+              outcome.conversationId,
+              ignoreThreshold: true,
+              respectBackoff: true,
+              now: clock(),
+            );
+          }
         case ConsolidationJobStatus.awaitingApproval:
           awaiting += outcome.pendingOps.length;
+          final cp = await consolidation.getCheckpoint(outcome.conversationId);
+          if (cp != null &&
+              cp.pendingLastMessageId != null &&
+              cp.dueAt != null &&
+              !cp.dueAt!.isAfter(clock())) {
+            await enqueueConversationIfEligible(
+              outcome.conversationId,
+              ignoreThreshold: true,
+              respectBackoff: true,
+              now: clock(),
+            );
+          }
         case ConsolidationJobStatus.failed:
         case ConsolidationJobStatus.cancelled:
         case ConsolidationJobStatus.rejected:
@@ -286,7 +435,7 @@ class MemoryConsolidator {
 
   /// 执行单条持久化整理任务（含原子领取、全链路权限复核、跨服务商检查、费用保护、候选校验与事务提交）。
   Future<MemoryConsolidationJob?> runJob(String jobId) async {
-    final startedAt = DateTime.now();
+    final startedAt = clock();
     final claimed = await consolidation.claimQueuedJob(
       jobId,
       startedAt: startedAt,
@@ -306,6 +455,41 @@ class MemoryConsolidator {
       );
       if (owned) return next;
       return consolidation.getJob(job.id);
+    }
+
+    Future<void> recordFailureCooldown({
+      required String batchHash,
+      required String? reason,
+    }) async {
+      final nowTime = clock();
+      final existing = await consolidation.getScheduleState(job.conversationId);
+      final nextAttempts =
+          existing != null && existing.failedBatchHash == batchHash
+          ? existing.consecutiveFailures + 1
+          : 1;
+      await consolidation.recordBatchFailure(
+        conversationId: job.conversationId,
+        batchHash: batchHash,
+        now: nowTime,
+        cooldown: failureBackoffForAttempts(nextAttempts),
+        reason: reason,
+      );
+    }
+
+    Future<void> deferDueToQuotaLimit() async {
+      final nowTime = clock();
+      final nextDayStart = DateTime(
+        nowTime.year,
+        nowTime.month,
+        nowTime.day + 1,
+        0,
+        5,
+      );
+      await consolidation.rescheduleDueAt(
+        job.conversationId,
+        dueAt: nextDayStart,
+        now: nowTime,
+      );
     }
 
     final GlobalPersonalizationSettings global;
@@ -344,22 +528,58 @@ class MemoryConsolidator {
       if (validMessages.isEmpty) {
         final done = job.copyWith(
           status: ConsolidationJobStatus.completed,
-          finishedAt: DateTime.now(),
+          finishedAt: clock(),
         );
+        await consolidation.clearPendingState(job.conversationId, now: clock());
         return await finishIfOwned(done);
       }
       effectiveVersionHash = _messagesVersionHash(validMessages);
 
-      // 每日费用/Token 上限检查。
+      // 纯寒暄/确认词批次跳过模型调用并推进检查点。
+      if (ConsolidationHeuristics.isTrivialIncrementalBatch(validMessages)) {
+        final allRemaining = _selectIncrementalMessages(
+          thread.branch,
+          checkpoint: latestCheckpoint,
+        );
+        final remainingCount = math.max(
+          0,
+          allRemaining.length - validMessages.length,
+        );
+        final done = job.copyWith(
+          messageIds: [for (final m in validMessages) m.id],
+          sourceVersionHash: effectiveVersionHash,
+          status: ConsolidationJobStatus.completed,
+          candidateOps: const [],
+          finishedAt: clock(),
+        );
+        final settled = await finishIfOwned(done);
+        if (settled?.status == ConsolidationJobStatus.completed) {
+          await _advanceCheckpoint(
+            conversationId: job.conversationId,
+            messages: validMessages,
+            versionHash: effectiveVersionHash,
+            hasMoreBacklog: remainingCount > 0,
+            latestPendingMessageId: remainingCount > 0
+                ? allRemaining.last.id
+                : null,
+            remainingPendingCount: remainingCount,
+            now: clock(),
+          );
+        }
+        return settled;
+      }
+
+      // 每日费用/Token 上限检查：超限延期而非永久卡死。
       final stats = await consolidation.loadStats();
       if (global.dreaming.dailyCostLimitUsd > 0 &&
           stats.todayEstimatedCostUsd >= global.dreaming.dailyCostLimitUsd) {
         final blocked = job.copyWith(
           status: ConsolidationJobStatus.failed,
           errorMessage:
-              '已达到今日自动整理费用上限（\$${global.dreaming.dailyCostLimitUsd.toStringAsFixed(2)}）',
-          finishedAt: DateTime.now(),
+              '已达到今日自动整理费用上限（\$${global.dreaming.dailyCostLimitUsd.toStringAsFixed(2)}），已顺延',
+          finishedAt: clock(),
         );
+        await deferDueToQuotaLimit();
         return await finishIfOwned(blocked);
       }
       if (global.dreaming.dailyTokenLimit > 0 &&
@@ -367,9 +587,10 @@ class MemoryConsolidator {
         final blocked = job.copyWith(
           status: ConsolidationJobStatus.failed,
           errorMessage:
-              '已达到今日自动整理 Token 上限（${global.dreaming.dailyTokenLimit}）',
-          finishedAt: DateTime.now(),
+              '已达到今日自动整理 Token 上限（${global.dreaming.dailyTokenLimit}），已顺延',
+          finishedAt: clock(),
         );
+        await deferDueToQuotaLimit();
         return await finishIfOwned(blocked);
       }
 
@@ -384,7 +605,11 @@ class MemoryConsolidator {
         final failedJob = job.copyWith(
           status: ConsolidationJobStatus.failed,
           errorMessage: resolvedModel.error,
-          finishedAt: DateTime.now(),
+          finishedAt: clock(),
+        );
+        await recordFailureCooldown(
+          batchHash: effectiveVersionHash,
+          reason: resolvedModel.error,
         );
         return await finishIfOwned(failedJob);
       }
@@ -534,6 +759,17 @@ class MemoryConsolidator {
         assistantId: job.assistantId,
         projectId: job.projectId,
       );
+      final convContextSummaries = await _summaryRepo.list(job.conversationId);
+      final suppressions = await memories.listSuppressions();
+      final compactionReuse =
+          ConsolidationHeuristics.selectCompactionSummaryForIncremental(
+            summaries: convContextSummaries,
+            branch: preSendThread.branch,
+            incremental: preSendValid,
+            suppressions: suppressions,
+            assistantId: job.assistantId,
+            projectId: job.projectId,
+          );
 
       promptPayload = _buildConsolidationUserPrompt(
         messages: preSendValid,
@@ -542,6 +778,7 @@ class MemoryConsolidator {
         policy: preSendPolicy,
         assistantId: job.assistantId,
         projectId: job.projectId,
+        compactionReuse: compactionReuse,
       );
       final targetModelConfig = targetProfile.models
           .where((m) => m.id == targetModelId)
@@ -651,7 +888,11 @@ class MemoryConsolidator {
           errorMessage: unexpectedToolCall
               ? '整理模型返回了非预期的工具调用，未能生成记忆建议'
               : '整理模型输出未正常结束，稍后将重试',
-          finishedAt: DateTime.now(),
+          finishedAt: clock(),
+        );
+        await recordFailureCooldown(
+          batchHash: effectiveVersionHash,
+          reason: incompleteJob.errorMessage,
         );
         return await finishIfOwned(incompleteJob);
       }
@@ -729,7 +970,11 @@ class MemoryConsolidator {
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
           errorMessage: parsed.error ?? '整理模型返回内容格式无效或被截断，稍后将重试',
-          finishedAt: DateTime.now(),
+          finishedAt: clock(),
+        );
+        await recordFailureCooldown(
+          batchHash: effectiveVersionHash,
+          reason: invalidJob.errorMessage,
         );
         return await finishIfOwned(invalidJob);
       }
@@ -743,6 +988,22 @@ class MemoryConsolidator {
 
       // 后台自动提交严格遵循独立的 backgroundUpdateMode（与主会话 memoryWriteApproval 解耦）。
       final canAutoCommit = livePolicy.canAutoCommitBackground;
+
+      // 计算本批成功推进检查点后，当前活跃分支上是否仍有未处理积压消息。
+      final postBranchIncremental = _selectIncrementalMessages(
+        postCheck.thread!.branch,
+        checkpoint: postCheckpoint,
+      );
+      final processedIdSet = processedMessageIds.toSet();
+      final remainingAfterCommit = [
+        for (final m in postBranchIncremental)
+          if (!processedIdSet.contains(m.id)) m,
+      ];
+      final hasMoreBacklog = remainingAfterCommit.isNotEmpty;
+      final latestPendingId = hasMoreBacklog
+          ? remainingAfterCommit.last.id
+          : null;
+      final remainingPendingCount = remainingAfterCommit.length;
 
       try {
         final entriesToEmbed = <MemoryEntry>[];
@@ -759,6 +1020,7 @@ class MemoryConsolidator {
           }
 
           if (validatedOps.isEmpty) {
+            final nowTime = clock();
             final completed = job.copyWith(
               messageIds: processedMessageIds,
               sourceVersionHash: effectiveVersionHash,
@@ -767,7 +1029,7 @@ class MemoryConsolidator {
               usage: effectiveQuotaUsage,
               latencyMs: latencyMs,
               estimatedCostUsd: estimatedCost,
-              finishedAt: DateTime.now(),
+              finishedAt: nowTime,
             );
             final updated = await consolidation.updateRunningJobIfOwned(
               completed,
@@ -778,6 +1040,10 @@ class MemoryConsolidator {
               conversationId: job.conversationId,
               messages: postValidMessages,
               versionHash: effectiveVersionHash,
+              hasMoreBacklog: hasMoreBacklog,
+              latestPendingMessageId: latestPendingId,
+              remainingPendingCount: remainingPendingCount,
+              now: nowTime,
             );
             return completed;
           }
@@ -801,6 +1067,10 @@ class MemoryConsolidator {
               conversationId: job.conversationId,
               messages: postValidMessages,
               versionHash: effectiveVersionHash,
+              hasMoreBacklog: hasMoreBacklog,
+              latestPendingMessageId: latestPendingId,
+              remainingPendingCount: remainingPendingCount,
+              now: clock(),
             );
             return awaitingJob;
           }
@@ -887,6 +1157,7 @@ class MemoryConsolidator {
               resolvedByIndex[i] ?? validatedOps[i],
           ];
 
+          final nowTime = clock();
           final finalJob = job.copyWith(
             messageIds: processedMessageIds,
             sourceVersionHash: effectiveVersionHash,
@@ -897,7 +1168,7 @@ class MemoryConsolidator {
             usage: effectiveQuotaUsage,
             latencyMs: latencyMs,
             estimatedCostUsd: estimatedCost,
-            finishedAt: hasPendingReview ? null : DateTime.now(),
+            finishedAt: hasPendingReview ? null : nowTime,
           );
           final updated = await consolidation.updateRunningJobIfOwned(
             finalJob,
@@ -908,6 +1179,10 @@ class MemoryConsolidator {
             conversationId: job.conversationId,
             messages: postValidMessages,
             versionHash: effectiveVersionHash,
+            hasMoreBacklog: hasMoreBacklog,
+            latestPendingMessageId: latestPendingId,
+            remainingPendingCount: remainingPendingCount,
+            now: nowTime,
           );
           return finalJob;
         });
@@ -964,7 +1239,11 @@ class MemoryConsolidator {
           creds: creds,
           fallback: '自动整理请求失败',
         ),
-        finishedAt: DateTime.now(),
+        finishedAt: clock(),
+      );
+      await recordFailureCooldown(
+        batchHash: effectiveVersionHash,
+        reason: failedJob.errorMessage,
       );
       return finishIfOwned(failedJob);
     } finally {
@@ -1937,6 +2216,37 @@ class MemoryConsolidator {
               detail: '已存在相同内容的长期记忆，无需重复写入',
             );
           }
+          // 后台按来源消息 ID 去重：主会话已保存或重试已落库的同来源事实不再重复新建。
+          if (op.sourceMessageIds.isNotEmpty) {
+            final opSourceSet = op.sourceMessageIds.toSet();
+            final scopeEntries = await _loadActiveScopeEntries(
+              scopeType: op.scopeType,
+              ownerId: op.ownerId,
+              now: clock(),
+            );
+            final normalizedOpTopic = _normalizeTopicKey(op.topic);
+            final sameSourceExists = scopeEntries.any((entry) {
+              final entryMsgIds = <String>{
+                if (entry.sourceMessageId != null) entry.sourceMessageId!,
+                for (final s in entry.effectiveSources)
+                  if (s.messageId != null) s.messageId!,
+              };
+              if (!entryMsgIds.any(opSourceSet.contains)) return false;
+              if (normalizedOpTopic.isNotEmpty &&
+                  _normalizeTopicKey(entry.topic) == normalizedOpTopic) {
+                return true;
+              }
+              return entry.category == op.category &&
+                  lexicalSemanticSimilarity(entry.content, op.content) >= 0.45;
+            });
+            if (sameSourceExists) {
+              return const _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.invalidated,
+                detail: '同来源消息对应记忆已保存，按来源去重跳过',
+              );
+            }
+          }
           mutatedEntry = await memories.add(
             content: op.content,
             scopeType: op.scopeType,
@@ -2173,8 +2483,8 @@ class MemoryConsolidator {
     String? ownerId,
     List<MemorySummaryItem>? proposedItems,
     String? sourceModel,
-    int maxItems = 12,
-    int maxCharacters = 1200,
+    int maxItems = MemorySummaryResolver.defaultMaxItems,
+    int maxCharacters = MemorySummaryResolver.defaultMaxCharacters,
     DateTime? now,
   }) async {
     final normalizedOwner = scopeType == MemoryScopeType.global
@@ -2303,6 +2613,18 @@ class MemoryConsolidator {
     }
 
     final renderedContent = buffer.toString().trim();
+    // 若当前已保存摘要仍有效且结构化要点与正文完全无变化，跳过重写避免无变更递增版本。
+    if (existingRow != null &&
+        existingRow.valid &&
+        existingRow.content.trim() == renderedContent &&
+        jsonEncode([for (final i in validExistingItems) i.toJson()]) ==
+            jsonEncode([for (final i in selectedItems) i.toJson()])) {
+      return memories.getValidSummary(
+        scopeType: scopeType,
+        ownerId: normalizedOwner,
+        now: now ?? clock(),
+      );
+    }
     final effectiveSourceModel = usedModelProposal
         ? (sourceModel ?? 'model-structured')
         : 'local-deterministic';
@@ -2320,9 +2642,14 @@ class MemoryConsolidator {
     required String conversationId,
     required List<ChatMessage> messages,
     required String versionHash,
+    bool hasMoreBacklog = false,
+    String? latestPendingMessageId,
+    int remainingPendingCount = 0,
+    DateTime? now,
   }) async {
     if (messages.isEmpty) return;
     final last = messages.last;
+    final current = now ?? clock();
     final existing = await consolidation.getCheckpoint(conversationId);
     await consolidation.saveCheckpoint(
       MemoryConsolidationCheckpoint(
@@ -2331,7 +2658,15 @@ class MemoryConsolidator {
         lastMessageAt: last.createdAt,
         messageCount: (existing?.messageCount ?? 0) + messages.length,
         versionHash: versionHash,
-        updatedAt: DateTime.now(),
+        pendingLastMessageId: hasMoreBacklog ? latestPendingMessageId : null,
+        pendingMessageCount: hasMoreBacklog ? remainingPendingCount : 0,
+        dueAt: hasMoreBacklog ? current : null,
+        lastActivityAt: existing?.lastActivityAt ?? last.createdAt,
+        failedBatchHash: null,
+        consecutiveFailures: 0,
+        nextRetryAt: null,
+        lastFailureReason: null,
+        updatedAt: current,
       ),
     );
   }
@@ -2343,6 +2678,7 @@ class MemoryConsolidator {
     required EffectiveContextPolicy policy,
     required String? assistantId,
     required String? projectId,
+    CompactionSummaryReuse? compactionReuse,
   }) {
     final allowedScopes = <String>[
       if (policy.memoryWriteScope.allowsAssistant && assistantId != null)
@@ -2350,6 +2686,9 @@ class MemoryConsolidator {
       if (policy.memoryWriteScope.allowsProject && projectId != null) 'project',
       if (policy.memoryWriteScope.allowsGlobal) 'global',
     ];
+    final promptMessages = compactionReuse != null
+        ? compactionReuse.uncoveredMessages
+        : messages;
     return jsonEncode({
       'allowedScopes': allowedScopes,
       'existingMemories': [
@@ -2367,8 +2706,15 @@ class MemoryConsolidator {
           },
       ],
       if (existingSummaries.isNotEmpty) 'existingSummaries': existingSummaries,
+      if (compactionReuse != null)
+        'compactionSummary': {
+          'summaryId': compactionReuse.summaryId,
+          'version': compactionReuse.summaryVersion,
+          'coveredMessageIds': compactionReuse.coveredMessageIds,
+          'text': compactionReuse.summaryText,
+        },
       'incrementalMessages': [
-        for (final m in messages)
+        for (final m in promptMessages)
           {
             'id': m.id,
             'role': m.role.name,

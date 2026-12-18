@@ -31,6 +31,7 @@ import '../../features/chat/branch_lineage.dart';
 import 'composer_draft_repository.dart';
 import 'conversation_search_queries.dart';
 import 'generated_ui_repository.dart';
+import 'memory_consolidation_repository.dart';
 import 'row_mappers.dart';
 import 'workspace_repository.dart';
 
@@ -1686,6 +1687,17 @@ class ConversationRepository {
           ),
         );
         await _invalidateConversationDigestTx(persisted.conversationId);
+        if (!effectiveWasTemporary &&
+            persisted.status == MessageStatus.completed &&
+            (persisted.role == ChatRole.user ||
+                persisted.role == ChatRole.assistant) &&
+            persisted.text.trim().isNotEmpty) {
+          await _markConsolidationPendingIfEnabledTx(
+            conversationId: persisted.conversationId,
+            messageId: persisted.id,
+            activityAt: persisted.createdAt,
+          );
+        }
         if (persisted.runId case final runId?) {
           await (_db.update(
             _db.agentRuns,
@@ -1746,8 +1758,59 @@ class ConversationRepository {
           existing.conversationId,
           updatedAt: status == MessageStatus.completed ? DateTime.now() : null,
         );
+        if (!effectiveWasTemporary &&
+            status == MessageStatus.completed &&
+            (existing.role == ChatRole.user ||
+                existing.role == ChatRole.assistant) &&
+            extractIndexableMessageText(
+              role: existing.role,
+              status: status,
+              parts: parts,
+            ).trim().isNotEmpty) {
+          await _markConsolidationPendingIfEnabledTx(
+            conversationId: existing.conversationId,
+            messageId: existing.id,
+            activityAt: DateTime.now(),
+          );
+        }
       });
     });
+  }
+
+  /// 消息落库事务内检查自动记忆整理开关，若启用则同步持久化待整理水位与空闲到期时间。
+  Future<void> _markConsolidationPendingIfEnabledTx({
+    required String conversationId,
+    required String messageId,
+    required DateTime activityAt,
+  }) async {
+    final configRow = await (_db.select(
+      _db.personalizationConfigs,
+    )..where((t) => t.id.equals('global'))).getSingleOrNull();
+    var idleMinutes = const DreamingConfig().idleMinutes;
+    if (configRow != null && configRow.payloadJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(configRow.payloadJson);
+        if (decoded is Map<String, dynamic>) {
+          final settings = GlobalPersonalizationSettings.fromJson(decoded);
+          if (!settings.personalizationEnabled ||
+              !settings.memoryEnabled ||
+              settings.memoryWriteDisabled ||
+              settings.dreaming.updateMode == MemoryUpdateMode.explicitOnly) {
+            return;
+          }
+          idleMinutes = settings.dreaming.idleMinutes;
+        }
+      } on FormatException {
+        // 配置损坏时沿用默认空闲阈值，由调度器执行前再次复核策略。
+      }
+    }
+    await MemoryConsolidationRepository.markConversationPendingTx(
+      _db,
+      conversationId: conversationId,
+      lastMessageId: messageId,
+      activityAt: activityAt,
+      dueAt: activityAt.add(Duration(minutes: idleMinutes)),
+    );
   }
 
   /// 软打断发生在尚未产出任何可见内容前时，删除空流式占位消息并回退分支指针，
@@ -1880,6 +1943,17 @@ class ConversationRepository {
           ),
         );
         await _invalidateConversationDigestTx(persisted.conversationId);
+        if (!effectiveWasTemporary &&
+            persisted.status == MessageStatus.completed &&
+            (persisted.role == ChatRole.user ||
+                persisted.role == ChatRole.assistant) &&
+            persisted.text.trim().isNotEmpty) {
+          await _markConsolidationPendingIfEnabledTx(
+            conversationId: persisted.conversationId,
+            messageId: persisted.id,
+            activityAt: persisted.createdAt,
+          );
+        }
         if (persisted.runId case final runId?) {
           await (_db.update(
             _db.agentRuns,

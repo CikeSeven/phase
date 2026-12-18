@@ -96,6 +96,34 @@ class _MemoryConsolidationJobDetailSheet extends ConsumerStatefulWidget {
 class _MemoryConsolidationJobDetailSheetState
     extends ConsumerState<_MemoryConsolidationJobDetailSheet> {
   final _busyOpIds = <String>{};
+  bool _retryingConversation = false;
+
+  Future<void> _retryConversation(String conversationId) async {
+    if (_retryingConversation) return;
+    setState(() => _retryingConversation = true);
+    try {
+      final scheduler = await ref.read(dreamingSchedulerProvider.future);
+      final summary = await scheduler.retryFailedConversation(conversationId);
+      if (!mounted) return;
+      ref.invalidate(memoryConsolidationStatsProvider);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(content: Text(summary.message ?? '已发起重试')),
+        );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '重试失败'),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _retryingConversation = false);
+    }
+  }
 
   Future<void> _decide(
     String jobId,
@@ -276,6 +304,23 @@ class _MemoryConsolidationJobDetailSheetState
                     ],
                   ),
                 ),
+                if (job.status == ConsolidationJobStatus.failed) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const ValueKey('consolidation-job-retry-session'),
+                    style: AppControlStyle.secondaryOutlined(
+                      context,
+                      compact: true,
+                    ),
+                    onPressed: _retryingConversation
+                        ? null
+                        : () => _retryConversation(job.conversationId),
+                    icon: _retryingConversation
+                        ? const AppLoadingIndicator.small()
+                        : const QiaoyueIcon(QiaoyueIcons.refresh, size: 15),
+                    label: Text(_retryingConversation ? '正在重试…' : '重试此会话积压'),
+                  ),
+                ],
               ],
               const SizedBox(height: 16),
               QiaoyueSectionHeader(title: '整理产出（${job.candidateOps.length}）'),

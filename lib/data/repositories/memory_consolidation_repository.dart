@@ -46,14 +46,27 @@ class MemoryConsolidationRepository {
     return run();
   }
 
+  /// 读取会话已推进的增量检查点；仅有待整理/冷却调度元数据而尚未完成过任意批次时返回 null。
   Future<MemoryConsolidationCheckpoint?> getCheckpoint(String conversationId) =>
       _guard(() async {
         final row =
             await (db.select(db.memoryConsolidationCheckpoints)
                   ..where((t) => t.conversationId.equals(conversationId)))
                 .getSingleOrNull();
-        return row == null ? null : _checkpointFromRow(row);
+        if (row == null) return null;
+        if (row.lastMessageId == null && row.messageCount == 0) return null;
+        return _checkpointFromRow(row);
       });
+
+  /// 读取会话的完整持久化调度与冷却状态（包含尚未推进检查点时的待整理水位、到期时间与失败冷却）。
+  Future<MemoryConsolidationCheckpoint?> getScheduleState(
+    String conversationId,
+  ) => _guard(() async {
+    final row = await (db.select(
+      db.memoryConsolidationCheckpoints,
+    )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
+    return row == null ? null : _checkpointFromRow(row);
+  });
 
   Future<void> saveCheckpoint(MemoryConsolidationCheckpoint checkpoint) =>
       _guard(() async {
@@ -66,9 +79,236 @@ class MemoryConsolidationRepository {
                 lastMessageAt: Value(checkpoint.lastMessageAt),
                 messageCount: Value(checkpoint.messageCount),
                 versionHash: Value(checkpoint.versionHash),
+                pendingLastMessageId: Value(checkpoint.pendingLastMessageId),
+                pendingMessageCount: Value(checkpoint.pendingMessageCount),
+                dueAt: Value(checkpoint.dueAt),
+                lastActivityAt: Value(checkpoint.lastActivityAt),
+                failedBatchHash: Value(checkpoint.failedBatchHash),
+                consecutiveFailures: Value(checkpoint.consecutiveFailures),
+                nextRetryAt: Value(checkpoint.nextRetryAt),
+                lastFailureReason: Value(checkpoint.lastFailureReason),
                 updatedAt: Value(checkpoint.updatedAt),
               ),
             );
+      });
+
+  /// 消息落库事务内原子更新待整理水位与到期时间（不依赖退出回调或进程内计时器）。
+  static Future<void> markConversationPendingTx(
+    AppDatabase db, {
+    required String conversationId,
+    required String lastMessageId,
+    required DateTime activityAt,
+    required DateTime dueAt,
+    bool incrementPendingCount = true,
+  }) async {
+    final existing = await (db.select(
+      db.memoryConsolidationCheckpoints,
+    )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
+    if (existing == null) {
+      await db
+          .into(db.memoryConsolidationCheckpoints)
+          .insert(
+            MemoryConsolidationCheckpointsCompanion(
+              conversationId: Value(conversationId),
+              lastMessageId: const Value(null),
+              lastMessageAt: const Value(null),
+              messageCount: const Value(0),
+              versionHash: const Value(''),
+              pendingLastMessageId: Value(lastMessageId),
+              pendingMessageCount: Value(incrementPendingCount ? 1 : 0),
+              dueAt: Value(dueAt),
+              lastActivityAt: Value(activityAt),
+              consecutiveFailures: const Value(0),
+              updatedAt: Value(activityAt),
+            ),
+          );
+      return;
+    }
+    final nextPendingCount = incrementPendingCount
+        ? existing.pendingMessageCount + 1
+        : existing.pendingMessageCount;
+    // 若当前正在失败冷却期内，新消息只更新待整理水位与活动时间，不提前打断冷却截止点。
+    final nextDueAt =
+        existing.nextRetryAt != null && existing.nextRetryAt!.isAfter(dueAt)
+        ? existing.nextRetryAt
+        : dueAt;
+    await (db.update(
+      db.memoryConsolidationCheckpoints,
+    )..where((t) => t.conversationId.equals(conversationId))).write(
+      MemoryConsolidationCheckpointsCompanion(
+        pendingLastMessageId: Value(lastMessageId),
+        pendingMessageCount: Value(nextPendingCount),
+        dueAt: Value(nextDueAt),
+        lastActivityAt: Value(activityAt),
+        updatedAt: Value(activityAt),
+      ),
+    );
+  }
+
+  /// 更新会话待整理到期时间（支持切会话缩短延迟、切回重置空闲计时或清空到期标记）。
+  Future<void> rescheduleDueAt(
+    String conversationId, {
+    required DateTime? dueAt,
+    bool onlyIfEarlier = false,
+    String? pendingLastMessageId,
+    DateTime? now,
+  }) => _guard(() async {
+    final existing = await (db.select(
+      db.memoryConsolidationCheckpoints,
+    )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
+    final current = now ?? DateTime.now();
+    if (existing == null) {
+      if (dueAt == null) return;
+      await db
+          .into(db.memoryConsolidationCheckpoints)
+          .insert(
+            MemoryConsolidationCheckpointsCompanion(
+              conversationId: Value(conversationId),
+              messageCount: const Value(0),
+              versionHash: const Value(''),
+              pendingLastMessageId: Value(pendingLastMessageId),
+              pendingMessageCount: const Value(0),
+              dueAt: Value(dueAt),
+              lastActivityAt: Value(current),
+              consecutiveFailures: const Value(0),
+              updatedAt: Value(current),
+            ),
+          );
+      return;
+    }
+    DateTime? effectiveDue = dueAt;
+    if (onlyIfEarlier && existing.dueAt != null && dueAt != null) {
+      effectiveDue = existing.dueAt!.isBefore(dueAt) ? existing.dueAt : dueAt;
+    }
+    if (effectiveDue != null &&
+        existing.nextRetryAt != null &&
+        existing.nextRetryAt!.isAfter(effectiveDue)) {
+      effectiveDue = existing.nextRetryAt;
+    }
+    await (db.update(
+      db.memoryConsolidationCheckpoints,
+    )..where((t) => t.conversationId.equals(conversationId))).write(
+      MemoryConsolidationCheckpointsCompanion(
+        pendingLastMessageId: pendingLastMessageId != null
+            ? Value(pendingLastMessageId)
+            : const Value.absent(),
+        dueAt: Value(effectiveDue),
+        updatedAt: Value(current),
+      ),
+    );
+  });
+
+  /// 确认会话已无未整理增量时清空待整理水位与到期时间（保留已推进的检查点）。
+  Future<void> clearPendingState(String conversationId, {DateTime? now}) =>
+      _guard(() async {
+        await (db.update(
+          db.memoryConsolidationCheckpoints,
+        )..where((t) => t.conversationId.equals(conversationId))).write(
+          MemoryConsolidationCheckpointsCompanion(
+            pendingLastMessageId: const Value(null),
+            pendingMessageCount: const Value(0),
+            dueAt: const Value(null),
+            updatedAt: Value(now ?? DateTime.now()),
+          ),
+        );
+      });
+
+  /// 记录检查点首批整理失败的冷却时间（与批次幂等去重解耦，永不永久拉黑）。
+  Future<MemoryConsolidationCheckpoint> recordBatchFailure({
+    required String conversationId,
+    required String batchHash,
+    required DateTime now,
+    required Duration cooldown,
+    String? reason,
+  }) => _guard(
+    () => db.transaction(() async {
+      final existing =
+          await (db.select(db.memoryConsolidationCheckpoints)
+                ..where((t) => t.conversationId.equals(conversationId)))
+              .getSingleOrNull();
+      final nextCount =
+          existing != null && existing.failedBatchHash == batchHash
+          ? existing.consecutiveFailures + 1
+          : 1;
+      final retryAt = now.add(cooldown);
+      if (existing == null) {
+        final next = MemoryConsolidationCheckpoint(
+          conversationId: conversationId,
+          messageCount: 0,
+          versionHash: '',
+          dueAt: retryAt,
+          failedBatchHash: batchHash,
+          consecutiveFailures: nextCount,
+          nextRetryAt: retryAt,
+          lastFailureReason: reason,
+          updatedAt: now,
+        );
+        await saveCheckpoint(next);
+        return next;
+      }
+      await (db.update(
+        db.memoryConsolidationCheckpoints,
+      )..where((t) => t.conversationId.equals(conversationId))).write(
+        MemoryConsolidationCheckpointsCompanion(
+          dueAt: Value(retryAt),
+          failedBatchHash: Value(batchHash),
+          consecutiveFailures: Value(nextCount),
+          nextRetryAt: Value(retryAt),
+          lastFailureReason: Value(reason),
+          updatedAt: Value(now),
+        ),
+      );
+      final updated = await (db.select(
+        db.memoryConsolidationCheckpoints,
+      )..where((t) => t.conversationId.equals(conversationId))).getSingle();
+      return _checkpointFromRow(updated);
+    }),
+  );
+
+  /// 清除会话的失败冷却与连续失败计数（成功推进检查点或用户手动恢复时调用）。
+  Future<void> clearBatchFailure(String conversationId, {DateTime? now}) =>
+      _guard(() async {
+        await (db.update(
+          db.memoryConsolidationCheckpoints,
+        )..where((t) => t.conversationId.equals(conversationId))).write(
+          MemoryConsolidationCheckpointsCompanion(
+            failedBatchHash: const Value(null),
+            consecutiveFailures: const Value(0),
+            nextRetryAt: const Value(null),
+            lastFailureReason: const Value(null),
+            updatedAt: Value(now ?? DateTime.now()),
+          ),
+        );
+      });
+
+  /// 查询所有持久化了到期时间的待整理会话检查点（按到期时间升序，供重启与回前台补查）。
+  Future<List<MemoryConsolidationCheckpoint>> listPendingCheckpoints({
+    DateTime? dueBefore,
+    int limit = 50,
+  }) => _guard(() async {
+    final query = db.select(db.memoryConsolidationCheckpoints)
+      ..where((t) {
+        final hasDue = t.dueAt.isNotNull();
+        return dueBefore == null
+            ? hasDue
+            : hasDue & t.dueAt.isSmallerOrEqualValue(dueBefore);
+      })
+      ..orderBy([(t) => OrderingTerm.asc(t.dueAt)])
+      ..limit(limit);
+    final rows = await query.get();
+    return rows.map(_checkpointFromRow).toList();
+  });
+
+  /// 查询存在失败重试记录的会话 ID（供手动触发统一恢复积压）。
+  Future<List<String>> listFailedRetryableConversationIds({int limit = 20}) =>
+      _guard(() async {
+        final rows =
+            await (db.select(db.memoryConsolidationCheckpoints)
+                  ..where((t) => t.consecutiveFailures.isBiggerThanValue(0))
+                  ..orderBy([(t) => OrderingTerm.asc(t.nextRetryAt)])
+                  ..limit(limit))
+                .get();
+        return [for (final row in rows) row.conversationId];
       });
 
   /// 按幂等键入队：
@@ -548,6 +788,14 @@ class MemoryConsolidationRepository {
     lastMessageAt: row.lastMessageAt,
     messageCount: row.messageCount,
     versionHash: row.versionHash,
+    pendingLastMessageId: row.pendingLastMessageId,
+    pendingMessageCount: row.pendingMessageCount,
+    dueAt: row.dueAt,
+    lastActivityAt: row.lastActivityAt,
+    failedBatchHash: row.failedBatchHash,
+    consecutiveFailures: row.consecutiveFailures,
+    nextRetryAt: row.nextRetryAt,
+    lastFailureReason: row.lastFailureReason,
     updatedAt: row.updatedAt,
   );
 

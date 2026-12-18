@@ -248,11 +248,27 @@ class ChatController extends _$ChatController {
   }
 
   void startNewConversation({String? projectId, bool isTemporary = false}) {
+    final previousConversationId = ref
+        .read(activeConversationProvider)
+        .conversationId;
     _viewRevision++;
     ref
         .read(activeConversationProvider.notifier)
         .clear(projectId: projectId, isTemporary: isTemporary);
     state = state.selectConversation(null);
+    if (previousConversationId != null && ref.mounted) {
+      unawaited(
+        ref
+            .read(dreamingSchedulerProvider.future)
+            .then(
+              (scheduler) => scheduler.notifyConversationSwitched(
+                fromConversationId: previousConversationId,
+                toConversationId: null,
+              ),
+            )
+            .catchError((Object _) {}),
+      );
+    }
   }
 
   /// 切换当前会话（含未落库草稿）的临时会话标记；开启后不读写个性化记忆与跨会话历史。
@@ -406,11 +422,27 @@ class ChatController extends _$ChatController {
           isCurrent?.call() == false) {
         return;
       }
+      final previousConversationId = ref
+          .read(activeConversationProvider)
+          .conversationId;
       final active = ref.read(activeConversationProvider.notifier);
       if (restored != null) {
         active.restore(restored);
       } else {
         active.open(conversationId, projectId: thread.conversation.projectId);
+      }
+      if (previousConversationId != conversationId && ref.mounted) {
+        unawaited(
+          ref
+              .read(dreamingSchedulerProvider.future)
+              .then(
+                (scheduler) => scheduler.notifyConversationSwitched(
+                  fromConversationId: previousConversationId,
+                  toConversationId: conversationId,
+                ),
+              )
+              .catchError((Object _) {}),
+        );
       }
       _setTailAnswerToolCallIds(
         conversationId,
@@ -1444,6 +1476,17 @@ class ChatController extends _$ChatController {
       }
       if (!cancellation.isCancelled) {
         operation.markOperationCompleted();
+        if (ref.mounted) {
+          unawaited(
+            ref
+                .read(dreamingSchedulerProvider.future)
+                .then(
+                  (scheduler) =>
+                      scheduler.notifyCompactionCompleted(conversationId),
+                )
+                .catchError((Object _) {}),
+          );
+        }
       }
       return cancellation.isCancelled
           ? '已停止整理'

@@ -218,7 +218,7 @@ class ConsolidationCandidateOp {
       );
 }
 
-/// 每个会话的增量整理持久化检查点。
+/// 每个会话的增量整理持久化检查点与待整理/重试调度状态。
 class MemoryConsolidationCheckpoint {
   const MemoryConsolidationCheckpoint({
     required this.conversationId,
@@ -227,6 +227,14 @@ class MemoryConsolidationCheckpoint {
     required this.updatedAt,
     this.lastMessageId,
     this.lastMessageAt,
+    this.pendingLastMessageId,
+    this.pendingMessageCount = 0,
+    this.dueAt,
+    this.lastActivityAt,
+    this.failedBatchHash,
+    this.consecutiveFailures = 0,
+    this.nextRetryAt,
+    this.lastFailureReason,
   });
 
   final String conversationId;
@@ -234,7 +242,62 @@ class MemoryConsolidationCheckpoint {
   final DateTime? lastMessageAt;
   final int messageCount;
   final String versionHash;
+  final String? pendingLastMessageId;
+  final int pendingMessageCount;
+  final DateTime? dueAt;
+  final DateTime? lastActivityAt;
+  final String? failedBatchHash;
+  final int consecutiveFailures;
+  final DateTime? nextRetryAt;
+  final String? lastFailureReason;
   final DateTime updatedAt;
+
+  bool get hasPendingWork => pendingLastMessageId != null || dueAt != null;
+
+  bool isInRetryCooldown(DateTime now) =>
+      nextRetryAt != null && nextRetryAt!.isAfter(now);
+
+  MemoryConsolidationCheckpoint copyWith({
+    String? lastMessageId,
+    DateTime? lastMessageAt,
+    int? messageCount,
+    String? versionHash,
+    String? pendingLastMessageId,
+    bool clearPendingLastMessageId = false,
+    int? pendingMessageCount,
+    DateTime? dueAt,
+    bool clearDueAt = false,
+    DateTime? lastActivityAt,
+    String? failedBatchHash,
+    bool clearFailureState = false,
+    int? consecutiveFailures,
+    DateTime? nextRetryAt,
+    String? lastFailureReason,
+    DateTime? updatedAt,
+  }) => MemoryConsolidationCheckpoint(
+    conversationId: conversationId,
+    lastMessageId: lastMessageId ?? this.lastMessageId,
+    lastMessageAt: lastMessageAt ?? this.lastMessageAt,
+    messageCount: messageCount ?? this.messageCount,
+    versionHash: versionHash ?? this.versionHash,
+    pendingLastMessageId: clearPendingLastMessageId
+        ? null
+        : (pendingLastMessageId ?? this.pendingLastMessageId),
+    pendingMessageCount: pendingMessageCount ?? this.pendingMessageCount,
+    dueAt: clearDueAt ? null : (dueAt ?? this.dueAt),
+    lastActivityAt: lastActivityAt ?? this.lastActivityAt,
+    failedBatchHash: clearFailureState
+        ? null
+        : (failedBatchHash ?? this.failedBatchHash),
+    consecutiveFailures: clearFailureState
+        ? 0
+        : (consecutiveFailures ?? this.consecutiveFailures),
+    nextRetryAt: clearFailureState ? null : (nextRetryAt ?? this.nextRetryAt),
+    lastFailureReason: clearFailureState
+        ? null
+        : (lastFailureReason ?? this.lastFailureReason),
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
 }
 
 /// 持久化的异步整理任务记录（支持幂等键、重启恢复、审批挂起与独立用量统计）。

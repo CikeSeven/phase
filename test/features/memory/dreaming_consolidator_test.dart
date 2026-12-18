@@ -17,6 +17,7 @@ import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
+import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/memory_consolidation.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/message_part.dart';
@@ -28,12 +29,14 @@ import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/token_usage.dart';
 import 'package:phase/data/models/tool_policy.dart';
+import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/agent_run_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/memory_consolidation_repository.dart';
 import 'package:phase/data/repositories/memory_governance.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
+import 'package:phase/data/repositories/memory_summary_resolver.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/provider_credential_resolver.dart';
@@ -185,18 +188,21 @@ void main() {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
 
-  MemoryConsolidator makeConsolidator(AiProvider provider) =>
-      MemoryConsolidator(
-        conversations: conversations,
-        assistants: assistants,
-        memories: memories,
-        personalization: personalization,
-        consolidation: consolidation,
-        requests: requests,
-        profiles: profiles,
-        keys: keys,
-        buildProvider: (_, _) => provider,
-      );
+  MemoryConsolidator makeConsolidator(
+    AiProvider provider, {
+    DateTime Function()? clock,
+  }) => MemoryConsolidator(
+    conversations: conversations,
+    assistants: assistants,
+    memories: memories,
+    personalization: personalization,
+    consolidation: consolidation,
+    requests: requests,
+    profiles: profiles,
+    keys: keys,
+    buildProvider: (_, _) => provider,
+    clock: clock ?? DateTime.now,
+  );
 
   Future<String> appendText(
     String convId,
@@ -2492,7 +2498,8 @@ void main() {
     expect(await consolidation.getCheckpoint(txConv.convId), isNull);
   });
 
-  test('同一批次连续失败 3 次后触发指数退避并暂停入队，直到新增消息改变 sourceVersionHash 才恢复', () async {
+  test('同一批次连续失败 3 次后触发冷却窗口且不永久卡死，冷却到期或手动恢复均可重试且不重复写入', () async {
+    var fakeNow = DateTime(2026, 12, 18, 12, 0);
     await personalization.save(
       const GlobalPersonalizationSettings(
         memoryWriteApproval: ToolPolicy.ask,
@@ -2509,7 +2516,10 @@ void main() {
         'simulated transient upstream timeout',
       );
     });
-    final failingConsolidator = makeConsolidator(failingProvider);
+    final failingConsolidator = makeConsolidator(
+      failingProvider,
+      clock: () => fakeNow,
+    );
 
     expect(
       MemoryConsolidator.failureBackoffForAttempts(1),
@@ -2519,108 +2529,107 @@ void main() {
       MemoryConsolidator.failureBackoffForAttempts(2),
       const Duration(minutes: 8),
     );
+    expect(
+      MemoryConsolidator.failureBackoffForAttempts(3),
+      const Duration(minutes: 30),
+    );
 
-    // 第 1 次失败 -> 2 分钟退避内拒绝入队，超过 2 分钟允许重试。
+    // 第 1 次失败 -> 2 分钟冷却内拒绝自动入队，绝不推进检查点。
     final j1 = (await failingConsolidator.enqueueConversationIfEligible(
       seeded.convId,
       ignoreThreshold: false,
+      now: fakeNow,
     ))!;
     final r1 = (await failingConsolidator.runJob(j1.id))!;
     expect(r1.status, ConsolidationJobStatus.failed);
-    final state1 = await consolidation.getBatchFailureBackoff(
-      seeded.convId,
-      j1.sourceVersionHash,
-    );
-    expect(state1.count, 1);
-    expect(state1.lastFailedAt, isNotNull);
-
+    expect(await consolidation.getCheckpoint(seeded.convId), isNull);
+    final s1 = (await consolidation.getScheduleState(seeded.convId))!;
+    expect(s1.consecutiveFailures, 1);
     expect(
       await failingConsolidator.enqueueConversationIfEligible(
         seeded.convId,
         respectBackoff: true,
-        now: state1.lastFailedAt!.add(const Duration(seconds: 30)),
+        now: fakeNow.add(const Duration(seconds: 30)),
       ),
       isNull,
     );
 
-    // 第 2 次失败 -> 8 分钟退避内拒绝入队，超过 8 分钟允许第 3 次尝试。
+    // 第 2 次失败 -> 8 分钟冷却。
+    fakeNow = fakeNow.add(const Duration(minutes: 3));
     final j2 = (await failingConsolidator.enqueueConversationIfEligible(
       seeded.convId,
       respectBackoff: true,
-      now: state1.lastFailedAt!.add(const Duration(minutes: 3)),
+      now: fakeNow,
     ))!;
     expect(j2.sourceVersionHash, j1.sourceVersionHash);
     final r2 = (await failingConsolidator.runJob(j2.id))!;
     expect(r2.status, ConsolidationJobStatus.failed);
-    final state2 = await consolidation.getBatchFailureBackoff(
-      seeded.convId,
-      j1.sourceVersionHash,
-    );
-    expect(state2.count, 2);
-
     expect(
       await failingConsolidator.enqueueConversationIfEligible(
         seeded.convId,
         respectBackoff: true,
-        now: state2.lastFailedAt!.add(const Duration(minutes: 3)),
+        now: fakeNow.add(const Duration(minutes: 3)),
       ),
       isNull,
     );
 
-    // 第 3 次失败 -> 达到上限，即使 ignoreThreshold: true、respectBackoff: false 且过了 24 小时也暂停入队。
+    // 第 3 次失败 -> 30 分钟冷却，不再永久拉黑！
+    fakeNow = fakeNow.add(const Duration(minutes: 9));
     final j3 = (await failingConsolidator.enqueueConversationIfEligible(
       seeded.convId,
       respectBackoff: true,
-      now: state2.lastFailedAt!.add(const Duration(minutes: 9)),
+      now: fakeNow,
     ))!;
     expect(j3.sourceVersionHash, j1.sourceVersionHash);
     final r3 = (await failingConsolidator.runJob(j3.id))!;
     expect(r3.status, ConsolidationJobStatus.failed);
-    final state3 = await consolidation.getBatchFailureBackoff(
-      seeded.convId,
-      j1.sourceVersionHash,
-    );
-    expect(state3.count, 3);
+    final s3 = (await consolidation.getScheduleState(seeded.convId))!;
+    expect(s3.consecutiveFailures, 3);
+    expect(await consolidation.getCheckpoint(seeded.convId), isNull);
 
+    // 冷却窗口内自动入队仍被拦下。
     expect(
       await failingConsolidator.enqueueConversationIfEligible(
         seeded.convId,
         ignoreThreshold: true,
-        respectBackoff: false,
-        now: state3.lastFailedAt!.add(const Duration(hours: 24)),
+        respectBackoff: true,
+        now: fakeNow.add(const Duration(minutes: 10)),
       ),
       isNull,
     );
 
-    // 新增消息改变 sourceVersionHash 后立即解除暂停并恢复成功整理。
-    await appendText(
-      seeded.convId,
-      '补充新进展：网络已恢复，可继续整理长期记忆',
-      parentId: seeded.lastMessageId,
-    );
+    // 冷却到期后无需新消息改变哈希即可恢复，网络恢复后成功落库并清零失败状态。
+    fakeNow = fakeNow.add(const Duration(minutes: 31));
     final okProvider = _ScriptedProvider(
       (_) async => jsonEncode({
         'operations': [
           {
             'kind': 'create',
             'scopeType': 'global',
-            'content': '新增消息恢复整理后写入的记忆',
+            'content': '冷却到期后重试恢复写入的记忆',
           },
         ],
       }),
     );
-    final okConsolidator = makeConsolidator(okProvider);
+    final okConsolidator = makeConsolidator(okProvider, clock: () => fakeNow);
     final j4 = await okConsolidator.enqueueConversationIfEligible(
       seeded.convId,
       ignoreThreshold: true,
+      respectBackoff: true,
+      now: fakeNow,
     );
     expect(j4, isNotNull);
-    expect(j4!.sourceVersionHash, isNot(j1.sourceVersionHash));
+    expect(j4!.sourceVersionHash, j1.sourceVersionHash);
     final r4 = (await okConsolidator.runJob(j4.id))!;
     expect(r4.status, ConsolidationJobStatus.completed);
+    final cpAfter = await consolidation.getCheckpoint(seeded.convId);
+    expect(cpAfter, isNotNull);
+    expect(cpAfter!.consecutiveFailures, 0);
     expect(
-      (await memories.listAll()).any((m) => m.content == '新增消息恢复整理后写入的记忆'),
-      isTrue,
+      (await memories.listAll())
+          .where((m) => m.content == '冷却到期后重试恢复写入的记忆')
+          .length,
+      1,
     );
   });
 
@@ -2767,8 +2776,8 @@ void main() {
     );
     expect(prefItem2.condition, '日常常规问答');
 
-    // 3. 新增 15 条更新时间的无关低优先级记忆后再触发整理：预算裁剪下仍完整保留锁定条目、称呼与核心偏好。
-    for (var i = 0; i < 15; i++) {
+    // 3. 新增 25 条更新时间的无关低优先级记忆后再触发整理：预算裁剪下仍完整保留锁定条目、称呼与核心偏好。
+    for (var i = 0; i < 25; i++) {
       await memories.add(
         content: '无关一次性事件记录 #$i：某次临时调试命令输出观察',
         topic: '杂项$i',
@@ -2787,7 +2796,7 @@ void main() {
               'scopeType': 'global',
               'topic': '杂项追加',
               'category': 'other',
-              'content': '第 16 条无关一次性观察记录',
+              'content': '第 26 条无关一次性观察记录',
             },
           ],
         }),
@@ -2803,7 +2812,10 @@ void main() {
       scopeType: MemoryScopeType.global,
     ))!;
     expect(finalSummary.valid, isTrue);
-    expect(finalSummary.structuredItems.length, lessThanOrEqualTo(12));
+    expect(
+      finalSummary.structuredItems.length,
+      lessThanOrEqualTo(MemorySummaryResolver.defaultMaxItems),
+    );
     expect(
       finalSummary.sourceEntryIds,
       containsAll([lockedEntry.id, nicknameEntry.id, corePrefEntry.id]),
@@ -2816,5 +2828,252 @@ void main() {
     expect(finalSummary.content, contains('请称呼我为小林'));
     expect(finalSummary.content, contains('日常技术问答保持简洁直截了当'));
     expect(finalSummary.content, isNot(contains('仅当前研发助手可见的私有规范')));
+  });
+
+  test('40 / 41 / 80 条积压消息首批连续失败 3 次后，网络恢复可按序全部消化、无遗漏无重复写入', () async {
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          updateMode: MemoryUpdateMode.autoUpdate,
+          messageThreshold: 20,
+        ),
+      ),
+    );
+
+    for (final totalCount in const [40, 41, 80]) {
+      var fakeNow = DateTime(2026, 12, 18, 14, 0);
+      final seeded = await seedConversation(
+        isTemporary: false,
+        messageCount: totalCount,
+      );
+      final thread = (await conversations.getThread(seeded.convId))!;
+      final allMessageIds = [for (final m in thread.branch) m.id];
+      expect(allMessageIds.length, totalCount);
+
+      final failConsolidator = makeConsolidator(
+        _ScriptedProvider((_) async {
+          throw const ProviderError(
+            ProviderErrorCategory.network,
+            'upstream outage',
+          );
+        }),
+        clock: () => fakeNow,
+      );
+
+      // 模拟首批（前 40 条）连续失败 3 次，验证检查点始终未推进。
+      String? firstHash;
+      for (var attempt = 1; attempt <= 3; attempt++) {
+        final job = (await failConsolidator.enqueueConversationIfEligible(
+          seeded.convId,
+          ignoreThreshold: false,
+          respectBackoff: true,
+          now: fakeNow,
+        ))!;
+        expect(job.messageIds.length, 40);
+        firstHash ??= job.sourceVersionHash;
+        expect(job.sourceVersionHash, firstHash);
+        final res = (await failConsolidator.runJob(job.id))!;
+        expect(res.status, ConsolidationJobStatus.failed);
+        expect(await consolidation.getCheckpoint(seeded.convId), isNull);
+        fakeNow = fakeNow.add(
+          MemoryConsolidator.failureBackoffForAttempts(attempt) +
+              const Duration(minutes: 1),
+        );
+      }
+
+      // 模拟网络恢复，按序逐批处理：验证每批不重复、不遗漏，且失败重试不重复写入同一来源记忆。
+      final seenMessageIds = <String>[];
+      var batchIndex = 0;
+      final okConsolidator = makeConsolidator(
+        _ScriptedProvider((req) async {
+          batchIndex++;
+          final payload = jsonDecode(
+            (req.messages.single.parts.single as ResolvedText).text,
+          ) as Map<String, dynamic>;
+          final msgs = payload['incrementalMessages'] as List;
+          final ids = [for (final m in msgs) (m as Map)['id'] as String];
+          seenMessageIds.addAll(ids);
+          return jsonEncode({
+            'operations': [
+              {
+                'kind': 'create',
+                'scopeType': 'global',
+                'topic': '积压批次_${totalCount}_$batchIndex',
+                'content': '积压总量 $totalCount 第 $batchIndex 批结论',
+                'sourceMessageIds': [ids.first],
+              },
+            ],
+          });
+        }),
+        clock: () => fakeNow,
+      );
+
+      final summary = await okConsolidator.retryFailedConversation(
+        seeded.convId,
+        now: fakeNow,
+      );
+      final expectedBatches = totalCount <= 40 ? 1 : 2;
+      expect(summary.processedJobs, expectedBatches);
+      expect(summary.skippedOrFailedJobs, 0);
+      expect(seenMessageIds, allMessageIds);
+
+      final finalCp = (await consolidation.getCheckpoint(seeded.convId))!;
+      expect(finalCp.lastMessageId, allMessageIds.last);
+      expect(finalCp.messageCount, totalCount);
+      expect(finalCp.consecutiveFailures, 0);
+      expect(finalCp.dueAt, isNull);
+
+      // 再次手动重试不应产生任何重复模型调用或重复写入。
+      final replay = await okConsolidator.retryFailedConversation(
+        seeded.convId,
+        now: fakeNow,
+      );
+      expect(replay.processedJobs, 0);
+    }
+  });
+
+  test('纯寒暄跳过零调用、杀进程重启补查持久化到期时间、连切 8 会话不即时调用且压缩摘要安全复用', () async {
+    var fakeNow = DateTime(2026, 12, 18, 16, 0);
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        memoryWriteApproval: ToolPolicy.allow,
+        dreaming: DreamingConfig(
+          updateMode: MemoryUpdateMode.autoUpdate,
+          messageThreshold: 20,
+          idleMinutes: 10,
+        ),
+      ),
+    );
+
+    var providerCalls = 0;
+    final capturedPayloads = <Map<String, dynamic>>[];
+    final provider = _ScriptedProvider((req) async {
+      providerCalls++;
+      final decoded = jsonDecode(
+        (req.messages.single.parts.single as ResolvedText).text,
+      ) as Map<String, dynamic>;
+      capturedPayloads.add(decoded);
+      return jsonEncode({'operations': const []});
+    });
+
+    final consolidator = makeConsolidator(provider, clock: () => fakeNow);
+
+    // 1. 纯寒暄消息不产生模型调用，检查点正常推进。
+    final chitchatConv = await conversations.createConversation(
+      title: '寒暄测试',
+      assistantId: 'a1',
+      modelSelectionOverride: const ModelSelection(
+        profileId: 'p-main',
+        modelId: 'chat-main',
+      ),
+    );
+    final mHi = await appendText(chitchatConv.id, '你好');
+    final mOk = await appendText(
+      chitchatConv.id,
+      '好的',
+      role: ChatRole.assistant,
+      parentId: mHi,
+    );
+    await appendText(chitchatConv.id, '谢谢！', parentId: mOk);
+    final chitchatJob = await consolidator.enqueueConversationIfEligible(
+      chitchatConv.id,
+      ignoreThreshold: true,
+      now: fakeNow,
+    );
+    expect(chitchatJob, isNull);
+    expect(providerCalls, 0);
+    expect(
+      (await consolidation.getCheckpoint(chitchatConv.id))?.messageCount,
+      3,
+    );
+
+    // 2. 连续切换 8 个短会话：切换本身零模型调用，且短时间切回原会话会重置空闲计时。
+    final scheduler1 = DreamingScheduler(
+      consolidator: consolidator,
+      personalization: personalization,
+      consolidation: consolidation,
+      conversations: conversations,
+      clock: () => fakeNow,
+      switchCheckDelay: const Duration(seconds: 90),
+    );
+    final shortConvIds = <String>[];
+    for (var i = 0; i < 8; i++) {
+      final c = await seedConversation(isTemporary: false, messageCount: 2);
+      shortConvIds.add(c.convId);
+    }
+    for (var i = 0; i < shortConvIds.length - 1; i++) {
+      await scheduler1.notifyConversationSwitched(
+        fromConversationId: shortConvIds[i],
+        toConversationId: shortConvIds[i + 1],
+        now: fakeNow,
+      );
+    }
+    expect(providerCalls, 0, reason: '连续切换 8 个短会话当下不得产生模型调用');
+
+    // 切回第一个会话应重置空闲计时（从 90 秒推回 10 分钟）。
+    final beforeReturnDue = (await consolidation.getScheduleState(
+      shortConvIds.first,
+    ))!.dueAt!;
+    await scheduler1.notifyConversationSwitched(
+      fromConversationId: shortConvIds.last,
+      toConversationId: shortConvIds.first,
+      now: fakeNow,
+    );
+    final afterReturnDue = (await consolidation.getScheduleState(
+      shortConvIds.first,
+    ))!.dueAt!;
+    expect(afterReturnDue.isAfter(beforeReturnDue), isTrue);
+
+    // 3. 空闲到期前模拟杀进程（dispose 调度器销毁全部内存计时器），重启后推进时钟并 recoverOnStartup 自动补处理。
+    scheduler1.dispose();
+    fakeNow = fakeNow.add(const Duration(minutes: 15));
+    final scheduler2 = DreamingScheduler(
+      consolidator: makeConsolidator(provider, clock: () => fakeNow),
+      personalization: personalization,
+      consolidation: consolidation,
+      conversations: conversations,
+      clock: () => fakeNow,
+    );
+    addTearDown(scheduler2.dispose);
+    await scheduler2.recoverOnStartup();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(providerCalls, greaterThan(0));
+
+    // 4. 主动压缩长对话复用已生成的 ContextSummary（仅发送未覆盖消息 + 摘要）。
+    final compConv = await seedConversation(
+      isTemporary: false,
+      messageCount: 6,
+    );
+    final compBranch = (await conversations.getThread(compConv.convId))!.branch;
+    final summaryRepo = AgentContextRepository(db);
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-comp-1',
+        conversationId: compConv.convId,
+        runId: null,
+        branchEndId: compBranch[3].id,
+        coveredMessageIds: [for (var i = 0; i < 4; i++) compBranch[i].id],
+        fingerprint: 'fp-comp-1',
+        sourceModel: 'chat-main',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '压缩摘要：前 4 条确认了架构与审批偏好。',
+        createdAt: fakeNow,
+      ),
+    );
+    capturedPayloads.clear();
+    final compJob = (await consolidator.enqueueConversationIfEligible(
+      compConv.convId,
+      ignoreThreshold: true,
+      now: fakeNow,
+    ))!;
+    final compOutcome = (await consolidator.runJob(compJob.id))!;
+    expect(compOutcome.status, ConsolidationJobStatus.completed);
+    expect(capturedPayloads, hasLength(1));
+    expect(capturedPayloads.single['compactionSummary'], isNotNull);
+    final sentUncovered =
+        capturedPayloads.single['incrementalMessages'] as List;
+    expect(sentUncovered.length, 2, reason: '前 4 条已复用压缩摘要，仅发送后续 2 条新增消息');
   });
 }
