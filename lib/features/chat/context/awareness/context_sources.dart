@@ -10,6 +10,7 @@ import '../../../../data/repositories/conversation_repository.dart';
 import '../../../../data/repositories/cross_conversation_queries.dart';
 import '../../../../data/repositories/memory_governance.dart';
 import '../../../../data/repositories/memory_repository.dart';
+import '../../../../data/repositories/memory_summary_resolver.dart';
 import '../../../../data/repositories/project_repository.dart';
 import '../../../memory/memory_retrieval_service.dart';
 import '../context_builder.dart';
@@ -86,10 +87,18 @@ class UserProfileAndSummarySource implements DetailedContextSource {
     final earlyTraces = <ContextTraceItem>[];
     final policy = request.policy;
     final coreEntries = <MemoryEntry>[];
+    final authorizedByScope = <(MemoryScopeType, String?), List<MemoryEntry>>{};
     final blockedProfileEntryIds = <String>{};
     var recordedProfileDisabledTrace = false;
 
-    // 层 1：收集获准的核心信息条目（称呼、档案、稳定偏好与锁定/置顶约束）。
+    void indexAuthorizedEntry(MemoryEntry entry) {
+      final normalizedOwner = entry.scopeType == MemoryScopeType.global
+          ? null
+          : entry.ownerId?.trim();
+      (authorizedByScope[(entry.scopeType, normalizedOwner)] ??= []).add(entry);
+    }
+
+    // 层 1：收集获准的核心信息条目（称呼、档案、稳定偏好与锁定/置顶约束），同时按作用域索引授权条目供层 2 摘要共用。
     if (policy.legacyProfileCompatOnly) {
       // 旧档案可用但全局记忆未开放：只沿兼容通道读取已迁移字段，绝不开放全局记忆搜索。
       final compat = await memories.listLegacyProfileCompatEntries(
@@ -107,6 +116,7 @@ class UserProfileAndSummarySource implements DetailedContextSource {
         );
         for (final entry in scoped) {
           if (entry.legacyProfileField != null) continue;
+          indexAuthorizedEntry(entry);
           if (_isCoreMemoryEntry(entry)) coreEntries.add(entry);
         }
       }
@@ -139,6 +149,7 @@ class UserProfileAndSummarySource implements DetailedContextSource {
           }
           continue;
         }
+        indexAuthorizedEntry(entry);
         if (_isCoreMemoryEntry(entry)) {
           coreEntries.add(entry);
         }
@@ -161,6 +172,10 @@ class UserProfileAndSummarySource implements DetailedContextSource {
     final maxCoreCount = request.isPureChitChat ? 4 : 8;
     final selectedCore = orderedCore.take(maxCoreCount).toList(growable: false);
     final coreEntryIds = {for (final entry in selectedCore) entry.id};
+    // 纯闲聊节流时，被层 1 主动限流截掉的同层核心条目不从层 2 摘要绕道塞回。
+    final summaryDedupCoreIds = request.isPureChitChat
+        ? {for (final entry in orderedCore) entry.id}
+        : coreEntryIds;
 
     final coreLines = <String>[];
     var hasNickname = false;
@@ -214,14 +229,20 @@ class UserProfileAndSummarySource implements DetailedContextSource {
               : '用户基础档案',
           estimatedTokens: ContextBudget.estimateText(coreContent),
           priority: 96,
+          sourceEntryIds: coreEntryIds.toList(growable: false),
           sourceRef: coreEntryIds.isEmpty
               ? 'profile:legacy'
               : 'core:${coreEntryIds.length}',
+          traceMetadata: {
+            if (coreEntryIds.isNotEmpty)
+              'sourceEntryIds': coreEntryIds.toList(growable: false),
+          },
         ),
       );
     }
 
-    // 层 2：经版本校验的个人摘要（按 assistant -> project -> global，跳过已出现在核心信息的条目）。
+    // 层 2：个人摘要（与「关于你」共用纯本地增量回退逻辑；主动注入或读取关闭时绝不绕过限制）。
+    // 全局、助手、项目各自独立维护，不写库、不等待模型，跳过已被核心信息完整覆盖的要点。
     if (policy.proactiveInjectionEnabled && policy.canReadMemory) {
       final scopeTargets = <(MemoryScopeType, String?, String)>[
         if (policy.memoryReadScope.allowsAssistant &&
@@ -232,47 +253,104 @@ class UserProfileAndSummarySource implements DetailedContextSource {
         if (policy.memoryReadScope.allowsGlobal)
           (MemoryScopeType.global, null, '全局记忆摘要'),
       ];
+      var remainingChitChatSummarySlots = request.isPureChitChat
+          ? math.max(0, maxCoreCount - selectedCore.length)
+          : null;
       for (final (scopeType, ownerId, title) in scopeTargets) {
-        final summary = await memories.getValidSummary(
+        if (remainingChitChatSummarySlots != null &&
+            remainingChitChatSummarySlots <= 0) {
+          break;
+        }
+        final normalizedOwner = scopeType == MemoryScopeType.global
+            ? null
+            : ownerId?.trim();
+        final rawScopeEntries =
+            authorizedByScope[(scopeType, normalizedOwner)] ?? const [];
+        // 纯闲聊仅保留稳定背景（锁定/置顶/档案/偏好/已确认核心事实），不夹带普通详细历史笔记。
+        final scopeEntries = request.isPureChitChat
+            ? [
+                for (final entry in rawScopeEntries)
+                  if (MemorySummaryResolver.entryPriorityRank(entry) <= 2)
+                    entry,
+              ]
+            : rawScopeEntries;
+        if (scopeEntries.isEmpty) continue;
+
+        final storedSummary = await memories.getStoredSummary(
           scopeType: scopeType,
-          ownerId: ownerId,
-          now: request.now,
+          ownerId: normalizedOwner,
         );
-        if (summary == null || summary.content.trim().isEmpty) continue;
+        final resolved = MemorySummaryResolver.resolve(
+          scopeType: scopeType,
+          ownerId: normalizedOwner,
+          activeEntries: scopeEntries,
+          storedSummary: storedSummary,
+          maxItems:
+              remainingChitChatSummarySlots ??
+              MemorySummaryResolver.defaultMaxItems,
+        );
+        if (resolved == null || resolved.content.trim().isEmpty) continue;
 
         final summaryCandidateId =
-            'summary:${scopeType.name}:${ownerId ?? 'global'}';
-        final rendered = _renderAuthorizedSummary(
-          summary: summary,
+            'summary:${scopeType.name}:${normalizedOwner ?? 'global'}';
+        final rendered = _renderResolvedSummary(
+          resolved: resolved,
           candidateId: summaryCandidateId,
           title: title,
           userProfileEnabled: policy.userProfileEnabled,
           blockedProfileEntryIds: blockedProfileEntryIds,
-          coreEntryIds: coreEntryIds,
+          coreEntryIds: summaryDedupCoreIds,
           earlyTraces: earlyTraces,
         );
-        if (rendered == null || rendered.isEmpty) continue;
+        if (rendered == null || rendered.text.isEmpty) continue;
+        if (remainingChitChatSummarySlots != null) {
+          remainingChitChatSummarySlots = math.max(
+            0,
+            remainingChitChatSummarySlots - rendered.lineCount,
+          );
+        }
 
         final relevance = switch (scopeType) {
-          MemoryScopeType.project => request.isPureChitChat ? 0.48 : 0.86,
-          MemoryScopeType.assistant => request.isPureChitChat ? 0.46 : 0.82,
-          MemoryScopeType.global => request.isPureChitChat ? 0.42 : 0.78,
+          MemoryScopeType.project => request.isPureChitChat ? 0.62 : 0.86,
+          MemoryScopeType.assistant => request.isPureChitChat ? 0.60 : 0.82,
+          MemoryScopeType.global => request.isPureChitChat ? 0.58 : 0.78,
         };
+        final selectionReason = switch (resolved.origin) {
+          MemorySummaryOrigin.savedValid =>
+            '已保存摘要（基于 ${rendered.sourceEntryIds.length} 条有效记忆）',
+          MemorySummaryOrigin.localIncrementalFallback =>
+            '本地增量回退摘要（保留 ${resolved.reusedItemCount} 条有效要点，补齐 ${resolved.patchedItemCount} 条受影响记忆）',
+          MemorySummaryOrigin.localDeterministicFallback =>
+            '本地回退摘要（基于 ${rendered.sourceEntryIds.length} 条已提交记忆实时生成）',
+        };
+        final sourceRef =
+            resolved.summaryId != null && resolved.summaryVersion != null
+            ? 'summary:${resolved.summaryId}@v${resolved.summaryVersion}'
+            : 'summary:local:${scopeType.name}:${normalizedOwner ?? 'global'}';
         candidates.add(
           ContextCandidate(
             id: summaryCandidateId,
             sourceKind: kind,
             bucket: ContextBudgetBucket.profileAndSummary,
             title: title,
-            content: rendered,
+            content: rendered.text,
             relevance: relevance,
-            version: 's:${summary.id}:v${summary.version}',
-            selectionReason: '基于 ${summary.sourceEntryIds.length} 条有效记忆的已校验摘要',
-            estimatedTokens: ContextBudget.estimateText(rendered),
+            version: resolved.versionToken,
+            selectionReason: selectionReason,
+            estimatedTokens: ContextBudget.estimateText(rendered.text),
             priority: 75,
+            sourceEntryIds: rendered.sourceEntryIds,
             memoryScopeType: scopeType,
-            memoryOwnerId: ownerId,
-            sourceRef: 'summary:${summary.id}@v${summary.version}',
+            memoryOwnerId: normalizedOwner,
+            sourceRef: sourceRef,
+            traceMetadata: {
+              'summaryOrigin': resolved.origin.name,
+              'summarySourceLabel': resolved.origin.label,
+              'reusedItemCount': resolved.reusedItemCount,
+              'patchedItemCount': resolved.patchedItemCount,
+              if (rendered.sourceEntryIds.isNotEmpty)
+                'sourceEntryIds': rendered.sourceEntryIds,
+            },
           ),
         );
       }
@@ -284,8 +362,9 @@ class UserProfileAndSummarySource implements DetailedContextSource {
     );
   }
 
-  String? _renderAuthorizedSummary({
-    required MemorySummary summary,
+  ({String text, List<String> sourceEntryIds, int lineCount})?
+  _renderResolvedSummary({
+    required ResolvedMemorySummary resolved,
     required String candidateId,
     required String title,
     required bool userProfileEnabled,
@@ -293,11 +372,20 @@ class UserProfileAndSummarySource implements DetailedContextSource {
     required Set<String> coreEntryIds,
     required List<ContextTraceItem> earlyTraces,
   }) {
-    if (summary.structuredItems.isNotEmpty) {
+    final baseMeta = <String, dynamic>{
+      'summaryOrigin': resolved.origin.name,
+      'summarySourceLabel': resolved.origin.label,
+      if (resolved.sourceEntryIds.isNotEmpty)
+        'sourceEntryIds': resolved.sourceEntryIds,
+    };
+
+    if (resolved.items.isNotEmpty) {
       final keptLines = <String>[];
+      final keptSourceIds = <String>[];
+      final seenSourceIds = <String>{};
       var skippedByCore = 0;
       var skippedByProfilePolicy = 0;
-      for (final item in summary.structuredItems) {
+      for (final item in resolved.items) {
         final text = item.text.trim();
         if (text.isEmpty) continue;
         if (!userProfileEnabled &&
@@ -310,11 +398,10 @@ class UserProfileAndSummarySource implements DetailedContextSource {
           skippedByCore++;
           continue;
         }
-        final cond = item.condition?.trim();
-        final label = (cond != null && cond.isNotEmpty)
-            ? '${item.topic}·$cond'
-            : item.topic;
-        keptLines.add('- [$label] $text');
+        keptLines.add(MemorySummaryResolver.formatItemLine(item));
+        for (final id in item.sourceEntryIds) {
+          if (seenSourceIds.add(id)) keptSourceIds.add(id);
+        }
       }
       if (skippedByProfilePolicy > 0) {
         earlyTraces.add(
@@ -323,12 +410,13 @@ class UserProfileAndSummarySource implements DetailedContextSource {
             sourceKind: kind,
             bucket: ContextBudgetBucket.profileAndSummary,
             title: '$title（个人资料项）',
-            version: 's:${summary.id}:v${summary.version}',
+            version: resolved.versionToken,
             estimatedTokens: 0,
             relevance: 0.0,
             selected: false,
             status: ContextTraceStatus.disabled,
             reason: '已过滤未获个人资料授权的摘要要点',
+            metadata: baseMeta,
           ),
         );
       }
@@ -340,60 +428,71 @@ class UserProfileAndSummarySource implements DetailedContextSource {
               sourceKind: kind,
               bucket: ContextBudgetBucket.profileAndSummary,
               title: title,
-              version: 's:${summary.id}:v${summary.version}',
+              version: resolved.versionToken,
               estimatedTokens: 0,
               relevance: 0.0,
               selected: false,
               status: ContextTraceStatus.deduplicated,
               winnerId: 'profile:user',
               reason: '摘要要点均已包含在核心信息中，避免重复注入',
+              metadata: baseMeta,
             ),
           );
         }
         return null;
       }
-      return keptLines.join('\n');
+      return (
+        text: keptLines.join('\n'),
+        sourceEntryIds: keptSourceIds,
+        lineCount: keptLines.length,
+      );
     }
 
     // 兼容无结构化要点的旧摘要文本。
     if (!userProfileEnabled &&
-        summary.sourceEntryIds.any(blockedProfileEntryIds.contains)) {
+        resolved.sourceEntryIds.any(blockedProfileEntryIds.contains)) {
       earlyTraces.add(
         ContextTraceItem(
           candidateId: candidateId,
           sourceKind: kind,
           bucket: ContextBudgetBucket.profileAndSummary,
           title: title,
-          version: 's:${summary.id}:v${summary.version}',
+          version: resolved.versionToken,
           estimatedTokens: 0,
           relevance: 0.0,
           selected: false,
           status: ContextTraceStatus.disabled,
           reason: '摘要包含未获个人资料授权的来源，已按策略跳过',
+          metadata: baseMeta,
         ),
       );
       return null;
     }
-    if (summary.sourceEntryIds.isNotEmpty &&
-        summary.sourceEntryIds.every(coreEntryIds.contains)) {
+    if (resolved.sourceEntryIds.isNotEmpty &&
+        resolved.sourceEntryIds.every(coreEntryIds.contains)) {
       earlyTraces.add(
         ContextTraceItem(
           candidateId: candidateId,
           sourceKind: kind,
           bucket: ContextBudgetBucket.profileAndSummary,
           title: title,
-          version: 's:${summary.id}:v${summary.version}',
+          version: resolved.versionToken,
           estimatedTokens: 0,
           relevance: 0.0,
           selected: false,
           status: ContextTraceStatus.deduplicated,
           winnerId: 'profile:user',
           reason: '摘要来源均已包含在核心信息中，避免重复注入',
+          metadata: baseMeta,
         ),
       );
       return null;
     }
-    return summary.content.trim();
+    return (
+      text: resolved.content.trim(),
+      sourceEntryIds: resolved.sourceEntryIds,
+      lineCount: 1,
+    );
   }
 
   static bool _isCoreMemoryEntry(MemoryEntry entry) =>
@@ -767,6 +866,7 @@ class LongTermMemorySource implements DetailedContextSource {
       estimatedTokens: ContextBudget.estimateText(line),
       priority: _memoryPriority(entry),
       memoryEntryId: entry.id,
+      sourceEntryIds: [entry.id],
       memoryTopic: topic,
       memoryCondition: condition,
       memoryScopeType: entry.scopeType,
@@ -780,6 +880,7 @@ class LongTermMemorySource implements DetailedContextSource {
       sourceRef: 'memory:${entry.id}@v${entry.revision}',
       traceMetadata: {
         'scoringPath': scoringPath,
+        'sourceEntryIds': [entry.id],
         if (fallbackReason != null && fallbackReason != 'none')
           'fallbackReason': fallbackReason,
         'condition': ?condition,

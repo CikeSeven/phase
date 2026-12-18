@@ -373,6 +373,22 @@ void main() {
       ),
       traces: const [
         ContextTraceItem(
+          candidateId: 'summary:global:global',
+          sourceKind: ContextSourceKind.userProfileAndSummary,
+          bucket: ContextBudgetBucket.profileAndSummary,
+          title: '全局记忆摘要',
+          version: 's:sum1:v2+local(1r/1p:m1@v2,m2@v1)',
+          estimatedTokens: 120,
+          relevance: 0.78,
+          selected: true,
+          reason: '本地增量回退摘要（保留 1 条有效要点，补齐 1 条受影响记忆）',
+          metadata: {
+            'summaryOrigin': 'localIncrementalFallback',
+            'summarySourceLabel': '本地增量回退',
+            'sourceEntryIds': ['m1', 'm2'],
+          },
+        ),
+        ContextTraceItem(
           candidateId: 'memory:m1',
           sourceKind: ContextSourceKind.longTermMemory,
           bucket: ContextBudgetBucket.longTermMemory,
@@ -380,8 +396,13 @@ void main() {
           version: 'm:m1:v2',
           estimatedTokens: 360,
           relevance: 0.91,
-          selected: true,
-          reason: '中文全文索引命中',
+          selected: false,
+          status: ContextTraceStatus.deduplicated,
+          winnerId: 'summary:global:global',
+          reason: '来源已包含在已入选的核心信息或个人摘要中，避免跨层重复注入',
+          metadata: {
+            'sourceEntryIds': ['m1'],
+          },
         ),
       ],
       sourceErrors: const {},
@@ -423,8 +444,10 @@ void main() {
 
     expect(find.text('下一轮个性化预览'), findsOneWidget);
     expect(find.text('480 / 6400 token'), findsOneWidget);
+    expect(find.text('摘要：本地增量回退'), findsOneWidget);
+    expect(find.textContaining('来源 ID：m1, m2'), findsOneWidget);
     expect(find.textContaining('全局记忆（偏好）'), findsOneWidget);
-    expect(find.text('中文全文索引命中'), findsOneWidget);
+    expect(find.text('胜出：summary:global:global'), findsOneWidget);
     expect(find.text('自动记忆整理'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('context-debug-consolidation-records')),

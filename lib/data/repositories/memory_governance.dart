@@ -9,6 +9,7 @@ import '../datasources/local/app_database.dart';
 import '../datasources/local/memory_search_fts.dart';
 import '../models/memory_entry.dart';
 import 'memory_repository.dart';
+import 'memory_summary_resolver.dart';
 
 /// 记忆导入结果统计。
 class MemoryImportResult {
@@ -128,6 +129,28 @@ extension MemoryGovernanceX on MemoryRepository {
         db.memorySummaries,
       )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
       return rows.map(_summaryFromRow).toList();
+    } on Failure {
+      rethrow;
+    } on Exception catch (e) {
+      throw StorageFailure('读取记忆摘要失败', cause: e);
+    }
+  }
+
+  /// 纯只读读取指定作用域已落库的派生摘要（无论 `valid` 为 true/false 均原样返回，绝不写库）。
+  Future<MemorySummary?> getStoredSummary({
+    required MemoryScopeType scopeType,
+    String? ownerId,
+  }) async {
+    try {
+      if (scopeType != MemoryScopeType.global &&
+          (ownerId == null || ownerId.trim().isEmpty)) {
+        return null;
+      }
+      final scopeKey = memorySummaryScopeKey(scopeType, ownerId);
+      final row = await (db.select(
+        db.memorySummaries,
+      )..where((t) => t.scopeKey.equals(scopeKey))).getSingleOrNull();
+      return row == null ? null : _summaryFromRow(row);
     } on Failure {
       rethrow;
     } on Exception catch (e) {
@@ -275,13 +298,13 @@ extension MemoryGovernanceX on MemoryRepository {
 
   /// 基于当前作用域内所有有效、未过期条目即时重建结构化确定性派生摘要（无需模型调用）。
   ///
-  /// 优先保留 `locked`、`pinned`、`isUserConfirmed` 等稳定核心偏好，避免无关新条目挤出关键事实；
-  /// 按主题分组渲染简洁文本并输出带来源 ID 与版本的 [MemorySummaryItem] 清单。
+  /// 优先保留 `locked`、`pinned`、`isUserConfirmed` 等稳定核心偏好，保留仍有效的旧要点并仅补齐受影响部分，
+  /// 按主题输出带适用条件、来源 ID 与版本的 [MemorySummaryItem] 清单。
   Future<MemorySummary?> rebuildDeterministicSummary({
     required MemoryScopeType scopeType,
     String? ownerId,
-    int maxEntries = 12,
-    int maxCharacters = 1200,
+    int maxEntries = MemorySummaryResolver.defaultMaxItems,
+    int maxCharacters = MemorySummaryResolver.defaultMaxCharacters,
     DateTime? now,
   }) async {
     try {
@@ -313,59 +336,38 @@ extension MemoryGovernanceX on MemoryRepository {
         return null;
       }
 
-      active.sort(_compareSummaryPriority);
-
-      final picked = <MemoryEntry>[];
-      final items = <MemorySummaryItem>[];
-      var estimatedChars = 0;
-      for (final entry in active.take(maxEntries)) {
-        final topicLabel = _resolvedSummaryTopic(entry);
-        final single = entry.content.replaceAll(RegExp(r'\s+'), ' ').trim();
-        final lineLen = topicLabel.length + single.length + 6;
-        if (estimatedChars + lineLen > maxCharacters && picked.isNotEmpty) {
-          break;
-        }
-        picked.add(entry);
-        items.add(
-          MemorySummaryItem(
-            id: entry.id,
-            topic: topicLabel,
-            text: single,
-            sourceEntryIds: [entry.id],
-            sourceRevisions: {entry.id: entry.revision},
-          ),
-        );
-        estimatedChars += lineLen;
+      final existing = await getStoredSummary(
+        scopeType: scopeType,
+        ownerId: normalizedOwner,
+      );
+      final resolved = MemorySummaryResolver.resolve(
+        scopeType: scopeType,
+        ownerId: normalizedOwner,
+        activeEntries: active,
+        storedSummary: existing,
+        maxItems: maxEntries,
+        maxCharacters: maxCharacters,
+      );
+      if (resolved == null || resolved.items.isEmpty) {
+        await invalidateSummariesTx(scopeType, normalizedOwner);
+        return null;
       }
 
-      // 按主题分组渲染，同时保持每主题首次出现顺序与稳定优先级一致。
-      final grouped = <String, List<MemorySummaryItem>>{};
-      for (final item in items) {
-        grouped.putIfAbsent(item.topic, () => []).add(item);
-      }
-      final renderedLines = <String>[];
-      var usedChars = 0;
-      for (final entry in grouped.entries) {
-        final topic = entry.key;
-        final groupItems = entry.value;
-        final line = groupItems.length == 1
-            ? '- [$topic] ${groupItems.first.text}'
-            : '- [$topic] ${groupItems.map((e) => e.text).join('；')}';
-        if (usedChars + line.length + 1 > maxCharacters &&
-            renderedLines.isNotEmpty) {
-          break;
-        }
-        renderedLines.add(line);
-        usedChars += line.length + 1;
-      }
+      final entryById = {for (final entry in active) entry.id: entry};
+      final picked = [
+        for (final id in resolved.sourceEntryIds)
+          if (entryById[id] != null) entryById[id]!,
+      ];
 
       return await saveSummary(
         scopeType: scopeType,
         ownerId: normalizedOwner,
-        content: renderedLines.join('\n'),
+        content: resolved.content,
         sourceEntries: picked,
-        structuredItems: items,
-        sourceModel: 'local-deterministic',
+        structuredItems: resolved.items,
+        sourceModel: resolved.reusedItemCount > 0
+            ? (existing?.sourceModel ?? 'local-deterministic')
+            : 'local-deterministic',
       );
     } on Failure {
       rethrow;
@@ -1517,35 +1519,6 @@ bool _isScopeValidAndAuthorized(
     return false;
   }
   return true;
-}
-
-String _resolvedSummaryTopic(MemoryEntry entry) {
-  final t = entry.topic.trim();
-  return t.isNotEmpty ? t : entry.category.label;
-}
-
-int _categorySummaryWeight(MemoryCategory category) => switch (category) {
-  MemoryCategory.fact => 3,
-  MemoryCategory.preference => 3,
-  MemoryCategory.project => 2,
-  MemoryCategory.assistantKnowledge => 2,
-  MemoryCategory.experience => 1,
-  MemoryCategory.other => 0,
-};
-
-int _compareSummaryPriority(MemoryEntry a, MemoryEntry b) {
-  if (a.locked != b.locked) return a.locked ? -1 : 1;
-  if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-  if (a.isUserConfirmed != b.isUserConfirmed) {
-    return a.isUserConfirmed ? -1 : 1;
-  }
-  if (a.legacyConfirmationUnknown != b.legacyConfirmationUnknown) {
-    return a.legacyConfirmationUnknown ? -1 : 1;
-  }
-  final catDiff = _categorySummaryWeight(b.category)
-      .compareTo(_categorySummaryWeight(a.category));
-  if (catDiff != 0) return catDiff;
-  return b.updatedAt.compareTo(a.updatedAt);
 }
 
 /// 严格校验导入记录中的 `scopeType`：未提供时默认 `global`，显式提供但不在枚举内时返回 null（拒绝静默降级）。

@@ -323,9 +323,21 @@ class MemoryTool extends Tool {
   String get name => write ? 'write_memory' : 'read_memory';
 
   @override
-  String get description => write
-      ? '保存长期记忆条目。支持指定作用域（assistant/global/project）、分类与置顶；写入前检查重复或冲突，可按 mode 执行新增、替换或合并。'
-      : '按关键词或分类检索当前授权范围内的长期记忆；query 为空时列出近期有效条目。';
+  String get description {
+    if (!write) {
+      return '按关键词或分类检索当前授权范围内的长期记忆；query 为空时列出近期有效条目。';
+    }
+    final policy = effectivePolicy;
+    final canAutoSaveStableFact =
+        policy != null &&
+        policy.canWriteMemoryByTool &&
+        policy.backgroundUpdateMode == MemoryUpdateMode.autoUpdate &&
+        policy.mainSessionWriteApproval == ToolPolicy.allow;
+    if (canAutoSaveStableFact) {
+      return '保存长期记忆条目。用户明确要求记住或纠正时调用，也可在自动更新授权下及时保存明确、稳定的重要事实或偏好，不写入临时寒暄或一次性细节；支持指定作用域（assistant/global/project）、分类与置顶，可按 mode 执行新增、替换或合并。';
+    }
+    return '保存长期记忆条目。仅在用户明确要求记住、纠正或替换长期事实时调用，遵循当前审批策略；支持指定作用域（assistant/global/project）、分类与置顶，可按 mode 执行新增、替换或合并。';
+  }
 
   @override
   Map<String, dynamic> get inputSchema => write
