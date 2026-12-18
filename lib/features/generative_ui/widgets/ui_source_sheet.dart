@@ -17,6 +17,7 @@ import '../models/ui_document.dart';
 Future<void> showUiSourceSheet(
   BuildContext context, {
   required UiDocument doc,
+  List<UiDiagnostic>? diagnostics,
   List<UiVersionEntry> versions = const [],
   String? initialTab,
 }) {
@@ -27,6 +28,7 @@ Future<void> showUiSourceSheet(
     sheetAnimationStyle: AppMotion.sheetStyle(context),
     builder: (context) => _UiSourceSheetBody(
       doc: doc,
+      diagnostics: diagnostics ?? doc.diagnostics,
       versions: versions,
       initialTab: initialTab,
     ),
@@ -38,11 +40,13 @@ enum _SourceTab { source, diagnostics, versions }
 class _UiSourceSheetBody extends StatefulWidget {
   const _UiSourceSheetBody({
     required this.doc,
+    required this.diagnostics,
     required this.versions,
     this.initialTab,
   });
 
   final UiDocument doc;
+  final List<UiDiagnostic> diagnostics;
   final List<UiVersionEntry> versions;
   final String? initialTab;
 
@@ -60,7 +64,7 @@ class _UiSourceSheetBodyState extends State<_UiSourceSheetBody> {
     if (widget.initialTab == 'versions' && widget.versions.length > 1) {
       _tab = _SourceTab.versions;
     } else if (widget.initialTab == 'diagnostics' &&
-        widget.doc.diagnostics.isNotEmpty) {
+        widget.diagnostics.isNotEmpty) {
       _tab = _SourceTab.diagnostics;
     } else {
       _tab = _SourceTab.source;
@@ -76,10 +80,10 @@ class _UiSourceSheetBodyState extends State<_UiSourceSheetBody> {
     final activeSource = _selectedSourceOverride ?? widget.doc.rawSource;
     final options = <({_SourceTab value, String label})>[
       (value: _SourceTab.source, label: '描述源码'),
-      if (widget.doc.diagnostics.isNotEmpty)
+      if (widget.diagnostics.isNotEmpty)
         (
           value: _SourceTab.diagnostics,
-          label: '诊断 (${widget.doc.diagnostics.length})',
+          label: '诊断 (${widget.diagnostics.length})',
         ),
       if (widget.versions.length > 1)
         (value: _SourceTab.versions, label: '版本 (${widget.versions.length})'),
@@ -88,7 +92,7 @@ class _UiSourceSheetBodyState extends State<_UiSourceSheetBody> {
     return AppSheet(
       title: title,
       subtitle: 'v${widget.doc.revision} · ${widget.doc.nodeCount} 节点',
-      scrollableChild: false,
+      scrollableChild: true,
       titleTrailing: IconButton(
         tooltip: '复制描述',
         icon: QiaoyueIcon(QiaoyueIcons.copy, size: 18, color: qy.ink2),
@@ -157,7 +161,7 @@ class _UiSourceSheetBodyState extends State<_UiSourceSheetBody> {
 
   Widget _buildDiagnosticsView(BuildContext context) {
     final qy = context.qy;
-    final items = widget.doc.diagnostics;
+    final items = widget.diagnostics;
     return ListView.separated(
       itemCount: items.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),

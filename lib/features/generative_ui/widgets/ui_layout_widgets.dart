@@ -86,7 +86,12 @@ class UiLayoutNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return uiGuardBuild(context, () => _buildLayout(context));
+    return uiGuardBuild(
+      context,
+      () => _buildLayout(context),
+      controller: controller,
+      node: node,
+    );
   }
 
   Widget _buildLayout(BuildContext context) {

@@ -538,19 +538,20 @@ abstract final class UiParser {
 
   static int _findOpenTagEnd(String src, int start) {
     var i = start + openTagPrefix.length;
-    String? quote;
+    String? closingQuote;
     var braceDepth = 0;
     while (i < src.length) {
       final ch = src[i];
-      if (quote != null) {
+      if (closingQuote != null) {
         if (ch == r'\' && i + 1 < src.length) {
           i += 2;
           continue;
         }
-        if (ch == quote) quote = null;
+        if (ch == closingQuote) closingQuote = null;
       } else {
-        if (ch == '"' || ch == "'") {
-          quote = ch;
+        final close = _closingQuoteFor(ch);
+        if (close != null) {
+          closingQuote = close;
         } else if (ch == '{') {
           braceDepth++;
         } else if (ch == '}' && braceDepth > 0) {
@@ -601,14 +602,14 @@ abstract final class UiParser {
       }
       if (i >= raw.length) break;
       final ch = raw[i];
-      if (ch == '"' || ch == "'") {
-        final quote = ch;
+      final closingQuote = _closingQuoteFor(ch);
+      if (closingQuote != null) {
         i++;
         final buf = StringBuffer();
-        while (i < raw.length && raw[i] != quote) {
+        while (i < raw.length && raw[i] != closingQuote) {
           if (raw[i] == r'\' && i + 1 < raw.length) {
             final nxt = raw[i + 1];
-            if (nxt == quote || nxt == r'\') {
+            if (nxt == closingQuote || nxt == ch || nxt == r'\') {
               buf.write(nxt);
               i += 2;
               continue;
@@ -699,18 +700,19 @@ abstract final class UiParser {
 
   static int _findMatchingBrace(String src, int openIdx) {
     var depth = 0;
-    String? quote;
+    String? closingQuote;
     for (var i = openIdx; i < src.length; i++) {
       final c = src[i];
-      if (quote != null) {
+      if (closingQuote != null) {
         if (c == r'\' && i + 1 < src.length) {
           i++;
           continue;
         }
-        if (c == quote) quote = null;
+        if (c == closingQuote) closingQuote = null;
       } else {
-        if (c == '"' || c == "'") {
-          quote = c;
+        final close = _closingQuoteFor(c);
+        if (close != null) {
+          closingQuote = close;
         } else if (c == '{') {
           depth++;
         } else if (c == '}') {
@@ -721,6 +723,15 @@ abstract final class UiParser {
     }
     return -1;
   }
+
+  /// 兼容 ASCII 引号与模型在中文语境下偶发输出的配对弯引号，防止属性值在空白处被截断为脏裸值。
+  static String? _closingQuoteFor(String ch) => switch (ch) {
+    '"' => '"',
+    "'" => "'",
+    '“' => '”',
+    '‘' => '’',
+    _ => null,
+  };
 
   static bool _isWs(int c) => c == 32 || c == 9 || c == 10 || c == 13;
 
@@ -978,19 +989,20 @@ class _XmlBodyParser {
       c == 95;
 
   int _findTagClose(int from) {
-    String? quote;
+    String? closingQuote;
     var braceDepth = 0;
     for (var i = from; i < src.length; i++) {
       final c = src[i];
-      if (quote != null) {
+      if (closingQuote != null) {
         if (c == r'\' && i + 1 < src.length) {
           i++;
           continue;
         }
-        if (c == quote) quote = null;
+        if (c == closingQuote) closingQuote = null;
       } else {
-        if (c == '"' || c == "'") {
-          quote = c;
+        final close = UiParser._closingQuoteFor(c);
+        if (close != null) {
+          closingQuote = close;
         } else if (c == '{') {
           braceDepth++;
         } else if (c == '}' && braceDepth > 0) {

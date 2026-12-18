@@ -191,6 +191,8 @@ class UiBlockController extends ChangeNotifier {
   Map<String, Object?> _computed = const {};
   final Map<String, String> _fieldErrors = {};
   final Map<String, UiFieldValidationRule> _registeredRules = {};
+  // 运行期求值与渲染诊断（不触发 notifyListeners，避免 build 期间重入；供「查看描述 -> 诊断」检视）。
+  final Map<String, UiDiagnostic> _runtimeDiagnostics = {};
 
   bool _submitted = false;
   Map<String, Object?>? _submittedValues;
@@ -223,6 +225,10 @@ class UiBlockController extends ChangeNotifier {
   final Map<(String actionId, int attempt), VoidCallback> _cancelCallbacks = {};
 
   UiDocument get doc => _doc;
+  List<UiDiagnostic> get allDiagnostics => [
+    ..._doc.diagnostics,
+    ..._runtimeDiagnostics.values,
+  ];
   Map<String, Object?> get values => Map.unmodifiable(_values);
   Map<String, Object?> get computed => Map.unmodifiable(_computed);
   Map<String, String> get fieldErrors => Map.unmodifiable(_fieldErrors);
@@ -266,6 +272,7 @@ class UiBlockController extends ChangeNotifier {
     bool isToolDataLoading = false,
   }) {
     _doc = nextDoc;
+    _runtimeDiagnostics.clear();
     for (final decl in nextDoc.states) {
       _values.putIfAbsent(decl.name, () => decl.initial);
     }
@@ -994,7 +1001,26 @@ class UiBlockController extends ChangeNotifier {
   VoidCallback? _removeCancelCallback(String actionId, int attempt) =>
       _cancelCallbacks.remove((actionId, attempt));
 
+  /// 记录运行期求值/渲染诊断（按节点与错误码去重，不通知重建，避免 build 阶段重入）。
+  void recordRuntimeDiagnostic(UiDiagnostic diagnostic) {
+    final key = '${diagnostic.nodeKey ?? ''}|${diagnostic.code ?? ''}';
+    if (!_runtimeDiagnostics.containsKey(key) &&
+        _runtimeDiagnostics.length >= 64) {
+      return;
+    }
+    _runtimeDiagnostics[key] = diagnostic;
+  }
+
+  /// 节点重新成功渲染时清除该节点先前的运行期错误诊断。
+  void clearNodeRuntimeDiagnostic(String nodeKey) {
+    if (_runtimeDiagnostics.isEmpty) return;
+    _runtimeDiagnostics.removeWhere((_, d) => d.nodeKey == nodeKey);
+  }
+
   void _recomputeDerived() {
+    _runtimeDiagnostics.removeWhere(
+      (_, d) => d.code == 'runtime_computed_error',
+    );
     if (_doc.computeds.isEmpty) {
       _computed = const {};
       return;
@@ -1009,8 +1035,16 @@ class UiBlockController extends ChangeNotifier {
         final val = _expr.evaluate(comp.expr, scope);
         next[comp.name] = val;
         scope[comp.name] = val;
-      } on UiExprException {
+      } on UiExprException catch (e) {
         next[comp.name] = null;
+        recordRuntimeDiagnostic(
+          UiDiagnostic(
+            severity: UiDiagnosticSeverity.warning,
+            message: '派生字段 ${comp.name} 求值失败：${e.message}',
+            nodeKey: '${_doc.id}/computed:${comp.name}',
+            code: 'runtime_computed_error',
+          ),
+        );
       }
     }
     _computed = next;

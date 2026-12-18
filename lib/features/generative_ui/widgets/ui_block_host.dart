@@ -536,7 +536,12 @@ class _UiBlockHostState extends State<UiBlockHost> {
           leadingIcon: QiaoyueIcon(QiaoyueIcons.code, size: 15, color: qy.ink2),
           onPressed: () {
             _moreMenuCtrl.close();
-            showUiSourceSheet(context, doc: doc, versions: versions);
+            showUiSourceSheet(
+              context,
+              doc: doc,
+              diagnostics: _controller.allDiagnostics,
+              versions: versions,
+            );
           },
           child: const Text('查看描述'),
         ),
@@ -552,6 +557,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
               showUiSourceSheet(
                 context,
                 doc: doc,
+                diagnostics: _controller.allDiagnostics,
                 versions: versions,
                 initialTab: 'versions',
               );
@@ -979,6 +985,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
                 onTap: () => showUiSourceSheet(
                   context,
                   doc: doc,
+                  diagnostics: _controller.allDiagnostics,
                   versions: versions,
                   initialTab: 'diagnostics',
                 ),
@@ -1051,6 +1058,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
             onTap: () => showUiSourceSheet(
               context,
               doc: doc,
+              diagnostics: _controller.allDiagnostics,
               versions: versions,
               initialTab: 'diagnostics',
             ),

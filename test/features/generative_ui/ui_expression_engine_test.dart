@@ -109,6 +109,35 @@ void main() {
       expect(byFieldDesc, '乙 / 甲');
     });
 
+    test('高密度 samplePath 曲线（官方 72 步与 180 步万花尺）在默认步数预算内正常求值', () {
+      final officialPath = engine.evaluate(
+        'samplePath(0, 360, 72, a => [188 + a/360*116, 100 - 72*sin(rad(a))])',
+        const {},
+      ) as String;
+      expect(officialPath.startsWith('M '), isTrue);
+      expect(officialPath.contains(' L '), isTrue);
+
+      final spirographPath = engine.evaluate(
+        'samplePath(0, 2880, 1200, t => [160 + 1.25 * ((48 - rr) * cos(rad(t)) + dd * cos(rad(t * (48 - rr) / rr))), 160 + 1.25 * ((48 - rr) * sin(rad(t)) - dd * sin(rad(t * (48 - rr) / rr)))])',
+        const {'rr': 22.0, 'dd': 38.0},
+      ) as String;
+      expect(spirographPath.startsWith('M '), isTrue);
+      expect(spirographPath.contains(' L '), isTrue);
+    });
+
+    test('表达式字符串兼容配对中文弯引号，游离弯引号报受控语法错误', () {
+      expect(
+        engine.evaluate('“r=” + str(rr) + “, d=” + str(dd)', const {
+          'rr': 22.0,
+          'dd': 38.0,
+        }),
+        'r=22, d=38',
+      );
+      expect(engine.evaluate('‘ok’', const {}), 'ok');
+      expect(engine.validateSyntax('“unclosed'), isNotNull);
+      expect(engine.validateSyntax('a + ”'), isNotNull);
+    });
+
     test('三角与角度换算精确', () {
       expect(
         engine.evaluate('sin(rad(30))', const {}) as num,
