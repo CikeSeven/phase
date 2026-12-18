@@ -318,8 +318,8 @@ abstract final class ToolDiscoveryLayers {
     'shizuku_display' => const ['shizuku虚拟屏', '虚拟屏幕', '后台屏幕'],
     'generate_image' => const ['画图', '生图', '生成图片', '文生图', 'image'],
     'generate_video' => const ['生成视频', '视频创作', 'video'],
-    'read_file' => const ['读文件', '查看代码', 'file', 'read'],
-    'write_file' => const ['写文件', '新建文件', 'file', 'write'],
+    'read_file' => const ['读文件', '读取文件', '查看代码', 'file', 'read'],
+    'write_file' => const ['写文件', '写入文件', '新建文件', 'file', 'write'],
     'edit_file' => const ['改文件', '编辑代码', 'patch', 'edit'],
     'list_files' => const ['目录', '列出文件', 'ls', 'tree'],
     'grep' => const ['搜索代码', '全文检索', '正则', 'grep'],
@@ -414,7 +414,7 @@ abstract final class ToolDiscoveryLayers {
       inputSchema: tool.inputSchema,
       definitionRevision: tool.source.definitionRevision,
       activationMode: isAlreadyActive ? 'already_active' : 'native',
-      keywords: keywordsForBuiltIn(tool.name),
+      keywords: [...keywordsForBuiltIn(tool.name), domainLabel(domain)],
     );
   }
 }
