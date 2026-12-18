@@ -11,6 +11,8 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
+import '../execution/execution_api.g.dart';
+import '../execution/execution_setup_controller.dart';
 import '../../../data/models/conversation_mode.dart';
 import '../memory/memory_consolidation_records_sheet.dart';
 import '../../../data/models/generating_send_mode.dart';
@@ -29,6 +31,7 @@ import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
 import 'generation_speed_display_controller.dart';
 import 'input_text_animation_controller.dart';
+import 'live_island_controller.dart';
 import 'predictive_back_controller.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -74,7 +77,7 @@ class SettingsSearchResults extends ConsumerWidget {
       '放行',
     ],
     ['规则', '确认', '自动', '工具规则', '策略'],
-    ['通知', '提醒', '后台', '任务通知'],
+    ['通知', '提醒', '后台', '任务通知', '灵动岛', '实时动态', '超级岛', '流体云'],
     ['工作区', '环境', 'ubuntu', 'linux', '沙盒', '依赖', '包', 'packages'],
     ['mcp', '远程工具', 'stdio', 'http', '扩展'],
     ['skills', '技能', '文档', '资源'],
@@ -160,6 +163,42 @@ class SettingsSearchResults extends ConsumerWidget {
             content: Text(
               error is Failure ? error.userMessage : '生成速度显示设置保存失败',
             ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _toggleLiveIsland(
+    BuildContext context,
+    WidgetRef ref,
+    bool next, {
+    required bool notificationsOk,
+    required bool liveUpdatesAllowed,
+  }) async {
+    try {
+      await ref.read(liveIslandControllerProvider.notifier).setEnabled(next);
+      if (next && context.mounted) {
+        if (!notificationsOk) {
+          unawaited(
+            ref
+                .read(executionSetupControllerProvider.notifier)
+                .openPermission(PermissionScreen.notifications),
+          );
+        } else if (!liveUpdatesAllowed) {
+          unawaited(
+            ref
+                .read(executionSetupControllerProvider.notifier)
+                .openPermission(PermissionScreen.liveUpdates),
+          );
+        }
+      }
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '灵动岛设置保存失败'),
           ),
         );
     }
@@ -254,6 +293,16 @@ class SettingsSearchResults extends ConsumerWidget {
       settingsPredictiveBackControllerProvider,
     );
     final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
+    final liveIslandEnabled = ref.watch(liveIslandControllerProvider);
+    final capabilities = ref
+        .watch(executionSetupControllerProvider)
+        .value
+        ?.capabilities
+        .value;
+    final liveUpdatesSupported = capabilities?.liveUpdatesSupported == true;
+    final notificationsOk = capabilities?.notificationsAllowed == true;
+    final liveUpdatesAllowed = capabilities?.liveUpdatesAllowed == true;
+    final liveIslandReady = notificationsOk && liveUpdatesAllowed;
 
     final entries = <_SearchEntry>[
       for (final p in providers) ...[
@@ -429,6 +478,60 @@ class SettingsSearchResults extends ConsumerWidget {
         keywords: ['图像', '图片', '视频', '生图', '媒体'],
         route: '/settings/extensions',
       ),
+      if (liveUpdatesSupported)
+        _SearchEntry(
+          icon: QiaoyueIcons.island,
+          title: '灵动岛',
+          breadcrumb: !liveIslandEnabled
+              ? '设置 › 执行与设备 · 已关闭'
+              : liveIslandReady
+              ? '设置 › 执行与设备 · 实时动态 · 已允许'
+              : '设置 › 执行与设备 · 系统未允许实时动态',
+          keywords: const [
+            '灵动岛',
+            '实时动态',
+            '超级岛',
+            '流体云',
+            '通知',
+            'live updates',
+            'island',
+          ],
+          trailing: AppElasticSwitch(
+            value: liveIslandEnabled,
+            onChanged: (next) => unawaited(
+              _toggleLiveIsland(
+                context,
+                ref,
+                next,
+                notificationsOk: notificationsOk,
+                liveUpdatesAllowed: liveUpdatesAllowed,
+              ),
+            ),
+          ),
+          onTap: () {
+            if (liveIslandEnabled && !liveIslandReady) {
+              unawaited(
+                ref
+                    .read(executionSetupControllerProvider.notifier)
+                    .openPermission(
+                      notificationsOk
+                          ? PermissionScreen.liveUpdates
+                          : PermissionScreen.notifications,
+                    ),
+              );
+            } else {
+              unawaited(
+                _toggleLiveIsland(
+                  context,
+                  ref,
+                  !liveIslandEnabled,
+                  notificationsOk: notificationsOk,
+                  liveUpdatesAllowed: liveUpdatesAllowed,
+                ),
+              );
+            }
+          },
+        ),
       const _SearchEntry(
         icon: QiaoyueIcons.execution,
         title: '执行与权限',

@@ -19,10 +19,16 @@ class FakeChannelDriver implements ChannelDriver {
   final scopes = <ExecutionScope>[];
   final deviceTasks = <bool>[];
   final conversationIds = <String?>[];
+  final agentModes = <bool>[];
+  final conversationTitles = <String?>[];
   final notificationPreviews = <(String runId, String? preview)>[];
+  final liveIslandEnabledCalls = <bool>[];
+  final liveIslandRuns = <LiveIslandRunSnapshot>[];
+  final clearedLiveIslandRuns = <String>[];
   final messageNotifications = <MessageNotificationPayload>[];
   final clearedConversations = <String>[];
   String? pendingOpenConversation;
+  String? pendingRetryConversation;
   Future<ExecutionResult> Function(ExecutionRequest, RunCancellation)?
   executeHandler;
   Failure? startFailure;
@@ -35,6 +41,8 @@ class FakeChannelDriver implements ChannelDriver {
   bool notificationsAllowed = true;
   bool ignoringBatteryOptimizations = true;
   bool overlayAllowed = false;
+  bool liveUpdatesSupported = false;
+  bool liveUpdatesAllowed = false;
 
   @override
   void clearSnapshot() => latestSnapshot = null;
@@ -47,11 +55,15 @@ class FakeChannelDriver implements ChannelDriver {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
     String? conversationId,
+    bool isAgentMode = false,
+    String? conversationTitle,
   }) async {
     starts.add(runId);
     scopes.add(scope);
     deviceTasks.add(deviceTask);
     conversationIds.add(conversationId);
+    agentModes.add(isAgentMode);
+    conversationTitles.add(conversationTitle);
     if (startFailure case final failure?) throw failure;
   }
 
@@ -64,6 +76,21 @@ class FakeChannelDriver implements ChannelDriver {
   @override
   Future<void> updateRunNotification(String runId, String? previewText) async {
     notificationPreviews.add((runId, previewText));
+  }
+
+  @override
+  Future<void> setLiveIslandEnabled(bool enabled) async {
+    liveIslandEnabledCalls.add(enabled);
+  }
+
+  @override
+  Future<void> updateLiveIslandRun(LiveIslandRunSnapshot snapshot) async {
+    liveIslandRuns.add(snapshot);
+  }
+
+  @override
+  Future<void> clearLiveIslandRun(String runId) async {
+    clearedLiveIslandRuns.add(runId);
   }
 
   @override
@@ -80,6 +107,13 @@ class FakeChannelDriver implements ChannelDriver {
   Future<String?> takePendingOpenConversation() async {
     final pending = pendingOpenConversation;
     pendingOpenConversation = null;
+    return pending;
+  }
+
+  @override
+  Future<String?> takePendingRetryConversation() async {
+    final pending = pendingRetryConversation;
+    pendingRetryConversation = null;
     return pending;
   }
 
@@ -106,6 +140,8 @@ class FakeChannelDriver implements ChannelDriver {
         shizukuAvailable: shizukuAvailable,
         ignoringBatteryOptimizations: ignoringBatteryOptimizations,
         overlayAllowed: overlayAllowed,
+        liveUpdatesSupported: liveUpdatesSupported,
+        liveUpdatesAllowed: liveUpdatesAllowed,
       );
   @override
   Future<ExecutionResult> execute(

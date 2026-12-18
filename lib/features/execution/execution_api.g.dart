@@ -139,10 +139,22 @@ enum ProgressKind { stage, progress }
 
 enum ConfirmationDecision { approve, approveForRun, reject, stop }
 
+enum LiveIslandPhase {
+  thinking,
+  executingTool,
+  awaitingConfirmation,
+  operatingDevice,
+  completed,
+  failed,
+}
+
+enum LiveIslandSegmentKind { think, read, act, edit, fail }
+
 enum MessageNotificationKind { completed, retrying, failed }
 
 enum PermissionScreen {
   notifications,
+  liveUpdates,
   accessibility,
   applications,
   allFilesAccess,
@@ -535,6 +547,8 @@ class ExecutionCapabilities {
     this.shizukuAvailable = false,
     this.ignoringBatteryOptimizations = true,
     this.overlayAllowed = false,
+    this.liveUpdatesSupported = false,
+    this.liveUpdatesAllowed = false,
   });
 
   List<ExecutionAction> actions;
@@ -559,6 +573,10 @@ class ExecutionCapabilities {
 
   bool overlayAllowed;
 
+  bool liveUpdatesSupported;
+
+  bool liveUpdatesAllowed;
+
   List<Object?> _toList() {
     return <Object?>[
       actions,
@@ -572,6 +590,8 @@ class ExecutionCapabilities {
       shizukuAvailable,
       ignoringBatteryOptimizations,
       overlayAllowed,
+      liveUpdatesSupported,
+      liveUpdatesAllowed,
     ];
   }
 
@@ -593,6 +613,8 @@ class ExecutionCapabilities {
       shizukuAvailable: result[8]! as bool,
       ignoringBatteryOptimizations: result[9]! as bool,
       overlayAllowed: result[10]! as bool,
+      liveUpdatesSupported: result[11]! as bool,
+      liveUpdatesAllowed: result[12]! as bool,
     );
   }
 
@@ -618,7 +640,9 @@ class ExecutionCapabilities {
           ignoringBatteryOptimizations,
           other.ignoringBatteryOptimizations,
         ) &&
-        _deepEquals(overlayAllowed, other.overlayAllowed);
+        _deepEquals(overlayAllowed, other.overlayAllowed) &&
+        _deepEquals(liveUpdatesSupported, other.liveUpdatesSupported) &&
+        _deepEquals(liveUpdatesAllowed, other.liveUpdatesAllowed);
   }
 
   @override
@@ -627,7 +651,7 @@ class ExecutionCapabilities {
 
   @override
   String toString() {
-    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations, overlayAllowed: $overlayAllowed)';
+    return 'ExecutionCapabilities(actions: $actions, notificationsAllowed: $notificationsAllowed, activityResumed: $activityResumed, accessibilityConnected: $accessibilityConnected, storageAccessGranted: $storageAccessGranted, sharedStorageRoot: $sharedStorageRoot, sharedExchangeDirectory: $sharedExchangeDirectory, rootAvailable: $rootAvailable, shizukuAvailable: $shizukuAvailable, ignoringBatteryOptimizations: $ignoringBatteryOptimizations, overlayAllowed: $overlayAllowed, liveUpdatesSupported: $liveUpdatesSupported, liveUpdatesAllowed: $liveUpdatesAllowed)';
   }
 }
 
@@ -637,6 +661,8 @@ class ExecutionSession {
     required this.deviceTask,
     required this.fileUris,
     this.conversationId,
+    this.isAgentMode = false,
+    this.conversationTitle,
   });
 
   String runId;
@@ -647,8 +673,19 @@ class ExecutionSession {
 
   String? conversationId;
 
+  bool isAgentMode;
+
+  String? conversationTitle;
+
   List<Object?> _toList() {
-    return <Object?>[runId, deviceTask, fileUris, conversationId];
+    return <Object?>[
+      runId,
+      deviceTask,
+      fileUris,
+      conversationId,
+      isAgentMode,
+      conversationTitle,
+    ];
   }
 
   Object encode() {
@@ -662,6 +699,8 @@ class ExecutionSession {
       deviceTask: result[1]! as bool,
       fileUris: (result[2]! as List<Object?>).cast<String>(),
       conversationId: result[3] as String?,
+      isAgentMode: result[4]! as bool,
+      conversationTitle: result[5] as String?,
     );
   }
 
@@ -677,7 +716,9 @@ class ExecutionSession {
     return _deepEquals(runId, other.runId) &&
         _deepEquals(deviceTask, other.deviceTask) &&
         _deepEquals(fileUris, other.fileUris) &&
-        _deepEquals(conversationId, other.conversationId);
+        _deepEquals(conversationId, other.conversationId) &&
+        _deepEquals(isAgentMode, other.isAgentMode) &&
+        _deepEquals(conversationTitle, other.conversationTitle);
   }
 
   @override
@@ -686,7 +727,178 @@ class ExecutionSession {
 
   @override
   String toString() {
-    return 'ExecutionSession(runId: $runId, deviceTask: $deviceTask, fileUris: $fileUris, conversationId: $conversationId)';
+    return 'ExecutionSession(runId: $runId, deviceTask: $deviceTask, fileUris: $fileUris, conversationId: $conversationId, isAgentMode: $isAgentMode, conversationTitle: $conversationTitle)';
+  }
+}
+
+class LiveIslandConfirmation {
+  LiveIslandConfirmation({
+    required this.runId,
+    required this.toolCallId,
+    required this.toolLabel,
+    required this.summary,
+    required this.expiresAtMs,
+  });
+
+  String runId;
+
+  String toolCallId;
+
+  String toolLabel;
+
+  String summary;
+
+  int expiresAtMs;
+
+  List<Object?> _toList() {
+    return <Object?>[runId, toolCallId, toolLabel, summary, expiresAtMs];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static LiveIslandConfirmation decode(Object result) {
+    result as List<Object?>;
+    return LiveIslandConfirmation(
+      runId: result[0]! as String,
+      toolCallId: result[1]! as String,
+      toolLabel: result[2]! as String,
+      summary: result[3]! as String,
+      expiresAtMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LiveIslandConfirmation || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(runId, other.runId) &&
+        _deepEquals(toolCallId, other.toolCallId) &&
+        _deepEquals(toolLabel, other.toolLabel) &&
+        _deepEquals(summary, other.summary) &&
+        _deepEquals(expiresAtMs, other.expiresAtMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'LiveIslandConfirmation(runId: $runId, toolCallId: $toolCallId, toolLabel: $toolLabel, summary: $summary, expiresAtMs: $expiresAtMs)';
+  }
+}
+
+/// 单个 Agent 会话的实时动态状态快照；仅在步骤、阶段、确认或终态变化时同步。
+class LiveIslandRunSnapshot {
+  LiveIslandRunSnapshot({
+    required this.runId,
+    required this.conversationId,
+    required this.title,
+    required this.phase,
+    required this.stepCount,
+    required this.primaryText,
+    this.secondaryText,
+    required this.segments,
+    required this.startedAtMs,
+    this.durationMs,
+    this.confirmation,
+  });
+
+  String runId;
+
+  String conversationId;
+
+  String title;
+
+  LiveIslandPhase phase;
+
+  int stepCount;
+
+  String primaryText;
+
+  String? secondaryText;
+
+  List<LiveIslandSegmentKind> segments;
+
+  int startedAtMs;
+
+  int? durationMs;
+
+  LiveIslandConfirmation? confirmation;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      runId,
+      conversationId,
+      title,
+      phase,
+      stepCount,
+      primaryText,
+      secondaryText,
+      segments,
+      startedAtMs,
+      durationMs,
+      confirmation,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static LiveIslandRunSnapshot decode(Object result) {
+    result as List<Object?>;
+    return LiveIslandRunSnapshot(
+      runId: result[0]! as String,
+      conversationId: result[1]! as String,
+      title: result[2]! as String,
+      phase: result[3]! as LiveIslandPhase,
+      stepCount: result[4]! as int,
+      primaryText: result[5]! as String,
+      secondaryText: result[6] as String?,
+      segments: (result[7]! as List<Object?>).cast<LiveIslandSegmentKind>(),
+      startedAtMs: result[8]! as int,
+      durationMs: result[9] as int?,
+      confirmation: result[10] as LiveIslandConfirmation?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LiveIslandRunSnapshot || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(runId, other.runId) &&
+        _deepEquals(conversationId, other.conversationId) &&
+        _deepEquals(title, other.title) &&
+        _deepEquals(phase, other.phase) &&
+        _deepEquals(stepCount, other.stepCount) &&
+        _deepEquals(primaryText, other.primaryText) &&
+        _deepEquals(secondaryText, other.secondaryText) &&
+        _deepEquals(segments, other.segments) &&
+        _deepEquals(startedAtMs, other.startedAtMs) &&
+        _deepEquals(durationMs, other.durationMs) &&
+        _deepEquals(confirmation, other.confirmation);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'LiveIslandRunSnapshot(runId: $runId, conversationId: $conversationId, title: $title, phase: $phase, stepCount: $stepCount, primaryText: $primaryText, secondaryText: $secondaryText, segments: $segments, startedAtMs: $startedAtMs, durationMs: $durationMs, confirmation: $confirmation)';
   }
 }
 
@@ -1682,95 +1894,107 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is ConfirmationDecision) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    } else if (value is MessageNotificationKind) {
+    } else if (value is LiveIslandPhase) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    } else if (value is PermissionScreen) {
+    } else if (value is LiveIslandSegmentKind) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    } else if (value is GallerySaveStatus) {
+    } else if (value is MessageNotificationKind) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    } else if (value is DownloadSaveStatus) {
+    } else if (value is PermissionScreen) {
       buffer.putUint8(137);
       writeValue(buffer, value.index);
-    } else if (value is ExternalOpenStatus) {
+    } else if (value is GallerySaveStatus) {
       buffer.putUint8(138);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelPhase) {
+    } else if (value is DownloadSaveStatus) {
       buffer.putUint8(139);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelMessageKind) {
+    } else if (value is ExternalOpenStatus) {
       buffer.putUint8(140);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepKind) {
+    } else if (value is TaskPanelPhase) {
       buffer.putUint8(141);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepStatus) {
+    } else if (value is TaskPanelMessageKind) {
       buffer.putUint8(142);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelTerminalState) {
+    } else if (value is TaskPanelStepKind) {
       buffer.putUint8(143);
       writeValue(buffer, value.index);
-    } else if (value is ExecutionTarget) {
+    } else if (value is TaskPanelStepStatus) {
       buffer.putUint8(144);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionRequest) {
+      writeValue(buffer, value.index);
+    } else if (value is TaskPanelTerminalState) {
       buffer.putUint8(145);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionArtifact) {
+      writeValue(buffer, value.index);
+    } else if (value is ExecutionTarget) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionResult) {
+    } else if (value is ExecutionRequest) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionProgress) {
+    } else if (value is ExecutionArtifact) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionCapabilities) {
+    } else if (value is ExecutionResult) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionSession) {
+    } else if (value is ExecutionProgress) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    } else if (value is MessageNotificationPayload) {
+    } else if (value is ExecutionCapabilities) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    } else if (value is InstalledApplication) {
+    } else if (value is ExecutionSession) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    } else if (value is GallerySaveResult) {
+    } else if (value is LiveIslandConfirmation) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    } else if (value is DownloadSaveResult) {
+    } else if (value is LiveIslandRunSnapshot) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    } else if (value is ExternalOpenResult) {
+    } else if (value is MessageNotificationPayload) {
       buffer.putUint8(155);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionConfirmation) {
+    } else if (value is InstalledApplication) {
       buffer.putUint8(156);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelMessage) {
+    } else if (value is GallerySaveResult) {
       buffer.putUint8(157);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelStep) {
+    } else if (value is DownloadSaveResult) {
       buffer.putUint8(158);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelSnapshot) {
+    } else if (value is ExternalOpenResult) {
       buffer.putUint8(159);
       writeValue(buffer, value.encode());
-    } else if (value is HostReply) {
+    } else if (value is ExecutionConfirmation) {
       buffer.putUint8(160);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryImport) {
+    } else if (value is TaskPanelMessage) {
       buffer.putUint8(161);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryCopy) {
+    } else if (value is TaskPanelStep) {
       buffer.putUint8(162);
       writeValue(buffer, value.encode());
-    } else if (value is PickedSharedFile) {
+    } else if (value is TaskPanelSnapshot) {
       buffer.putUint8(163);
+      writeValue(buffer, value.encode());
+    } else if (value is HostReply) {
+      buffer.putUint8(164);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryImport) {
+      buffer.putUint8(165);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryCopy) {
+      buffer.putUint8(166);
+      writeValue(buffer, value.encode());
+    } else if (value is PickedSharedFile) {
+      buffer.putUint8(167);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1797,73 +2021,83 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : ConfirmationDecision.values[value];
       case 134:
         final value = readValue(buffer) as int?;
-        return value == null ? null : MessageNotificationKind.values[value];
+        return value == null ? null : LiveIslandPhase.values[value];
       case 135:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PermissionScreen.values[value];
+        return value == null ? null : LiveIslandSegmentKind.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : GallerySaveStatus.values[value];
+        return value == null ? null : MessageNotificationKind.values[value];
       case 137:
         final value = readValue(buffer) as int?;
-        return value == null ? null : DownloadSaveStatus.values[value];
+        return value == null ? null : PermissionScreen.values[value];
       case 138:
         final value = readValue(buffer) as int?;
-        return value == null ? null : ExternalOpenStatus.values[value];
+        return value == null ? null : GallerySaveStatus.values[value];
       case 139:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelPhase.values[value];
+        return value == null ? null : DownloadSaveStatus.values[value];
       case 140:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelMessageKind.values[value];
+        return value == null ? null : ExternalOpenStatus.values[value];
       case 141:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepKind.values[value];
+        return value == null ? null : TaskPanelPhase.values[value];
       case 142:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepStatus.values[value];
+        return value == null ? null : TaskPanelMessageKind.values[value];
       case 143:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelTerminalState.values[value];
+        return value == null ? null : TaskPanelStepKind.values[value];
       case 144:
-        return ExecutionTarget.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelStepStatus.values[value];
       case 145:
-        return ExecutionRequest.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelTerminalState.values[value];
       case 146:
-        return ExecutionArtifact.decode(readValue(buffer)!);
+        return ExecutionTarget.decode(readValue(buffer)!);
       case 147:
-        return ExecutionResult.decode(readValue(buffer)!);
+        return ExecutionRequest.decode(readValue(buffer)!);
       case 148:
-        return ExecutionProgress.decode(readValue(buffer)!);
+        return ExecutionArtifact.decode(readValue(buffer)!);
       case 149:
-        return ExecutionCapabilities.decode(readValue(buffer)!);
+        return ExecutionResult.decode(readValue(buffer)!);
       case 150:
-        return ExecutionSession.decode(readValue(buffer)!);
+        return ExecutionProgress.decode(readValue(buffer)!);
       case 151:
-        return MessageNotificationPayload.decode(readValue(buffer)!);
+        return ExecutionCapabilities.decode(readValue(buffer)!);
       case 152:
-        return InstalledApplication.decode(readValue(buffer)!);
+        return ExecutionSession.decode(readValue(buffer)!);
       case 153:
-        return GallerySaveResult.decode(readValue(buffer)!);
+        return LiveIslandConfirmation.decode(readValue(buffer)!);
       case 154:
-        return DownloadSaveResult.decode(readValue(buffer)!);
+        return LiveIslandRunSnapshot.decode(readValue(buffer)!);
       case 155:
-        return ExternalOpenResult.decode(readValue(buffer)!);
+        return MessageNotificationPayload.decode(readValue(buffer)!);
       case 156:
-        return ExecutionConfirmation.decode(readValue(buffer)!);
+        return InstalledApplication.decode(readValue(buffer)!);
       case 157:
-        return TaskPanelMessage.decode(readValue(buffer)!);
+        return GallerySaveResult.decode(readValue(buffer)!);
       case 158:
-        return TaskPanelStep.decode(readValue(buffer)!);
+        return DownloadSaveResult.decode(readValue(buffer)!);
       case 159:
-        return TaskPanelSnapshot.decode(readValue(buffer)!);
+        return ExternalOpenResult.decode(readValue(buffer)!);
       case 160:
-        return HostReply.decode(readValue(buffer)!);
+        return ExecutionConfirmation.decode(readValue(buffer)!);
       case 161:
-        return SkillDirectoryImport.decode(readValue(buffer)!);
+        return TaskPanelMessage.decode(readValue(buffer)!);
       case 162:
-        return SkillDirectoryCopy.decode(readValue(buffer)!);
+        return TaskPanelStep.decode(readValue(buffer)!);
       case 163:
+        return TaskPanelSnapshot.decode(readValue(buffer)!);
+      case 164:
+        return HostReply.decode(readValue(buffer)!);
+      case 165:
+        return SkillDirectoryImport.decode(readValue(buffer)!);
+      case 166:
+        return SkillDirectoryCopy.decode(readValue(buffer)!);
+      case 167:
         return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -2009,6 +2243,66 @@ class ExecutionHostApi {
     );
   }
 
+  Future<void> setLiveIslandEnabled(bool enabled) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.setLiveIslandEnabled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[enabled],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> updateLiveIslandRun(LiveIslandRunSnapshot snapshot) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.updateLiveIslandRun$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[snapshot],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> clearLiveIslandRun(String runId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.clearLiveIslandRun$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[runId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
   Future<void> notifyMessageEvent(MessageNotificationPayload payload) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.phase.ExecutionHostApi.notifyMessageEvent$pigeonVar_messageChannelSuffix';
@@ -2052,6 +2346,25 @@ class ExecutionHostApi {
   Future<String?> takePendingOpenConversation() async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.phase.ExecutionHostApi.takePendingOpenConversation$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as String?;
+  }
+
+  Future<String?> takePendingRetryConversation() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.takePendingRetryConversation$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -2396,6 +2709,10 @@ abstract class ExecutionFlutterApi {
 
   void openConversationRequested(String conversationId);
 
+  void retryConversationRequested(String conversationId);
+
+  void takeoverRequested(String runId);
+
   static void setUp(
     ExecutionFlutterApi? api, {
     BinaryMessenger? binaryMessenger,
@@ -2578,6 +2895,56 @@ abstract class ExecutionFlutterApi {
           final String arg_conversationId = args[0]! as String;
           try {
             api.openConversationRequested(arg_conversationId);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.ExecutionFlutterApi.retryConversationRequested$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_conversationId = args[0]! as String;
+          try {
+            api.retryConversationRequested(arg_conversationId);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.ExecutionFlutterApi.takeoverRequested$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_runId = args[0]! as String;
+          try {
+            api.takeoverRequested(arg_runId);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

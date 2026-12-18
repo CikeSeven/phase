@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_option_sheet.dart';
@@ -44,6 +45,7 @@ import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
 import 'generation_speed_display_controller.dart';
 import 'input_text_animation_controller.dart';
+import 'live_island_controller.dart';
 import 'model_routing_controller.dart';
 import 'predictive_back_controller.dart';
 import 'theme_mode_controller.dart';
@@ -66,6 +68,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
   bool _savingInputTextAnimation = false;
   bool _savingGenerationSpeedDisplay = false;
   bool _savingPredictiveBack = false;
+  bool _savingLiveIsland = false;
   bool _savingUiPerception = false;
 
   @override
@@ -180,6 +183,44 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     }
   }
 
+  Future<void> _toggleLiveIsland(
+    bool next, {
+    required bool notificationsOk,
+    required bool liveUpdatesAllowed,
+  }) async {
+    if (_savingLiveIsland) return;
+    setState(() => _savingLiveIsland = true);
+    try {
+      await ref.read(liveIslandControllerProvider.notifier).setEnabled(next);
+      if (next && mounted) {
+        if (!notificationsOk) {
+          unawaited(
+            ref
+                .read(executionSetupControllerProvider.notifier)
+                .openPermission(PermissionScreen.notifications),
+          );
+        } else if (!liveUpdatesAllowed) {
+          unawaited(
+            ref
+                .read(executionSetupControllerProvider.notifier)
+                .openPermission(PermissionScreen.liveUpdates),
+          );
+        }
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '灵动岛设置保存失败'),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _savingLiveIsland = false);
+    }
+  }
+
   Future<void> _toggleUiPerception(bool next) async {
     if (_savingUiPerception) return;
     setState(() => _savingUiPerception = true);
@@ -216,6 +257,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final settingsPredictiveBackEnabled = ref.watch(
       settingsPredictiveBackControllerProvider,
     );
+    final liveIslandEnabled = ref.watch(liveIslandControllerProvider);
     final generatingSendMode = ref.watch(generatingSendModeControllerProvider);
     final systemReducedMotion = AppMotion.reduce(context);
     final defaultPermissionMode = ref.watch(
@@ -544,6 +586,66 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                     .openPermission(PermissionScreen.notifications),
               ),
             ),
+            if (capabilities?.liveUpdatesSupported == true) ...[
+              Builder(
+                builder: (context) {
+                  final liveAllowed = capabilities?.liveUpdatesAllowed == true;
+                  final ready = notificationsOk && liveAllowed;
+                  final subtitle = !liveIslandEnabled
+                      ? null
+                      : ready
+                      ? '实时动态 · 已允许'
+                      : '系统未允许实时动态';
+                  return QiaoyueSettingsRow(
+                    key: const ValueKey('settings-live-island'),
+                    icon: QiaoyueIcons.island,
+                    title: '灵动岛',
+                    subtitle: subtitle,
+                    subtitleColor: liveIslandEnabled && !ready
+                        ? context.qy.err
+                        : null,
+                    showChevron: false,
+                    trailing: AppElasticSwitch(
+                      value: liveIslandEnabled,
+                      onChanged: _savingLiveIsland
+                          ? null
+                          : (next) => unawaited(
+                              _toggleLiveIsland(
+                                next,
+                                notificationsOk: notificationsOk,
+                                liveUpdatesAllowed: liveAllowed,
+                              ),
+                            ),
+                    ),
+                    onTap: _savingLiveIsland
+                        ? null
+                        : () {
+                            if (liveIslandEnabled && !ready) {
+                              unawaited(
+                                ref
+                                    .read(
+                                      executionSetupControllerProvider.notifier,
+                                    )
+                                    .openPermission(
+                                      notificationsOk
+                                          ? PermissionScreen.liveUpdates
+                                          : PermissionScreen.notifications,
+                                    ),
+                              );
+                            } else {
+                              unawaited(
+                                _toggleLiveIsland(
+                                  !liveIslandEnabled,
+                                  notificationsOk: notificationsOk,
+                                  liveUpdatesAllowed: liveAllowed,
+                                ),
+                              );
+                            }
+                          },
+                  );
+                },
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 20),

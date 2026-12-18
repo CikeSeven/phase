@@ -3,6 +3,7 @@ package app.xiangyue.phase.execution
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -50,11 +51,18 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     val rootDisplay = ShizukuDeviceHost(context, ::stopFromSystem, rootBacked = true)
     internal val applications = ApplicationCatalog(context)
     internal val notifications = MessageNotificationCenter(context)
+    private val liveIsland = LiveIslandStateMachine()
+    private val islandRenderer = LiveIslandNotificationRenderer(context)
+    private var liveIslandTimer: Job? = null
+    private var currentLiveIslandModel: LiveIslandRenderModel? = null
+    private var detachedSpotlightPosted = false
+    private val pendingCompletedPayloads = mutableMapOf<String, MessageNotificationPayload>()
     private val appLabelCache = mutableMapOf<String, String>()
     val setup = ExecutionSetup(context, applications, notifications, ::refreshCapabilities)
     private val sessions = mutableMapOf<String, ExecutionSession>()
     private val runNotificationPreviews = mutableMapOf<String, String?>()
     private var pendingOpenConversationId: String? = null
+    private var pendingRetryConversationId: String? = null
     private var flutterOpenListenerReady = false
     private val startGate = Mutex()
     private val deviceQueue = DeviceActionQueue()
@@ -132,9 +140,19 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: return
+        val action = intent.action
         // 移除已消费的跳转参数，避免 Activity 重建或旋转屏幕时重复切换会话。
         intent.removeExtra(MessageNotificationCenter.EXTRA_CONVERSATION_ID)
         notifications.clearConversation(conversationId)
+        applyLiveIslandDecision(liveIsland.clearConversation(conversationId, System.currentTimeMillis()))
+        if (action == MessageNotificationCenter.ACTION_RETRY_CONVERSATION) {
+            if (flutterOpenListenerReady) {
+                send { flutter.retryConversationRequested(conversationId) }
+            } else {
+                pendingRetryConversationId = conversationId
+            }
+            return
+        }
         if (flutterOpenListenerReady) {
             send { flutter.openConversationRequested(conversationId) }
         } else {
@@ -183,6 +201,8 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val ignoringBatteryOptimizations = BackgroundKeepAliveSettings.isIgnoringBatteryOptimizations(context)
         val mainScreenReady = rootAvailable || shizukuAvailable || connected
         val canCaptureScreen = rootAvailable || shizukuAvailable || screenshots
+        val liveUpdatesSupported = notifications.isLiveUpdatesSupported()
+        val liveUpdatesAllowed = notifications.canPostLiveUpdates()
         return ExecutionCapabilities(
             tasks.capabilities.filter {
                 (if (it == ExecutionAction.CONTROL_DISPLAY) shizuku.available() || rootDisplay.available()
@@ -199,6 +219,8 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             shizukuAvailable,
             ignoringBatteryOptimizations,
             overlayPermissions.canDrawOverlays(),
+            liveUpdatesSupported,
+            liveUpdatesAllowed,
         )
     }
 
@@ -215,6 +237,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             clearConfirmation()
             requestPrivilegedOverlayGrantAsync()
         }
+        applyLiveIslandDecision(liveIsland.setForeground(value, System.currentTimeMillis()))
         refreshOverlay()
         send { flutter.capabilityChanged(queryCapabilities()) }
     }
@@ -259,13 +282,41 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
         val conversationId = session.conversationId?.takeIf { it.isNotBlank() }
             ?: existing?.conversationId
+        val isAgentMode = session.isAgentMode || existing?.isAgentMode == true
+        val conversationTitle = session.conversationTitle?.takeIf { it.isNotBlank() }
+            ?: existing?.conversationTitle
         val registeredSession = ExecutionSession(
             runId,
             deviceRequested,
             session.fileUris,
             conversationId,
+            isAgentMode,
+            conversationTitle,
         )
         sessions[runId] = registeredSession
+        // 会话生成开始即预置思考态实时动态模型，确保首次 startForeground 直接走 phase_live_updates，
+        // 从而在上滑 Home 条离开应用时立即触发系统原生窗口入岛动画。
+        if (!conversationId.isNullOrBlank() && liveIsland.latestSnapshot(runId) == null) {
+            val nowMs = System.currentTimeMillis()
+            val seedDecision = liveIsland.upsertRun(
+                LiveIslandRunSnapshot(
+                    runId = runId,
+                    conversationId = conversationId,
+                    title = conversationTitle ?: "",
+                    phase = LiveIslandPhase.THINKING,
+                    stepCount = 0L,
+                    primaryText = "正在思考",
+                    secondaryText = null,
+                    segments = listOf(LiveIslandSegmentKind.THINK),
+                    startedAtMs = nowMs,
+                    durationMs = null,
+                    confirmation = null,
+                ),
+                nowMs,
+            )
+            val canPromote = Build.VERSION.SDK_INT >= 36 && notifications.canPostLiveUpdates()
+            currentLiveIslandModel = if (canPromote) seedDecision.render else null
+        }
         if (deviceActive && deviceRunId == runId) return HostReply()
         val ready = CompletableDeferred<HostReply>()
         starting[runId] = ready
@@ -304,14 +355,18 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
     }
 
+    internal fun currentLiveIslandForService(): LiveIslandRenderModel? = currentLiveIslandModel
+
     fun expectsStart(runId: String): Boolean = tasks.contains(runId) && starting.containsKey(runId)
 
     fun serviceStarted(host: ExecutionService, runId: String): Boolean {
         if (!expectsStart(runId)) return false
         service = host
+        detachedSpotlightPosted = false
         if (runNotificationPreviews.containsKey(runId)) {
             host.updateRunNotification(runId, runNotificationPreviews[runId])
         }
+        host.applyLiveIsland(currentLiveIslandModel)
         starting[runId]?.complete(HostReply())
         return true
     }
@@ -340,6 +395,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         tasks.end(runId)
         sessions.remove(runId)
         runNotificationPreviews.remove(runId)
+        applyLiveIslandDecision(
+            liveIsland.removeRun(runId, System.currentTimeMillis(), stoppedByUser = false),
+        )
         notifications.clearRun(runId, stoppedByUser = true)
         refreshOverlay()
         starting.remove(runId)?.complete(HostReply(ChannelError.CANCELLED))
@@ -353,12 +411,80 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         service?.updateRunNotification(runId, normalized)
     }
 
+    override fun setLiveIslandEnabled(enabled: Boolean) {
+        applyLiveIslandDecision(liveIsland.setEnabled(enabled, System.currentTimeMillis()))
+    }
+
+    override fun updateLiveIslandRun(snapshot: LiveIslandRunSnapshot) {
+        val session = sessions[snapshot.runId]
+        // 仅允许已注册的会话生成进入灵动岛；后台 Linux 命令不升格。
+        if (session == null || session.conversationId.isNullOrBlank()) return
+        applyLiveIslandDecision(liveIsland.upsertRun(snapshot, System.currentTimeMillis()))
+    }
+
+    override fun clearLiveIslandRun(runId: String) {
+        pendingCompletedPayloads.remove(runId)
+        applyLiveIslandDecision(
+            liveIsland.removeRun(runId, System.currentTimeMillis(), stoppedByUser = true),
+        )
+    }
+
     override fun notifyMessageEvent(payload: MessageNotificationPayload) {
+        val session = sessions[payload.runId]
+        val nowMs = System.currentTimeMillis()
+        if (payload.kind == MessageNotificationKind.COMPLETED &&
+            !resumed &&
+            !session?.conversationId.isNullOrBlank() &&
+            notifications.canPostLiveUpdates() &&
+            liveIsland.isEnabled()) {
+            if (liveIsland.hasSpotlightOrSeenCompleted(payload.runId)) {
+                return
+            }
+            pendingCompletedPayloads[payload.runId] = payload
+            val prior = liveIsland.latestSnapshot(payload.runId)
+            val completedSnapshot = LiveIslandRunSnapshot(
+                runId = payload.runId,
+                conversationId = payload.conversationId,
+                title = payload.title,
+                phase = LiveIslandPhase.COMPLETED,
+                stepCount = prior?.stepCount ?: 0L,
+                primaryText = payload.body,
+                secondaryText = prior?.secondaryText,
+                segments = prior?.segments ?: emptyList(),
+                startedAtMs = prior?.startedAtMs ?: 0L,
+                durationMs = null,
+                confirmation = null,
+            )
+            applyLiveIslandDecision(liveIsland.upsertRun(completedSnapshot, nowMs))
+            return
+        }
+        if (payload.kind == MessageNotificationKind.FAILED) {
+            pendingCompletedPayloads.remove(payload.runId)
+            applyLiveIslandDecision(
+                liveIsland.upsertRun(
+                    LiveIslandRunSnapshot(
+                        runId = payload.runId,
+                        conversationId = payload.conversationId,
+                        title = payload.title,
+                        phase = LiveIslandPhase.FAILED,
+                        stepCount = 0L,
+                        primaryText = payload.body,
+                        secondaryText = null,
+                        segments = emptyList(),
+                        startedAtMs = 0L,
+                        durationMs = null,
+                        confirmation = null,
+                    ),
+                    nowMs,
+                ),
+            )
+        }
         notifications.notifyMessageEvent(payload, isForeground = resumed)
     }
 
     override fun clearConversationNotification(conversationId: String) {
         notifications.clearConversation(conversationId)
+        applyLiveIslandDecision(liveIsland.clearConversation(conversationId, System.currentTimeMillis()))
     }
 
     override fun takePendingOpenConversation(): String? {
@@ -366,6 +492,101 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val pending = pendingOpenConversationId
         pendingOpenConversationId = null
         return pending
+    }
+
+    override fun takePendingRetryConversation(): String? {
+        flutterOpenListenerReady = true
+        val pending = pendingRetryConversationId
+        pendingRetryConversationId = null
+        return pending
+    }
+
+    fun hasActiveLiveIslandSpotlight(): Boolean =
+        Build.VERSION.SDK_INT >= 36 &&
+            notifications.canPostLiveUpdates() &&
+            liveIsland.hasActiveSpotlight()
+
+    fun cycleLiveIslandNext() {
+        applyLiveIslandDecision(liveIsland.cycleNext(System.currentTimeMillis()))
+    }
+
+    fun onLiveIslandDismissed() {
+        applyLiveIslandDecision(liveIsland.onUserDismissed(System.currentTimeMillis()))
+    }
+
+    /** 通知内仅接受「允许一次」与「拒绝」，严禁在此路径提交整轮放行。 */
+    fun decideFromIsland(runId: String, toolCallId: String, decision: ConfirmationDecision) {
+        if (resumed || !tasks.contains(runId)) return
+        if (decision != ConfirmationDecision.APPROVE && decision != ConfirmationDecision.REJECT) return
+        if (confirmation?.runId == runId && confirmation?.toolCallId == toolCallId) {
+            clearConfirmation()
+        }
+        send { flutter.confirmationDecision(runId, toolCallId, decision) }
+    }
+
+    fun takeoverFromIsland(runId: String) {
+        if (!tasks.contains(runId)) return
+        tasks.cancelPending(runId)
+        if (confirmation?.runId == runId) clearConfirmation()
+        send { flutter.takeoverRequested(runId) }
+    }
+
+    private fun applyLiveIslandDecision(decision: LiveIslandDecision) {
+        liveIslandTimer?.cancel()
+        liveIslandTimer = null
+        val delayMs = decision.nextTimerDelayMs
+        if (delayMs != null && delayMs > 0L) {
+            liveIslandTimer = scope.launch {
+                delay(delayMs)
+                applyLiveIslandDecision(liveIsland.onTimerTick(System.currentTimeMillis()))
+            }
+        }
+
+        val canPromote = Build.VERSION.SDK_INT >= 36 && notifications.canPostLiveUpdates()
+        val effectiveModel = if (canPromote) decision.render else null
+        if (decision.render != null && !canPromote) {
+            Log.i(
+                "ExecutionCoordinator",
+                "liveIsland skipped: sdk=${Build.VERSION.SDK_INT} canPostLiveUpdates=${notifications.canPostLiveUpdates()}",
+            )
+        }
+        currentLiveIslandModel = effectiveModel
+
+        val host = service
+        if (host != null) {
+            detachedSpotlightPosted = false
+            host.applyLiveIsland(effectiveModel)
+        } else {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 36 && effectiveModel != null) {
+                runCatching {
+                    val built = islandRenderer.build(effectiveModel)
+                    Log.i(
+                        "ExecutionCoordinator",
+                        "post detached liveIsland phase=${effectiveModel.phase} channel=${built.channelId} " +
+                            "promotable=${built.hasPromotableCharacteristics()} flags=0x${built.flags.toString(16)}",
+                    )
+                    manager?.notify(ExecutionService.NOTIFICATION_ID, built)
+                    detachedSpotlightPosted = true
+                }.onFailure { error ->
+                    Log.w("ExecutionCoordinator", "post detached live island failed err=${error.javaClass.simpleName}")
+                }
+            } else if (detachedSpotlightPosted) {
+                detachedSpotlightPosted = false
+                runCatching { manager?.cancel(ExecutionService.NOTIFICATION_ID) }
+            }
+        }
+
+        for (handoff in decision.handoffCompleted) {
+            val payload = pendingCompletedPayloads.remove(handoff.runId) ?: MessageNotificationPayload(
+                runId = handoff.runId,
+                conversationId = handoff.conversationId,
+                title = handoff.title,
+                body = handoff.body,
+                kind = MessageNotificationKind.COMPLETED,
+            )
+            notifications.notifyMessageEvent(payload, isForeground = resumed)
+        }
     }
 
     fun externalOwnerStopped(owner: String) { scope.launch { stopFromSystem(owner, "serviceStopped") } }
@@ -409,6 +630,10 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         }
         if (confirmation?.runId == runId) clearConfirmation()
         runNotificationPreviews.remove(runId)
+        pendingCompletedPayloads.remove(runId)
+        applyLiveIslandDecision(
+            liveIsland.removeRun(runId, System.currentTimeMillis(), stoppedByUser = true),
+        )
         notifications.clearRun(runId, stoppedByUser = true)
         refreshOverlay()
         send { flutter.stopRequested(runId, reason) }
@@ -418,6 +643,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     fun serviceDestroyed(host: ExecutionService, runIds: Set<String>) {
         if (service !== host) return
         service = null
+        if (runIds.isEmpty() && hasActiveLiveIslandSpotlight()) {
+            detachedSpotlightPosted = true
+        }
         runIds.forEach { stopFromSystem(it, "serviceStopped") }
     }
 

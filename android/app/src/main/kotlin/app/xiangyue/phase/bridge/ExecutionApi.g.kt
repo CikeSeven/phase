@@ -271,6 +271,35 @@ enum class ConfirmationDecision(val raw: Int) {
   }
 }
 
+enum class LiveIslandPhase(val raw: Int) {
+  THINKING(0),
+  EXECUTING_TOOL(1),
+  AWAITING_CONFIRMATION(2),
+  OPERATING_DEVICE(3),
+  COMPLETED(4),
+  FAILED(5);
+
+  companion object {
+    fun ofRaw(raw: Int): LiveIslandPhase? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class LiveIslandSegmentKind(val raw: Int) {
+  THINK(0),
+  READ(1),
+  ACT(2),
+  EDIT(3),
+  FAIL(4);
+
+  companion object {
+    fun ofRaw(raw: Int): LiveIslandSegmentKind? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
 enum class MessageNotificationKind(val raw: Int) {
   COMPLETED(0),
   RETRYING(1),
@@ -285,13 +314,14 @@ enum class MessageNotificationKind(val raw: Int) {
 
 enum class PermissionScreen(val raw: Int) {
   NOTIFICATIONS(0),
-  ACCESSIBILITY(1),
-  APPLICATIONS(2),
-  ALL_FILES_ACCESS(3),
-  BATTERY_OPTIMIZATION(4),
-  AUTO_START(5),
-  OVERLAY(6),
-  APP_SETTINGS(7);
+  LIVE_UPDATES(1),
+  ACCESSIBILITY(2),
+  APPLICATIONS(3),
+  ALL_FILES_ACCESS(4),
+  BATTERY_OPTIMIZATION(5),
+  AUTO_START(6),
+  OVERLAY(7),
+  APP_SETTINGS(8);
 
   companion object {
     fun ofRaw(raw: Int): PermissionScreen? {
@@ -692,7 +722,9 @@ data class ExecutionCapabilities (
   val rootAvailable: Boolean,
   val shizukuAvailable: Boolean,
   val ignoringBatteryOptimizations: Boolean,
-  val overlayAllowed: Boolean
+  val overlayAllowed: Boolean,
+  val liveUpdatesSupported: Boolean,
+  val liveUpdatesAllowed: Boolean
 )
  {
   companion object {
@@ -708,7 +740,9 @@ data class ExecutionCapabilities (
       val shizukuAvailable = pigeonVar_list[8] as Boolean
       val ignoringBatteryOptimizations = pigeonVar_list[9] as Boolean
       val overlayAllowed = pigeonVar_list[10] as Boolean
-      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory, rootAvailable, shizukuAvailable, ignoringBatteryOptimizations, overlayAllowed)
+      val liveUpdatesSupported = pigeonVar_list[11] as Boolean
+      val liveUpdatesAllowed = pigeonVar_list[12] as Boolean
+      return ExecutionCapabilities(actions, notificationsAllowed, activityResumed, accessibilityConnected, storageAccessGranted, sharedStorageRoot, sharedExchangeDirectory, rootAvailable, shizukuAvailable, ignoringBatteryOptimizations, overlayAllowed, liveUpdatesSupported, liveUpdatesAllowed)
     }
   }
   fun toList(): List<Any?> {
@@ -724,6 +758,8 @@ data class ExecutionCapabilities (
       shizukuAvailable,
       ignoringBatteryOptimizations,
       overlayAllowed,
+      liveUpdatesSupported,
+      liveUpdatesAllowed,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -734,7 +770,7 @@ data class ExecutionCapabilities (
       return true
     }
     val other = other as ExecutionCapabilities
-    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory) && ExecutionApiPigeonUtils.deepEquals(this.rootAvailable, other.rootAvailable) && ExecutionApiPigeonUtils.deepEquals(this.shizukuAvailable, other.shizukuAvailable) && ExecutionApiPigeonUtils.deepEquals(this.ignoringBatteryOptimizations, other.ignoringBatteryOptimizations) && ExecutionApiPigeonUtils.deepEquals(this.overlayAllowed, other.overlayAllowed)
+    return ExecutionApiPigeonUtils.deepEquals(this.actions, other.actions) && ExecutionApiPigeonUtils.deepEquals(this.notificationsAllowed, other.notificationsAllowed) && ExecutionApiPigeonUtils.deepEquals(this.activityResumed, other.activityResumed) && ExecutionApiPigeonUtils.deepEquals(this.accessibilityConnected, other.accessibilityConnected) && ExecutionApiPigeonUtils.deepEquals(this.storageAccessGranted, other.storageAccessGranted) && ExecutionApiPigeonUtils.deepEquals(this.sharedStorageRoot, other.sharedStorageRoot) && ExecutionApiPigeonUtils.deepEquals(this.sharedExchangeDirectory, other.sharedExchangeDirectory) && ExecutionApiPigeonUtils.deepEquals(this.rootAvailable, other.rootAvailable) && ExecutionApiPigeonUtils.deepEquals(this.shizukuAvailable, other.shizukuAvailable) && ExecutionApiPigeonUtils.deepEquals(this.ignoringBatteryOptimizations, other.ignoringBatteryOptimizations) && ExecutionApiPigeonUtils.deepEquals(this.overlayAllowed, other.overlayAllowed) && ExecutionApiPigeonUtils.deepEquals(this.liveUpdatesSupported, other.liveUpdatesSupported) && ExecutionApiPigeonUtils.deepEquals(this.liveUpdatesAllowed, other.liveUpdatesAllowed)
   }
 
   override fun hashCode(): Int {
@@ -750,10 +786,12 @@ data class ExecutionCapabilities (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.shizukuAvailable)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.ignoringBatteryOptimizations)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.overlayAllowed)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.liveUpdatesSupported)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.liveUpdatesAllowed)
     return result
   }
   override fun toString(): String {
-    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory, rootAvailable=$rootAvailable, shizukuAvailable=$shizukuAvailable, ignoringBatteryOptimizations=$ignoringBatteryOptimizations, overlayAllowed=$overlayAllowed)"
+    return "ExecutionCapabilities(actions=$actions, notificationsAllowed=$notificationsAllowed, activityResumed=$activityResumed, accessibilityConnected=$accessibilityConnected, storageAccessGranted=$storageAccessGranted, sharedStorageRoot=$sharedStorageRoot, sharedExchangeDirectory=$sharedExchangeDirectory, rootAvailable=$rootAvailable, shizukuAvailable=$shizukuAvailable, ignoringBatteryOptimizations=$ignoringBatteryOptimizations, overlayAllowed=$overlayAllowed, liveUpdatesSupported=$liveUpdatesSupported, liveUpdatesAllowed=$liveUpdatesAllowed)"
   }
 }
 
@@ -762,7 +800,9 @@ data class ExecutionSession (
   val runId: String,
   val deviceTask: Boolean,
   val fileUris: List<String>,
-  val conversationId: String? = null
+  val conversationId: String? = null,
+  val isAgentMode: Boolean,
+  val conversationTitle: String? = null
 )
  {
   companion object {
@@ -771,7 +811,9 @@ data class ExecutionSession (
       val deviceTask = pigeonVar_list[1] as Boolean
       val fileUris = pigeonVar_list[2] as List<String>
       val conversationId = pigeonVar_list[3] as String?
-      return ExecutionSession(runId, deviceTask, fileUris, conversationId)
+      val isAgentMode = pigeonVar_list[4] as Boolean
+      val conversationTitle = pigeonVar_list[5] as String?
+      return ExecutionSession(runId, deviceTask, fileUris, conversationId, isAgentMode, conversationTitle)
     }
   }
   fun toList(): List<Any?> {
@@ -780,6 +822,8 @@ data class ExecutionSession (
       deviceTask,
       fileUris,
       conversationId,
+      isAgentMode,
+      conversationTitle,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -790,7 +834,7 @@ data class ExecutionSession (
       return true
     }
     val other = other as ExecutionSession
-    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.deviceTask, other.deviceTask) && ExecutionApiPigeonUtils.deepEquals(this.fileUris, other.fileUris) && ExecutionApiPigeonUtils.deepEquals(this.conversationId, other.conversationId)
+    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.deviceTask, other.deviceTask) && ExecutionApiPigeonUtils.deepEquals(this.fileUris, other.fileUris) && ExecutionApiPigeonUtils.deepEquals(this.conversationId, other.conversationId) && ExecutionApiPigeonUtils.deepEquals(this.isAgentMode, other.isAgentMode) && ExecutionApiPigeonUtils.deepEquals(this.conversationTitle, other.conversationTitle)
   }
 
   override fun hashCode(): Int {
@@ -799,10 +843,146 @@ data class ExecutionSession (
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.deviceTask)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.fileUris)
     result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.conversationId)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.isAgentMode)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.conversationTitle)
     return result
   }
   override fun toString(): String {
-    return "ExecutionSession(runId=$runId, deviceTask=$deviceTask, fileUris=$fileUris, conversationId=$conversationId)"
+    return "ExecutionSession(runId=$runId, deviceTask=$deviceTask, fileUris=$fileUris, conversationId=$conversationId, isAgentMode=$isAgentMode, conversationTitle=$conversationTitle)"
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class LiveIslandConfirmation (
+  val runId: String,
+  val toolCallId: String,
+  val toolLabel: String,
+  val summary: String,
+  val expiresAtMs: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): LiveIslandConfirmation {
+      val runId = pigeonVar_list[0] as String
+      val toolCallId = pigeonVar_list[1] as String
+      val toolLabel = pigeonVar_list[2] as String
+      val summary = pigeonVar_list[3] as String
+      val expiresAtMs = pigeonVar_list[4] as Long
+      return LiveIslandConfirmation(runId, toolCallId, toolLabel, summary, expiresAtMs)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      runId,
+      toolCallId,
+      toolLabel,
+      summary,
+      expiresAtMs,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as LiveIslandConfirmation
+    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.toolCallId, other.toolCallId) && ExecutionApiPigeonUtils.deepEquals(this.toolLabel, other.toolLabel) && ExecutionApiPigeonUtils.deepEquals(this.summary, other.summary) && ExecutionApiPigeonUtils.deepEquals(this.expiresAtMs, other.expiresAtMs)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.runId)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.toolCallId)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.toolLabel)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.summary)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.expiresAtMs)
+    return result
+  }
+  override fun toString(): String {
+    return "LiveIslandConfirmation(runId=$runId, toolCallId=$toolCallId, toolLabel=$toolLabel, summary=$summary, expiresAtMs=$expiresAtMs)"
+  }
+}
+
+/**
+ * 单个 Agent 会话的实时动态状态快照；仅在步骤、阶段、确认或终态变化时同步。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class LiveIslandRunSnapshot (
+  val runId: String,
+  val conversationId: String,
+  val title: String,
+  val phase: LiveIslandPhase,
+  val stepCount: Long,
+  val primaryText: String,
+  val secondaryText: String? = null,
+  val segments: List<LiveIslandSegmentKind>,
+  val startedAtMs: Long,
+  val durationMs: Long? = null,
+  val confirmation: LiveIslandConfirmation? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): LiveIslandRunSnapshot {
+      val runId = pigeonVar_list[0] as String
+      val conversationId = pigeonVar_list[1] as String
+      val title = pigeonVar_list[2] as String
+      val phase = pigeonVar_list[3] as LiveIslandPhase
+      val stepCount = pigeonVar_list[4] as Long
+      val primaryText = pigeonVar_list[5] as String
+      val secondaryText = pigeonVar_list[6] as String?
+      val segments = pigeonVar_list[7] as List<LiveIslandSegmentKind>
+      val startedAtMs = pigeonVar_list[8] as Long
+      val durationMs = pigeonVar_list[9] as Long?
+      val confirmation = pigeonVar_list[10] as LiveIslandConfirmation?
+      return LiveIslandRunSnapshot(runId, conversationId, title, phase, stepCount, primaryText, secondaryText, segments, startedAtMs, durationMs, confirmation)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      runId,
+      conversationId,
+      title,
+      phase,
+      stepCount,
+      primaryText,
+      secondaryText,
+      segments,
+      startedAtMs,
+      durationMs,
+      confirmation,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as LiveIslandRunSnapshot
+    return ExecutionApiPigeonUtils.deepEquals(this.runId, other.runId) && ExecutionApiPigeonUtils.deepEquals(this.conversationId, other.conversationId) && ExecutionApiPigeonUtils.deepEquals(this.title, other.title) && ExecutionApiPigeonUtils.deepEquals(this.phase, other.phase) && ExecutionApiPigeonUtils.deepEquals(this.stepCount, other.stepCount) && ExecutionApiPigeonUtils.deepEquals(this.primaryText, other.primaryText) && ExecutionApiPigeonUtils.deepEquals(this.secondaryText, other.secondaryText) && ExecutionApiPigeonUtils.deepEquals(this.segments, other.segments) && ExecutionApiPigeonUtils.deepEquals(this.startedAtMs, other.startedAtMs) && ExecutionApiPigeonUtils.deepEquals(this.durationMs, other.durationMs) && ExecutionApiPigeonUtils.deepEquals(this.confirmation, other.confirmation)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.runId)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.conversationId)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.title)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.phase)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.stepCount)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.primaryText)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.secondaryText)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.segments)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.startedAtMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.durationMs)
+    result = 31 * result + ExecutionApiPigeonUtils.deepHash(this.confirmation)
+    return result
+  }
+  override fun toString(): String {
+    return "LiveIslandRunSnapshot(runId=$runId, conversationId=$conversationId, title=$title, phase=$phase, stepCount=$stepCount, primaryText=$primaryText, secondaryText=$secondaryText, segments=$segments, startedAtMs=$startedAtMs, durationMs=$durationMs, confirmation=$confirmation)"
   }
 }
 
@@ -1596,150 +1776,170 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
       }
       134.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          MessageNotificationKind.ofRaw(it.toInt())
+          LiveIslandPhase.ofRaw(it.toInt())
         }
       }
       135.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          PermissionScreen.ofRaw(it.toInt())
+          LiveIslandSegmentKind.ofRaw(it.toInt())
         }
       }
       136.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          GallerySaveStatus.ofRaw(it.toInt())
+          MessageNotificationKind.ofRaw(it.toInt())
         }
       }
       137.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          DownloadSaveStatus.ofRaw(it.toInt())
+          PermissionScreen.ofRaw(it.toInt())
         }
       }
       138.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          ExternalOpenStatus.ofRaw(it.toInt())
+          GallerySaveStatus.ofRaw(it.toInt())
         }
       }
       139.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelPhase.ofRaw(it.toInt())
+          DownloadSaveStatus.ofRaw(it.toInt())
         }
       }
       140.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelMessageKind.ofRaw(it.toInt())
+          ExternalOpenStatus.ofRaw(it.toInt())
         }
       }
       141.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepKind.ofRaw(it.toInt())
+          TaskPanelPhase.ofRaw(it.toInt())
         }
       }
       142.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelStepStatus.ofRaw(it.toInt())
+          TaskPanelMessageKind.ofRaw(it.toInt())
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as Long?)?.let {
-          TaskPanelTerminalState.ofRaw(it.toInt())
+          TaskPanelStepKind.ofRaw(it.toInt())
         }
       }
       144.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionTarget.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelStepStatus.ofRaw(it.toInt())
         }
       }
       145.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionRequest.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          TaskPanelTerminalState.ofRaw(it.toInt())
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionArtifact.fromList(it)
+          ExecutionTarget.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionResult.fromList(it)
+          ExecutionRequest.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionProgress.fromList(it)
+          ExecutionArtifact.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionCapabilities.fromList(it)
+          ExecutionResult.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionSession.fromList(it)
+          ExecutionProgress.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          MessageNotificationPayload.fromList(it)
+          ExecutionCapabilities.fromList(it)
         }
       }
       152.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          InstalledApplication.fromList(it)
+          ExecutionSession.fromList(it)
         }
       }
       153.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GallerySaveResult.fromList(it)
+          LiveIslandConfirmation.fromList(it)
         }
       }
       154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          DownloadSaveResult.fromList(it)
+          LiveIslandRunSnapshot.fromList(it)
         }
       }
       155.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExternalOpenResult.fromList(it)
+          MessageNotificationPayload.fromList(it)
         }
       }
       156.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ExecutionConfirmation.fromList(it)
+          InstalledApplication.fromList(it)
         }
       }
       157.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelMessage.fromList(it)
+          GallerySaveResult.fromList(it)
         }
       }
       158.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelStep.fromList(it)
+          DownloadSaveResult.fromList(it)
         }
       }
       159.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPanelSnapshot.fromList(it)
+          ExternalOpenResult.fromList(it)
         }
       }
       160.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HostReply.fromList(it)
+          ExecutionConfirmation.fromList(it)
         }
       }
       161.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryImport.fromList(it)
+          TaskPanelMessage.fromList(it)
         }
       }
       162.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SkillDirectoryCopy.fromList(it)
+          TaskPanelStep.fromList(it)
         }
       }
       163.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          TaskPanelSnapshot.fromList(it)
+        }
+      }
+      164.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          HostReply.fromList(it)
+        }
+      }
+      165.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryImport.fromList(it)
+        }
+      }
+      166.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          SkillDirectoryCopy.fromList(it)
+        }
+      }
+      167.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           PickedSharedFile.fromList(it)
         }
@@ -1769,124 +1969,140 @@ private open class ExecutionApiPigeonCodec : StandardMessageCodec() {
         stream.write(133)
         writeValue(stream, value.raw.toLong())
       }
-      is MessageNotificationKind -> {
+      is LiveIslandPhase -> {
         stream.write(134)
         writeValue(stream, value.raw.toLong())
       }
-      is PermissionScreen -> {
+      is LiveIslandSegmentKind -> {
         stream.write(135)
         writeValue(stream, value.raw.toLong())
       }
-      is GallerySaveStatus -> {
+      is MessageNotificationKind -> {
         stream.write(136)
         writeValue(stream, value.raw.toLong())
       }
-      is DownloadSaveStatus -> {
+      is PermissionScreen -> {
         stream.write(137)
         writeValue(stream, value.raw.toLong())
       }
-      is ExternalOpenStatus -> {
+      is GallerySaveStatus -> {
         stream.write(138)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelPhase -> {
+      is DownloadSaveStatus -> {
         stream.write(139)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelMessageKind -> {
+      is ExternalOpenStatus -> {
         stream.write(140)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepKind -> {
+      is TaskPanelPhase -> {
         stream.write(141)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelStepStatus -> {
+      is TaskPanelMessageKind -> {
         stream.write(142)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskPanelTerminalState -> {
+      is TaskPanelStepKind -> {
         stream.write(143)
         writeValue(stream, value.raw.toLong())
       }
-      is ExecutionTarget -> {
+      is TaskPanelStepStatus -> {
         stream.write(144)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionRequest -> {
+      is TaskPanelTerminalState -> {
         stream.write(145)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is ExecutionArtifact -> {
+      is ExecutionTarget -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is ExecutionResult -> {
+      is ExecutionRequest -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is ExecutionProgress -> {
+      is ExecutionArtifact -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is ExecutionCapabilities -> {
+      is ExecutionResult -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is ExecutionSession -> {
+      is ExecutionProgress -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is MessageNotificationPayload -> {
+      is ExecutionCapabilities -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is InstalledApplication -> {
+      is ExecutionSession -> {
         stream.write(152)
         writeValue(stream, value.toList())
       }
-      is GallerySaveResult -> {
+      is LiveIslandConfirmation -> {
         stream.write(153)
         writeValue(stream, value.toList())
       }
-      is DownloadSaveResult -> {
+      is LiveIslandRunSnapshot -> {
         stream.write(154)
         writeValue(stream, value.toList())
       }
-      is ExternalOpenResult -> {
+      is MessageNotificationPayload -> {
         stream.write(155)
         writeValue(stream, value.toList())
       }
-      is ExecutionConfirmation -> {
+      is InstalledApplication -> {
         stream.write(156)
         writeValue(stream, value.toList())
       }
-      is TaskPanelMessage -> {
+      is GallerySaveResult -> {
         stream.write(157)
         writeValue(stream, value.toList())
       }
-      is TaskPanelStep -> {
+      is DownloadSaveResult -> {
         stream.write(158)
         writeValue(stream, value.toList())
       }
-      is TaskPanelSnapshot -> {
+      is ExternalOpenResult -> {
         stream.write(159)
         writeValue(stream, value.toList())
       }
-      is HostReply -> {
+      is ExecutionConfirmation -> {
         stream.write(160)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryImport -> {
+      is TaskPanelMessage -> {
         stream.write(161)
         writeValue(stream, value.toList())
       }
-      is SkillDirectoryCopy -> {
+      is TaskPanelStep -> {
         stream.write(162)
         writeValue(stream, value.toList())
       }
-      is PickedSharedFile -> {
+      is TaskPanelSnapshot -> {
         stream.write(163)
+        writeValue(stream, value.toList())
+      }
+      is HostReply -> {
+        stream.write(164)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryImport -> {
+        stream.write(165)
+        writeValue(stream, value.toList())
+      }
+      is SkillDirectoryCopy -> {
+        stream.write(166)
+        writeValue(stream, value.toList())
+      }
+      is PickedSharedFile -> {
+        stream.write(167)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -1903,9 +2119,13 @@ interface ExecutionHostApi {
   suspend fun startRun(session: ExecutionSession): HostReply
   fun endRun(runId: String)
   fun updateRunNotification(runId: String, previewText: String?)
+  fun setLiveIslandEnabled(enabled: Boolean)
+  fun updateLiveIslandRun(snapshot: LiveIslandRunSnapshot)
+  fun clearLiveIslandRun(runId: String)
   fun notifyMessageEvent(payload: MessageNotificationPayload)
   fun clearConversationNotification(conversationId: String)
   fun takePendingOpenConversation(): String?
+  fun takePendingRetryConversation(): String?
   fun setConfirmation(confirmation: ExecutionConfirmation?)
   fun setTaskPanel(snapshot: TaskPanelSnapshot)
 
@@ -2027,6 +2247,60 @@ interface ExecutionHostApi {
         }
       }
       run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionHostApi.setLiveIslandEnabled$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val enabledArg = args[0] as Boolean
+            val wrapped: List<Any?> = try {
+              api.setLiveIslandEnabled(enabledArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              ExecutionApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionHostApi.updateLiveIslandRun$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val snapshotArg = args[0] as LiveIslandRunSnapshot
+            val wrapped: List<Any?> = try {
+              api.updateLiveIslandRun(snapshotArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              ExecutionApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionHostApi.clearLiveIslandRun$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val runIdArg = args[0] as String
+            val wrapped: List<Any?> = try {
+              api.clearLiveIslandRun(runIdArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              ExecutionApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
         val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionHostApi.notifyMessageEvent$separatedMessageChannelSuffix", codec)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
@@ -2068,6 +2342,21 @@ interface ExecutionHostApi {
           channel.setMessageHandler { _, reply ->
             val wrapped: List<Any?> = try {
               listOf(api.takePendingOpenConversation())
+            } catch (exception: Throwable) {
+              ExecutionApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.ExecutionHostApi.takePendingRetryConversation$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            val wrapped: List<Any?> = try {
+              listOf(api.takePendingRetryConversation())
             } catch (exception: Throwable) {
               ExecutionApiPigeonUtils.wrapError(exception)
             }
@@ -2485,6 +2774,44 @@ class ExecutionFlutterApi(private val binaryMessenger: BinaryMessenger, private 
       val channelName = "dev.flutter.pigeon.phase.ExecutionFlutterApi.openConversationRequested$separatedMessageChannelSuffix"
       val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
       channel.send(listOf(conversationIdArg)) {
+        if (it is List<*>) {
+          if (it.size > 1) {
+            continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))
+          } else {
+            continuation.resume(Unit)
+          }
+        } else {
+          continuation.resumeWithException(ExecutionApiPigeonUtils.createConnectionError(channelName))
+        }
+      }
+    }
+  }
+  suspend fun retryConversationRequested(conversationIdArg: String)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    return suspendCancellableCoroutine { continuation ->
+      val channelName = "dev.flutter.pigeon.phase.ExecutionFlutterApi.retryConversationRequested$separatedMessageChannelSuffix"
+      val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+      channel.send(listOf(conversationIdArg)) {
+        if (it is List<*>) {
+          if (it.size > 1) {
+            continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))
+          } else {
+            continuation.resume(Unit)
+          }
+        } else {
+          continuation.resumeWithException(ExecutionApiPigeonUtils.createConnectionError(channelName))
+        }
+      }
+    }
+  }
+  suspend fun takeoverRequested(runIdArg: String)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    return suspendCancellableCoroutine { continuation ->
+      val channelName = "dev.flutter.pigeon.phase.ExecutionFlutterApi.takeoverRequested$separatedMessageChannelSuffix"
+      val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+      channel.send(listOf(runIdArg)) {
         if (it is List<*>) {
           if (it.size > 1) {
             continuation.resumeWithException(FlutterError(it[0] as String, it[1] as String, it[2] as String?))

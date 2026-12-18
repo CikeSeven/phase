@@ -16,6 +16,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_presentation.dart';
 import 'channel_driver.dart';
 import 'execution_api.g.dart';
+import 'live_island_mapper.dart';
 import 'message_notification_formatter.dart';
 import 'task_activity.dart';
 
@@ -101,6 +102,10 @@ class ExecutionController extends _$ExecutionController {
   final _deviceRuns = <String>{};
   final _scopes = <String, ExecutionScope>{};
   final _runConversations = <String, String>{};
+  final _agentRuns = <String>{};
+  final _runTitles = <String, String>{};
+  final _thinkingHeadings = <String, String?>{};
+  final _lastLiveIslandSnapshots = <String, LiveIslandRunSnapshot>{};
   final _lastNotificationPreview = <String, String?>{};
   final _pendingNotificationPreview = <String, String?>{};
   final _notificationTimers = <String, Timer>{};
@@ -165,6 +170,10 @@ class ExecutionController extends _$ExecutionController {
       _pendingNotificationPreview.clear();
       _lastNotificationPreview.clear();
       _runConversations.clear();
+      _agentRuns.clear();
+      _runTitles.clear();
+      _thinkingHeadings.clear();
+      _lastLiveIslandSnapshots.clear();
       _completeContinue(false);
       for (final stop in _stops.values) {
         stop();
@@ -190,6 +199,8 @@ class ExecutionController extends _$ExecutionController {
     required void Function() stop,
     String? parentRunId,
     String? conversationId,
+    bool isAgentMode = false,
+    String? conversationTitle,
     ExecutionScope scope = const ExecutionScope(),
     bool? darkTheme,
     String? taskTitle,
@@ -207,6 +218,12 @@ class ExecutionController extends _$ExecutionController {
       }
     } else if (conversationId != null && conversationId.isNotEmpty) {
       _runConversations[runId] = conversationId;
+      if (isAgentMode) {
+        _agentRuns.add(runId);
+      }
+      if (conversationTitle != null && conversationTitle.trim().isNotEmpty) {
+        _runTitles[runId] = conversationTitle.trim();
+      }
     }
     _scopes[runId] = scope;
     if (onPanelMessage != null) _runMessageHandlers[runId] = onPanelMessage;
@@ -269,6 +286,8 @@ class ExecutionController extends _$ExecutionController {
         scope: _scopes[runId] ?? const ExecutionScope(),
         deviceTask: deviceTask,
         conversationId: _runConversations[runId],
+        isAgentMode: _agentRuns.contains(runId),
+        conversationTitle: _runTitles[runId],
       );
       if (!ref.mounted ||
           !state.activeRunIds.contains(runId) ||
@@ -277,6 +296,7 @@ class ExecutionController extends _$ExecutionController {
         throw const ExecutionFailure(ExecutionFailureCode.cancelled);
       }
       _nativeRuns.add(runId);
+      _syncLiveIslandForRun(runId);
       final cachedPreview = _pendingNotificationPreview.remove(runId);
       if (cachedPreview != null && cachedPreview.isNotEmpty) {
         _dispatchNotificationPreview(runId, cachedPreview);
@@ -379,6 +399,10 @@ class ExecutionController extends _$ExecutionController {
     _pendingNotificationPreview.remove(runId);
     _lastNotificationPreview.remove(runId);
     _runConversations.remove(runId);
+    _agentRuns.remove(runId);
+    _runTitles.remove(runId);
+    _thinkingHeadings.remove(runId);
+    _lastLiveIslandSnapshots.remove(runId);
     try {
       if (_nativeRuns.contains(runId)) {
         await _nativeUpdates;
@@ -434,6 +458,7 @@ class ExecutionController extends _$ExecutionController {
     final queued = _QueuedConfirmation(request, cancellation);
     _confirmationQueue.add(queued);
     _activateNextConfirmation();
+    _syncLiveIslandForRun(request.record.runId);
     try {
       return await Future.any([
         queued.result.future,
@@ -635,6 +660,7 @@ class ExecutionController extends _$ExecutionController {
         activities: nextActivities,
       );
       _syncNative();
+      _syncLiveIslandForRun(runId);
       if (runId == state.runId) _syncPanel(force: true);
       return;
     }
@@ -652,6 +678,7 @@ class ExecutionController extends _$ExecutionController {
       state = state.copyWith(clearConfirmation: true);
       _syncNative();
     }
+    _syncLiveIslandForRun(active.request.record.runId);
     _activateNextConfirmation();
   }
 
@@ -905,7 +932,17 @@ class ExecutionController extends _$ExecutionController {
       case NativePanelMessage():
         unawaited(_receivePanelMessage(event));
       case NativeOpenConversation():
-        // 会话跳转由应用根组件统一订阅并执行路由导航。
+      case NativeRetryConversation():
+        // 会话跳转与重试由应用根组件统一订阅并执行路由导航。
+        break;
+      case NativeTakeover(:final runId):
+        if (state.activeRunIds.contains(runId)) {
+          _nativeStopReasons[runId] = (
+            '已由你接管',
+            '已暂停屏幕自动操作并交还手机，已完成的步骤保留。回到相月可重试。',
+          );
+          stopRun(runId);
+        }
         break;
       case NativeCapabilities():
         // 能力变更（含切回前台或网络恢复）不授予工具权限，也不自动继续已停止的任务；
@@ -1046,6 +1083,104 @@ class ExecutionController extends _$ExecutionController {
     );
   }
 
+  /// 更新思考阶段的小节标题（绝不写入推理原文），供灵动岛思考态展示。
+  void updateThinkingHeading(String runId, String? heading) {
+    if (!ref.mounted ||
+        !_runConversations.containsKey(runId) ||
+        !state.activeRunIds.contains(runId) ||
+        _stoppedRuns.contains(runId) ||
+        isChildRun(runId)) {
+      return;
+    }
+    final normalized = heading?.trim();
+    final next = (normalized != null && normalized.isNotEmpty)
+        ? normalized
+        : null;
+    if (_thinkingHeadings[runId] == next) return;
+    _thinkingHeadings[runId] = next;
+    _syncLiveIslandForRun(runId);
+  }
+
+  /// 同步会话运行的已完成态（4 秒留岛展示用时、针脚全满与回答摘要）。
+  Future<void> completeLiveIslandRun(
+    String runId, {
+    required String title,
+    required String summaryBody,
+  }) {
+    if (!ref.mounted || isChildRun(runId) || !_nativeRuns.contains(runId)) {
+      return Future.value();
+    }
+    final conversationId = _runConversations[runId];
+    if (conversationId == null || conversationId.isEmpty) {
+      return Future.value();
+    }
+    final snapshot = LiveIslandMapper.buildCompletedSnapshot(
+      runId: runId,
+      conversationId: conversationId,
+      conversationTitle: title,
+      activity: activityFor(runId),
+      summaryBody: summaryBody,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _lastLiveIslandSnapshots[runId] = snapshot;
+    final task = _nativeUpdates.then((_) async {
+      if (!ref.mounted || !_nativeRuns.contains(runId)) return;
+      try {
+        await ref.read(channelDriverProvider).updateLiveIslandRun(snapshot);
+      } on Object catch (error) {
+        AppLogger.warning('同步灵动岛完成态异常 (${error.runtimeType})');
+      }
+    });
+    _nativeUpdates = task;
+    return task;
+  }
+
+  void _syncLiveIslandForRun(String runId) {
+    if (!ref.mounted ||
+        isChildRun(runId) ||
+        !_nativeRuns.contains(runId) ||
+        !state.activeRunIds.contains(runId) ||
+        _stoppedRuns.contains(runId)) {
+      return;
+    }
+    final conversationId = _runConversations[runId];
+    if (conversationId == null || conversationId.isEmpty) return;
+    final confirmation = _confirmationForRun(runId);
+    final snapshot = LiveIslandMapper.buildActiveSnapshot(
+      runId: runId,
+      conversationId: conversationId,
+      conversationTitle: _runTitles[runId] ?? '',
+      activity: activityFor(runId),
+      isDeviceRun: _deviceRuns.contains(runId),
+      thinkingHeading: _thinkingHeadings[runId],
+      confirmation: confirmation,
+    );
+    if (LiveIslandMapper.snapshotEquals(
+      _lastLiveIslandSnapshots[runId],
+      snapshot,
+    )) {
+      return;
+    }
+    _lastLiveIslandSnapshots[runId] = snapshot;
+    _nativeUpdates = _nativeUpdates.then((_) async {
+      if (!ref.mounted || !_nativeRuns.contains(runId)) return;
+      try {
+        await ref.read(channelDriverProvider).updateLiveIslandRun(snapshot);
+      } on Object catch (error) {
+        AppLogger.warning('同步灵动岛状态异常 (${error.runtimeType})');
+      }
+    });
+  }
+
+  ToolConfirmationRequest? _confirmationForRun(String runId) {
+    final active = state.confirmation;
+    if (active != null && active.record.runId == runId) return active;
+    for (final queued in _confirmationQueue) {
+      if (queued.request.record.runId == runId) return queued.request;
+    }
+    return null;
+  }
+
   void updateActivity(String runId, TaskActivity activity) {
     if (!ref.mounted ||
         !state.activeRunIds.contains(runId) ||
@@ -1056,6 +1191,7 @@ class ExecutionController extends _$ExecutionController {
       activities: {...state.activities, runId: activity},
       activity: state.runId == runId ? activity : null,
     );
+    _syncLiveIslandForRun(runId);
     // 合并高频流式更新，不为每个 token 排队跨平台调用。
     if (state.runId == runId) {
       _panelTimer ??= Timer(const Duration(milliseconds: 160), () {

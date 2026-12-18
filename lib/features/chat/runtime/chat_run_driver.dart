@@ -8,6 +8,7 @@ import '../../../data/datasources/local/artifact_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/models/tool_call_record.dart';
@@ -288,6 +289,9 @@ class ChatRunDriver implements AgentLoopHost {
         run.id,
         stop: stop,
         conversationId: run.conversationId,
+        isAgentMode:
+            run.configuration.conversationMode == ConversationMode.agent,
+        conversationTitle: _conversationTitle,
         scope: run.configuration.executionScope,
         darkTheme: darkTheme,
         taskTitle: taskTitle,
@@ -477,6 +481,11 @@ class ChatRunDriver implements AgentLoopHost {
       final body = MessageNotificationFormatter.twoLinePreview(
         rawReply ?? '',
         fallback: MessageNotificationFormatter.completedFallback,
+      );
+      await _execution.completeLiveIslandRun(
+        _run.id,
+        title: title,
+        summaryBody: rawReply ?? '',
       );
       await _execution.notifyMessageEvent(
         runId: _run.id,

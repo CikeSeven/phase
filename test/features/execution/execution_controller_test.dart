@@ -462,4 +462,74 @@ void main() {
     await controller.endRun('child-run');
     await controller.endRun('chat-run');
   });
+
+  test('Chat 与 Agent 会话均向灵动岛同步变化快照，子代理不上岛且支持接管中断', () async {
+    // 非会话任务与子代理均不向灵动岛推送快照。
+    controller.beginRun('non-conv', stop: () {});
+    await controller.ensureDeviceHost('non-conv', deviceTask: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.liveIslandRuns, isEmpty);
+
+    // Chat 模式与 Agent 模式会话均会同步灵动岛，重复相同快照被去重。
+    controller.beginRun(
+      'chat-run-mode',
+      stop: () {},
+      conversationId: 'conv-chat',
+      isAgentMode: false,
+      conversationTitle: '问答会话',
+    );
+    await controller.ensureDeviceHost('chat-run-mode', deviceTask: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.liveIslandRuns.length, 1);
+    expect(driver.liveIslandRuns.last.runId, 'chat-run-mode');
+
+    var agentStopped = 0;
+    controller.beginRun(
+      'agent-run',
+      stop: () => agentStopped++,
+      conversationId: 'conv-agent',
+      isAgentMode: true,
+      conversationTitle: '重构登录模块',
+      startedAtMs: 1000,
+    );
+    await controller.ensureDeviceHost('agent-run', deviceTask: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.agentModes.last, isTrue);
+    expect(driver.liveIslandRuns.length, 2);
+
+    // 子代理不会创建独立灵动岛快照。
+    controller.beginRun(
+      'child-subagent',
+      stop: () {},
+      parentRunId: 'agent-run',
+      conversationId: 'conv-agent',
+      isAgentMode: true,
+    );
+    controller.updateThinkingHeading('child-subagent', '子任务思考');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.liveIslandRuns.length, 2);
+
+    controller.updateThinkingHeading('agent-run', '拆分登录页的状态归属');
+    controller.updateThinkingHeading('agent-run', '拆分登录页的状态归属');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.liveIslandRuns.length, 3);
+    expect(driver.liveIslandRuns.last.primaryText, '拆分登录页的状态归属');
+
+    await controller.completeLiveIslandRun(
+      'agent-run',
+      title: '重构登录模块',
+      summaryBody: '已拆成三个组件',
+    );
+    expect(driver.liveIslandRuns.last.phase, LiveIslandPhase.completed);
+    expect(driver.liveIslandRuns.last.primaryText, '已拆成三个组件');
+
+    // 接管事件停止当前设备任务。
+    driver.eventsController.add(NativeTakeover('agent-run'));
+    expect(agentStopped, 1);
+
+    await controller.endRun('child-subagent');
+    await controller.endRun('non-conv');
+    await controller.endRun('chat-run-mode');
+    await controller.endRun('agent-run');
+  });
 }

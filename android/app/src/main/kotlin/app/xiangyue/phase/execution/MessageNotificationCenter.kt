@@ -24,6 +24,7 @@ internal data class PostedMessageAlert(
     val body: String,
     val conversationId: String,
     val silent: Boolean,
+    val includeRetryAction: Boolean = false,
 )
 
 /**
@@ -87,10 +88,11 @@ internal class MessageAlertDispatcher(
                     PostedMessageAlert(
                         tag = tag,
                         title = title,
-                        subText = SUBTEXT_FAILED,
+                        subText = SUBTEXT_INTERRUPTED,
                         body = body,
                         conversationId = conversationId,
                         silent = alreadyAlerted,
+                        includeRetryAction = true,
                     ),
                 )
             }
@@ -117,6 +119,7 @@ internal class MessageAlertDispatcher(
         const val FAILED_FALLBACK_BODY = "回复生成失败"
         const val SUBTEXT_COMPLETED = "回复完成"
         const val SUBTEXT_FAILED = "回复失败"
+        const val SUBTEXT_INTERRUPTED = "回复未完成"
 
         fun conversationTag(conversationId: String): String = "conv:$conversationId"
     }
@@ -180,6 +183,19 @@ class MessageNotificationCenter(private val context: Context) {
             manager.getNotificationChannel(ALERT_CHANNEL_ID)?.importance !=
                 NotificationManager.IMPORTANCE_NONE
         return executionEnabled && alertEnabled
+    }
+
+    fun isLiveUpdatesSupported(): Boolean = Build.VERSION.SDK_INT >= 36
+
+    fun canPostLiveUpdates(): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled() || !isPostNotificationsGranted()) return false
+        ensureChannels()
+        val liveChannelEnabled =
+            manager.getNotificationChannel(LIVE_UPDATES_CHANNEL_ID)?.importance !=
+                NotificationManager.IMPORTANCE_NONE
+        return liveChannelEnabled && manager.canPostPromotedNotifications()
     }
 
     fun notifyMessageEvent(payload: MessageNotificationPayload, isForeground: Boolean) {
@@ -256,7 +272,15 @@ class MessageNotificationCenter(private val context: Context) {
             .replace('\n', ' ')
             .replace(Regex("[ \\t]+"), " ")
             .trim()
-        builder.setSmallIcon(R.drawable.ic_execution_notification)
+        val iconColor = when (alert.subText) {
+            MessageAlertDispatcher.SUBTEXT_COMPLETED -> LiveIslandNotificationRenderer.READY_LIGHT
+            MessageAlertDispatcher.SUBTEXT_INTERRUPTED,
+            MessageAlertDispatcher.SUBTEXT_FAILED,
+            -> LiveIslandNotificationRenderer.FAIL_LIGHT
+            else -> LiveIslandNotificationRenderer.ACCENT_LIGHT
+        }
+        builder.setSmallIcon(R.drawable.ic_notification_knot)
+            .setColor(iconColor)
             .setContentTitle(alert.title)
             .setSubText(alert.subText)
             .setContentText(collapsedBody)
@@ -267,6 +291,32 @@ class MessageNotificationCenter(private val context: Context) {
             .setOnlyAlertOnce(alert.silent)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+
+        if (alert.includeRetryAction) {
+            val retryIntent = Intent(context, MainActivity::class.java)
+                .setAction(ACTION_RETRY_CONVERSATION)
+                .setData(
+                    Uri.Builder()
+                        .scheme("phase")
+                        .authority("retry")
+                        .appendPath(alert.conversationId)
+                        .build(),
+                )
+                .putExtra(EXTRA_CONVERSATION_ID, alert.conversationId)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            val retryPendingIntent = PendingIntent.getActivity(
+                context,
+                alert.conversationId.hashCode() xor 0x5A5A,
+                retryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, "重试", retryPendingIntent).build())
+            builder.addAction(Notification.Action.Builder(null, "打开", contentIntent).build())
+        }
 
         if (alert.body.contains('\n') || alert.body.length > 18) {
             builder.setStyle(Notification.BigTextStyle().bigText(alert.body))
@@ -292,10 +342,12 @@ class MessageNotificationCenter(private val context: Context) {
         private const val KEY_POST_NOTIFICATIONS_REQUESTED = "post_notifications_requested_once"
 
         const val EXECUTION_CHANNEL_ID = "phase_execution"
+        const val LIVE_UPDATES_CHANNEL_ID = "phase_live_updates"
         const val ALERT_CHANNEL_ID = "phase_message_alerts"
         const val ALERT_NOTIFICATION_ID = 4103
 
         const val ACTION_OPEN_CONVERSATION = "app.xiangyue.phase.OPEN_CONVERSATION"
+        const val ACTION_RETRY_CONVERSATION = "app.xiangyue.phase.RETRY_CONVERSATION"
         const val EXTRA_CONVERSATION_ID = "app.xiangyue.phase.extra.CONVERSATION_ID"
 
         const val REQUEST_NOTIFICATION_PERMISSION = 7412
@@ -324,7 +376,23 @@ class MessageNotificationCenter(private val context: Context) {
                 enableVibration(true)
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
-            manager.createNotificationChannels(listOf(executionChannel, alertChannel))
+            val channels = mutableListOf(executionChannel, alertChannel)
+            if (Build.VERSION.SDK_INT >= 36) {
+                channels.add(
+                    NotificationChannel(
+                        LIVE_UPDATES_CHANNEL_ID,
+                        "灵动岛实时动态",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = "离开相月后在状态栏芯片与实时动态区域展示进行中的 Agent 任务"
+                        setShowBadge(false)
+                        setSound(null, null)
+                        enableVibration(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                    },
+                )
+            }
+            manager.createNotificationChannels(channels)
         }
     }
 }
