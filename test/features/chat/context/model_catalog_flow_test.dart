@@ -227,8 +227,8 @@ void main() {
       providers: {
         'openai': {
           'model-a': ModelCatalogEntry(
-            contextWindow: 8192,
-            maxOutputTokens: 8192,
+            contextWindow: 12000,
+            maxOutputTokens: 12000,
           ),
         },
       },
@@ -241,7 +241,7 @@ void main() {
     await h.controller().send('任务');
     expect(h.provider.requests, isEmpty);
     expect((await h.latestRun()).finishReason, RunFinishReason.contextLimit);
-    expect((await h.branch()).last.text, contains('窗口 8192，输出预留 8192'));
+    expect((await h.branch()).last.text, contains('窗口 12000，输出预留 12000'));
 
     await (await h.container.read(providerProfileRepositoryProvider.future))
         .saveProfile(

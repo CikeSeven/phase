@@ -6,6 +6,7 @@ import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_routing.dart';
 import '../../../data/models/personalization.dart';
@@ -24,6 +25,7 @@ import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../../../providers/request_plan.dart';
+import '../../memory/memory_retrieval_service.dart';
 import '../../tools/tool.dart';
 import '../chat_model_selection.dart';
 import '../runtime/chat_run_factory.dart';
@@ -32,6 +34,7 @@ import 'awareness/context_awareness_models.dart';
 import 'awareness/context_orchestrator.dart';
 import 'awareness/context_sources.dart';
 import 'awareness/ui_perception_port.dart';
+import 'builtin_behavior_templates.dart';
 import 'compaction_coordinator.dart';
 import 'context_budget_governance.dart';
 import 'context_builder.dart';
@@ -82,6 +85,7 @@ class ChatContextCoordinator {
     this.personalization,
     this.assistants,
     this.memories,
+    this.retrievalService,
     this.projects,
     this.loadProjects,
     this.uiPerception,
@@ -101,6 +105,7 @@ class ChatContextCoordinator {
   final PersonalizationRepository? personalization;
   final AssistantRepository? assistants;
   final MemoryRepository? memories;
+  final MemoryRetrievalService? retrievalService;
   final ProjectRepository? projects;
   final Future<ProjectRepository> Function()? loadProjects;
   final UiPerceptionContextProvider? uiPerception;
@@ -127,6 +132,8 @@ class ChatContextCoordinator {
     String? modelId,
     Set<String> protectedIds = const {},
     bool recordDiagnostics = true,
+    RetrievalExecutionIntent executionIntent =
+        RetrievalExecutionIntent.actualSend,
     RunDynamicContextSession? dynamicSession,
     bool forceRefreshSnapshot = false,
   }) async {
@@ -195,12 +202,20 @@ class ChatContextCoordinator {
     final sanitizedFallback = stripUserPersonalizationSections(
       configuration.systemPrompt,
     );
+    // 当 assistant == null 时，configuration.systemPrompt 可能已包含 PromptAssembler 拼入的内置行为模板；
+    // 重建前先剥离内置前缀，避免 fallbackSystemPrompt 被再次拼接导致行为模板重复出现。
+    final effectiveFallback = assistant == null
+        ? _stripBuiltinBehaviorPrefix(
+            sanitizedFallback,
+            configuration.conversationMode,
+          )
+        : sanitizedFallback;
     final assembledPrompt = PromptAssembler.assemble(
       conversationMode: configuration.conversationMode,
       assistant: assistant,
       globalSettings: globalSettings,
       policy: effectivePolicy,
-      fallbackSystemPrompt: sanitizedFallback,
+      fallbackSystemPrompt: effectiveFallback,
     );
     final stablePrompt = (tightened || needsStripUserSections)
         ? assembledPrompt.text
@@ -305,7 +320,7 @@ class ChatContextCoordinator {
           availableRemainingTokens: availableRemaining,
         )) {
       final delta = dynamicSession.buildMemoryDeltaMessage();
-      final reusedDiagnostics = dynamicSession.frozenDiagnostics;
+      final reusedDiagnostics = dynamicSession.buildReusedDiagnostics();
       if (recordDiagnostics && reusedDiagnostics != null) {
         onDiagnostics?.call(conversationId, reusedDiagnostics);
       }
@@ -330,14 +345,16 @@ class ChatContextCoordinator {
     );
     final sources = <ContextSource>[
       if (memoriesRepo != null) UserProfileAndSummarySource(memoriesRepo),
-      if (memoriesRepo != null) LongTermMemorySource(memoriesRepo),
-      if (memoriesRepo != null) RecentConversationsSource(memoriesRepo.db),
+      if (memoriesRepo != null)
+        LongTermMemorySource(memoriesRepo, retrievalService: retrievalService),
+      if (memoriesRepo != null)
+        RecentConversationsSource(memoriesRepo.db, memories: memoriesRepo),
       if (projectRepo != null)
         ProjectContextSource(
           projects: projectRepo,
           conversations: conversations,
         ),
-      const HostEnvironmentSource(),
+      HostEnvironmentSource(memories: memoriesRepo),
       if (uiPerception != null) GenerativeUiStateSource(uiPerception!),
     ];
     final orchestrator = ContextOrchestrator(sources: sources);
@@ -354,6 +371,7 @@ class ChatContextCoordinator {
       workspace: configuration.workspace,
       recentMessages: thread?.branch ?? const [],
       conversationMode: configuration.conversationMode,
+      executionIntent: executionIntent,
       precomputedStablePrompt: stablePrompt,
       fallbackSystemPrompt: stablePrompt,
     );
@@ -362,7 +380,9 @@ class ChatContextCoordinator {
         .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
         .lastOrNull
         ?.sourceMessageId;
-    if (dynamicSession != null && recordDiagnostics) {
+    if (dynamicSession != null &&
+        recordDiagnostics &&
+        executionIntent == RetrievalExecutionIntent.actualSend) {
       dynamicSession.freeze(
         dynamicMessage: snapshot.dynamicMessage,
         diagnostics: snapshot.diagnostics,
@@ -419,6 +439,45 @@ class ChatContextCoordinator {
     );
     final frozen = configuration.effectiveContextPolicy;
     return frozen != null ? frozen.intersect(livePolicy) : livePolicy;
+  }
+
+  static String _stripBuiltinBehaviorPrefix(
+    String prompt,
+    ConversationMode mode,
+  ) {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return '';
+
+    final otherMode = mode == ConversationMode.chat
+        ? ConversationMode.agent
+        : ConversationMode.chat;
+    for (final candidate in [
+      BuiltinBehaviorTemplates.defaultPromptFor(mode),
+      BuiltinBehaviorTemplates.defaultPromptFor(otherMode),
+    ]) {
+      if (trimmed == candidate) return '';
+      if (trimmed.startsWith('$candidate\n\n')) {
+        return trimmed.substring(candidate.length + 2).trim();
+      }
+    }
+
+    var rest = trimmed;
+    const shared = BuiltinBehaviorTemplates.sharedDialoguePrompt;
+    if (rest == shared) return '';
+    if (rest.startsWith('$shared\n\n')) {
+      rest = rest.substring(shared.length + 2).trim();
+      for (final modeText in const [
+        BuiltinBehaviorTemplates.chatModePrompt,
+        BuiltinBehaviorTemplates.agentModePrompt,
+      ]) {
+        if (rest == modeText) return '';
+        if (rest.startsWith('$modeText\n\n')) {
+          return rest.substring(modeText.length + 2).trim();
+        }
+      }
+      return rest;
+    }
+    return trimmed;
   }
 
   static String _latestUserInputText(
@@ -591,6 +650,7 @@ class ChatContextCoordinator {
       modelId: selection.model,
       protectedIds: protectedIds,
       recordDiagnostics: false,
+      executionIntent: RetrievalExecutionIntent.preview,
     );
     ChatRequest buildRequest(String systemPrompt, List<ResolvedMessage> msgs) =>
         ChatRequest(
@@ -642,6 +702,7 @@ class ChatContextCoordinator {
           modelId: selection.model,
           protectedIds: protectedIds,
           recordDiagnostics: false,
+          executionIntent: RetrievalExecutionIntent.preview,
         )).messages;
       },
       reloadRequest: () async {
@@ -668,6 +729,7 @@ class ChatContextCoordinator {
           modelId: selection.model,
           protectedIds: protectedIds,
           recordDiagnostics: false,
+          executionIntent: RetrievalExecutionIntent.preview,
         );
         return (
           request: buildRequest(refreshed.systemPrompt, refreshed.messages),
@@ -896,6 +958,9 @@ class ChatContextCoordinator {
           .lastOrNull
           ?.sourceMessageId,
     };
+    final runIntent = measureOnly
+        ? RetrievalExecutionIntent.measureOnly
+        : RetrievalExecutionIntent.actualSend;
     final assembled = await _assembleDynamicContext(
       conversationId: run.conversationId,
       assistantId: run.assistantId,
@@ -907,6 +972,7 @@ class ChatContextCoordinator {
       modelId: selection.model,
       protectedIds: protectedIds,
       recordDiagnostics: !measureOnly,
+      executionIntent: runIntent,
       dynamicSession: dynamicSession,
     );
     ChatRequest buildRunRequest(
@@ -972,6 +1038,7 @@ class ChatContextCoordinator {
                 modelId: selection.model,
                 protectedIds: protectedIds,
                 recordDiagnostics: !measureOnly,
+                executionIntent: runIntent,
                 dynamicSession: dynamicSession,
                 forceRefreshSnapshot: true,
               )).messages;
@@ -1022,6 +1089,7 @@ class ChatContextCoordinator {
             modelId: selection.model,
             protectedIds: protectedIds,
             recordDiagnostics: true,
+            executionIntent: RetrievalExecutionIntent.actualSend,
             dynamicSession: dynamicSession,
             forceRefreshSnapshot: true,
           );

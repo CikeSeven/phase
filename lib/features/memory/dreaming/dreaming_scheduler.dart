@@ -18,6 +18,7 @@ import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/provider_factory.dart';
+import '../memory_embedding_service.dart';
 import 'memory_consolidator.dart';
 
 part 'dreaming_scheduler.g.dart';
@@ -365,7 +366,10 @@ class DreamingScheduler {
   }
 }
 
-@Riverpod(keepAlive: true, dependencies: [settingsStorage, modelCatalog])
+@Riverpod(
+  keepAlive: true,
+  dependencies: [settingsStorage, modelCatalog, memoryEmbeddingService],
+)
 Future<MemoryConsolidator> memoryConsolidator(
   Ref ref,
 ) async => MemoryConsolidator(
@@ -382,6 +386,7 @@ Future<MemoryConsolidator> memoryConsolidator(
   settings: ref.watch(settingsStorageProvider),
   loadModelCatalog: () => ref.read(modelCatalogProvider.future),
   buildProvider: ref.watch(aiProviderFactoryProvider),
+  embeddingService: await ref.watch(memoryEmbeddingServiceProvider.future),
 );
 
 /// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。

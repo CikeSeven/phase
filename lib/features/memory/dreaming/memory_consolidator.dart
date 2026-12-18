@@ -41,6 +41,7 @@ import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../../tools/memory_history_redaction.dart';
+import '../memory_embedding_service.dart';
 
 /// 异步增量记忆整理执行结果摘要。
 class ConsolidationRunSummary {
@@ -82,6 +83,7 @@ class MemoryConsolidator {
     this.credentials,
     this.settings,
     this.loadModelCatalog,
+    this.embeddingService,
   });
 
   final ConversationRepository conversations;
@@ -96,6 +98,7 @@ class MemoryConsolidator {
   final ProviderCredentialResolver? credentials;
   final SettingsStorage? settings;
   final Future<ModelCatalog> Function()? loadModelCatalog;
+  final MemoryEmbeddingService? embeddingService;
   final AiProvider Function(ProviderProfile, String) buildProvider;
 
   AgentRunRepository get _runRepo =>
@@ -742,7 +745,11 @@ class MemoryConsolidator {
       final canAutoCommit = livePolicy.canAutoCommitBackground;
 
       try {
-        return await memories.db.transaction(() async {
+        final entriesToEmbed = <MemoryEntry>[];
+        final idsToCancel = <String>[];
+        final committedJob = await memories.db.transaction(() async {
+          entriesToEmbed.clear();
+          idsToCancel.clear();
           final ownedBeforeCommit = await consolidation.isRunningJobOwned(
             job.id,
             claimToken: claimToken,
@@ -829,6 +836,12 @@ class MemoryConsolidator {
             );
             if (outcome.committed) {
               mutatedScopes.add((op.scopeType, op.ownerId));
+              if (outcome.mutatedEntry != null) {
+                entriesToEmbed.add(outcome.mutatedEntry!);
+              }
+              if (outcome.cancelledIds.isNotEmpty) {
+                idsToCancel.addAll(outcome.cancelledIds);
+              }
             }
             resolvedByIndex[i] = op.copyWith(
               approved: outcome.committed,
@@ -898,6 +911,8 @@ class MemoryConsolidator {
           );
           return finalJob;
         });
+        _dispatchPostCommitEmbeddings(entriesToEmbed, idsToCancel);
+        return committedJob;
       } on _ConsolidationOwnershipLost {
         return await consolidation.getJob(job.id);
       }
@@ -1022,7 +1037,11 @@ class MemoryConsolidator {
           return false;
         }
 
-        return memories.db.transaction(() async {
+        MemoryEntry? entryToEmbed;
+        var idsToCancel = const <String>[];
+        final committed = await memories.db.transaction(() async {
+          entryToEmbed = null;
+          idsToCancel = const [];
           final outcome = await _commitValidatedOp(
             op,
             job: job,
@@ -1042,8 +1061,19 @@ class MemoryConsolidator {
           if (!recorded) {
             throw const OperationFailure('候选审批状态已变更，请刷新后重试');
           }
+          if (outcome.committed) {
+            entryToEmbed = outcome.mutatedEntry;
+            idsToCancel = outcome.cancelledIds;
+          }
           return outcome.committed;
         });
+        if (committed) {
+          _dispatchPostCommitEmbeddings(
+            entryToEmbed == null ? const [] : [entryToEmbed!],
+            idsToCancel,
+          );
+        }
+        return committed;
       });
 
   /// 用户拒绝单条待审批候选，并可选写入最小化遗忘抑制记录。
@@ -1890,6 +1920,8 @@ class MemoryConsolidator {
         }
       }
 
+      MemoryEntry? mutatedEntry;
+      var cancelledIds = const <String>[];
       switch (op.kind) {
         case ConsolidationCandidateOpKind.create:
           final conflicts = await memories.findConflicts(
@@ -1905,7 +1937,7 @@ class MemoryConsolidator {
               detail: '已存在相同内容的长期记忆，无需重复写入',
             );
           }
-          await memories.add(
+          mutatedEntry = await memories.add(
             content: op.content,
             scopeType: op.scopeType,
             ownerId: op.ownerId,
@@ -1925,7 +1957,7 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.update:
-          await memories.update(
+          mutatedEntry = await memories.update(
             op.targetId!,
             content: op.content,
             category: op.category,
@@ -1943,7 +1975,7 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.replace:
-          await memories.replace(
+          mutatedEntry = await memories.replace(
             op.targetId!,
             content: op.content,
             expectedRevision: op.expectedRevision!,
@@ -1962,7 +1994,7 @@ class MemoryConsolidator {
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.merge:
-          await memories.merge(
+          mutatedEntry = await memories.merge(
             targetId: op.targetId!,
             mergeIds: op.targetIds,
             mergedContent: op.content,
@@ -1982,6 +2014,7 @@ class MemoryConsolidator {
             batchId: job.id,
             actor: 'dreaming',
           );
+          cancelledIds = op.targetIds;
         case ConsolidationCandidateOpKind.disable:
           await memories.update(
             op.targetId!,
@@ -1996,6 +2029,7 @@ class MemoryConsolidator {
             batchId: job.id,
             actor: 'dreaming',
           );
+          cancelledIds = [op.targetId!];
         case ConsolidationCandidateOpKind.rebuildSummary:
           await _refreshStructuredSummaryTx(
             scopeType: op.scopeType,
@@ -2013,9 +2047,11 @@ class MemoryConsolidator {
           sourceModel: 'local-deterministic',
         );
       }
-      return const _CommitOpOutcome(
+      return _CommitOpOutcome(
         committed: true,
         status: CandidateOpResolutionStatus.approved,
+        mutatedEntry: mutatedEntry,
+        cancelledIds: cancelledIds,
       );
     } on Failure catch (error) {
       return _CommitOpOutcome(
@@ -2344,6 +2380,32 @@ class MemoryConsolidator {
       ],
     });
   }
+
+  /// 事务成功提交后非阻塞触发新增/更新/合并记忆的异步向量化，并取消停用或被合并条目的待编码任务。
+  void _dispatchPostCommitEmbeddings(
+    List<MemoryEntry> entriesToEmbed,
+    List<String> idsToCancel,
+  ) {
+    final service = embeddingService;
+    if (service == null) return;
+    try {
+      for (final id in idsToCancel) {
+        service.cancelEntry(id);
+      }
+      final enabledEntries = [
+        for (final entry in entriesToEmbed)
+          if (entry.enabled) entry,
+      ];
+      if (enabledEntries.isNotEmpty) {
+        service.enqueueEntriesForEmbedding(
+          enabledEntries,
+          isHistoricalBackfill: false,
+        );
+      }
+    } on Object catch (error) {
+      AppLogger.warning('记忆整理提交后触发异步向量化失败 (${error.runtimeType})');
+    }
+  }
 }
 
 class _CommitOpOutcome {
@@ -2351,11 +2413,15 @@ class _CommitOpOutcome {
     required this.committed,
     required this.status,
     this.detail,
+    this.mutatedEntry,
+    this.cancelledIds = const [],
   });
 
   final bool committed;
   final CandidateOpResolutionStatus status;
   final String? detail;
+  final MemoryEntry? mutatedEntry;
+  final List<String> cancelledIds;
 }
 
 const _singleValuedIdentityTopics = <String>{

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/error/failure.dart';
+import '../../../core/utils/logger.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/conversation.dart';
@@ -12,6 +13,8 @@ import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../tools/tool.dart';
+import 'memory_embedding_service.dart';
+import 'memory_retrieval_service.dart';
 
 /// 仅当本次具体调用预览获得用户明确人工批准（单次确认或本轮授权的首条明确批准）时返回 true。
 /// `ToolPolicy.allow`、`PermissionMode.fullAccess` 自动放行以及后续静默复用的本轮授权均不计作人工确认。
@@ -95,6 +98,9 @@ class MemoryToolAuth {
       throw StorageFailure('读取个性化策略失败', cause: error);
     }
   }
+
+  /// 读取最新全局个性化设置（供检索服务校验向量出站授权与预算）。
+  Future<GlobalPersonalizationSettings> readGlobalSettings() => _readGlobal();
 
   /// 计算冻结快照与实时配置的更严格交集，保证权限收紧后无法继续读写。
   Future<EffectiveContextPolicy> resolveLivePolicy() async {
@@ -277,6 +283,8 @@ class MemoryTool extends Tool {
     this.projectId,
     this.effectivePolicy,
     this.currentUserMessageText,
+    this.retrievalService,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -292,6 +300,8 @@ class MemoryTool extends Tool {
   final EffectiveContextPolicy? effectivePolicy;
   final String? currentUserMessageText;
   final bool write;
+  final MemoryRetrievalService? retrievalService;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   MemoryToolAuth get _auth => MemoryToolAuth(
@@ -499,21 +509,51 @@ class MemoryTool extends Tool {
           ? MemoryCategory.fromName(arguments['category'] as String)
           : null;
       final limit = (arguments['limit'] as int?) ?? 20;
-      final hits = await repository.searchScored(
-        arguments['query'] as String,
+      final globalSettings = await _auth.readGlobalSettings();
+      cancellation.throwIfCancelled();
+      final retrieval =
+          retrievalService ??
+          MemoryRetrievalService(
+            memories: repository,
+            embeddingService: embeddingService,
+          );
+      final result = await retrieval.search(
+        query: arguments['query'] as String,
         scope: livePolicy.memoryReadScope,
+        policy: livePolicy,
+        globalSettings: globalSettings,
         assistantId: assistantId,
         projectId: projectId,
         category: category,
-        useSemanticHybrid: livePolicy.semanticHybridEnabled,
         maxResults: limit,
         maxCharacters: 4000,
+        intent: RetrievalExecutionIntent.toolCall,
       );
-      if (hits.isEmpty) {
-        return const ToolOutcome.success('没有匹配的已启用记忆。');
-      }
-      final body = hits.map((h) => memoryText(h.entry)).join('\n');
-      return ToolOutcome.success('匹配的记忆（共 ${hits.length} 条，最多 4000 字）：\n$body');
+      return ToolOutcome.success(
+        jsonEncode({
+          'count': result.hits.length,
+          'retrievalPath': result.scoringPath.name,
+          'vectorFallbackReason': result.vectorFallbackReason.name,
+          'memories': [
+            for (final hit in result.hits)
+              {
+                'id': hit.entry.id,
+                'scopeType': hit.entry.scopeType.name,
+                if (hit.entry.ownerId != null) 'ownerId': hit.entry.ownerId,
+                'category': hit.entry.category.name,
+                'revision': hit.entry.revision,
+                'pinned': hit.entry.pinned,
+                'locked': hit.entry.locked,
+                if (hit.entry.topic.isNotEmpty) 'topic': hit.entry.topic,
+                if (hit.entry.sourceMessageId != null)
+                  'sourceMessageId': hit.entry.sourceMessageId,
+                if (hit.entry.sourceRunId != null)
+                  'sourceRunId': hit.entry.sourceRunId,
+                'content': hit.entry.content,
+              },
+          ],
+        }),
+      );
     }
 
     if (!livePolicy.canWriteMemoryByTool) {
@@ -656,6 +696,16 @@ class MemoryTool extends Tool {
                 actor: 'mainModel',
               );
         final effectiveAction = doMerge ? 'merge' : 'replace';
+        if (doMerge) {
+          for (final otherId in secondaryIds) {
+            _cancelEntryEmbeddingSafe(embeddingService, otherId);
+          }
+        }
+        if (updated.enabled) {
+          _enqueueEntryEmbeddingSafe(embeddingService, updated);
+        } else {
+          _cancelEntryEmbeddingSafe(embeddingService, updated.id);
+        }
         onMutated?.call(
           MemoryMutationEvent(
             action: doMerge
@@ -772,6 +822,9 @@ class MemoryTool extends Tool {
         clearMatchingSuppression: allowClearSuppression,
         actor: 'mainModel',
       );
+      if (entry.enabled) {
+        _enqueueEntryEmbeddingSafe(embeddingService, entry);
+      }
       onMutated?.call(
         MemoryMutationEvent(
           action: MemoryMutationAction.create,
@@ -814,6 +867,7 @@ class UpdateMemoryTool extends Tool {
     required this.auth,
     required this.sourceMessageId,
     this.currentUserMessageText,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -823,6 +877,7 @@ class UpdateMemoryTool extends Tool {
   final MemoryToolAuth auth;
   final String sourceMessageId;
   final String? currentUserMessageText;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
@@ -1108,6 +1163,14 @@ class UpdateMemoryTool extends Tool {
           actor: 'mainModel',
         );
       }
+      for (final otherId in mergeIds) {
+        _cancelEntryEmbeddingSafe(embeddingService, otherId);
+      }
+      if (updated.enabled) {
+        _enqueueEntryEmbeddingSafe(embeddingService, updated);
+      } else {
+        _cancelEntryEmbeddingSafe(embeddingService, updated.id);
+      }
       final canReadTarget = _scopeAllowedForRead(
         livePolicy.memoryReadScope,
         updated.scopeType,
@@ -1161,6 +1224,7 @@ class DeleteMemoryTool extends Tool {
   const DeleteMemoryTool({
     required this.repository,
     required this.auth,
+    this.embeddingService,
     this.onMutated,
   });
 
@@ -1168,6 +1232,7 @@ class DeleteMemoryTool extends Tool {
 
   final MemoryRepository repository;
   final MemoryToolAuth auth;
+  final MemoryEmbeddingService? embeddingService;
   final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
@@ -1270,6 +1335,11 @@ class DeleteMemoryTool extends Tool {
         suppressionTopic: arguments['suppressionTopic'] as String?,
         actor: 'mainModel',
       );
+      if (suppress) {
+        _invalidateEmbeddingCacheSafe(embeddingService);
+      } else {
+        _cancelEntryEmbeddingSafe(embeddingService, id);
+      }
       onMutated?.call(
         MemoryMutationEvent(action: MemoryMutationAction.delete, memoryId: id),
       );
@@ -1304,4 +1374,34 @@ ToolOutcome _memoryWriteFailureOutcome(
     return ToolOutcome.failure(detail, errorCode: 'memorySuppressed');
   }
   return ToolOutcome.failure(msg);
+}
+
+void _enqueueEntryEmbeddingSafe(
+  MemoryEmbeddingService? service,
+  MemoryEntry entry,
+) {
+  if (service == null) return;
+  try {
+    service.enqueueEntry(entry, isHistoricalBackfill: false);
+  } on Object catch (error) {
+    AppLogger.warning('记忆写入后触发异步向量化失败 (${error.runtimeType})');
+  }
+}
+
+void _cancelEntryEmbeddingSafe(MemoryEmbeddingService? service, String id) {
+  if (service == null) return;
+  try {
+    service.cancelEntry(id);
+  } on Object catch (error) {
+    AppLogger.warning('取消记忆异步向量任务失败 (${error.runtimeType})');
+  }
+}
+
+void _invalidateEmbeddingCacheSafe(MemoryEmbeddingService? service) {
+  if (service == null) return;
+  try {
+    service.invalidateCacheAndCancelPending(reason: 'memory_suppressed');
+  } on Object catch (error) {
+    AppLogger.warning('遗忘记忆后失效向量缓存失败 (${error.runtimeType})');
+  }
 }

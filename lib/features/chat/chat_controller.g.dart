@@ -67,6 +67,8 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies22,
           ChatControllerProvider.$allTransitiveDependencies23,
           ChatControllerProvider.$allTransitiveDependencies24,
+          ChatControllerProvider.$allTransitiveDependencies25,
+          ChatControllerProvider.$allTransitiveDependencies26,
         },
       );
 
@@ -104,12 +106,16 @@ final class ChatControllerProvider
       ChatRunFactoryProvider.$allTransitiveDependencies8;
   static final $allTransitiveDependencies19 =
       ChatRunFactoryProvider.$allTransitiveDependencies9;
-  static final $allTransitiveDependencies20 = chatContextCoordinatorProvider;
-  static final $allTransitiveDependencies21 = modelTurnRunnerFactoryProvider;
-  static final $allTransitiveDependencies22 =
-      conversationTitleGeneratorProvider;
-  static final $allTransitiveDependencies23 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies20 =
+      ChatRunFactoryProvider.$allTransitiveDependencies10;
+  static final $allTransitiveDependencies21 =
+      ChatRunFactoryProvider.$allTransitiveDependencies11;
+  static final $allTransitiveDependencies22 = chatContextCoordinatorProvider;
+  static final $allTransitiveDependencies23 = modelTurnRunnerFactoryProvider;
   static final $allTransitiveDependencies24 =
+      conversationTitleGeneratorProvider;
+  static final $allTransitiveDependencies25 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies26 =
       DreamingSchedulerProvider.$allTransitiveDependencies0;
 
   @override

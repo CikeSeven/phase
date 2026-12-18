@@ -1257,7 +1257,7 @@ class MemoryRepository {
 
     final authorizedIds = {for (final e in entries) e.id};
     final ftsRanks = await _queryFtsRanks(trimmed, authorizedIds);
-    final lowerTerms = extractSearchHighlightTerms(trimmed)
+    final lowerTerms = extractNaturalQueryTerms(trimmed)
         .map((t) => t.toLowerCase())
         .toList();
     final lowerFull = trimmed.toLowerCase();
@@ -1307,11 +1307,14 @@ class MemoryRepository {
       if (!matched) continue;
 
       final baseScore = math.max(
-        ftsScore * 0.65 + termCoverage * 0.25 + lexical * 0.25,
+        ftsScore * 0.65 +
+            termCoverage * 0.25 +
+            lexical * 0.25 +
+            (semantic != null && semantic > 0 ? semantic * 0.25 : 0.0),
         (exactContains ? 0.72 : 0.0) +
             termCoverage * 0.35 +
             lexical * 0.30 +
-            (semantic != null && semantic > 0 ? semantic * 0.45 : 0.0),
+            (semantic != null && semantic > 0 ? semantic * 0.65 : 0.0),
       );
       final ageDays = current.difference(entry.updatedAt).inDays.abs();
       final recencyBoost = 0.05 * math.exp(-ageDays / 60.0);

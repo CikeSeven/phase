@@ -32,12 +32,14 @@ final class MemoryConsolidatorProvider
         dependencies: <ProviderOrFamily>[
           settingsStorageProvider,
           modelCatalogProvider,
+          memoryEmbeddingServiceProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           MemoryConsolidatorProvider.$allTransitiveDependencies0,
           MemoryConsolidatorProvider.$allTransitiveDependencies1,
           MemoryConsolidatorProvider.$allTransitiveDependencies2,
           MemoryConsolidatorProvider.$allTransitiveDependencies3,
+          MemoryConsolidatorProvider.$allTransitiveDependencies4,
         },
       );
 
@@ -47,6 +49,7 @@ final class MemoryConsolidatorProvider
   static final $allTransitiveDependencies2 = modelCatalogProvider;
   static final $allTransitiveDependencies3 =
       ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 = memoryEmbeddingServiceProvider;
 
   @override
   String debugGetCreateSourceHash() => _$memoryConsolidatorHash();
@@ -64,7 +67,7 @@ final class MemoryConsolidatorProvider
 }
 
 String _$memoryConsolidatorHash() =>
-    r'1a5ba8959ba930474fd18a86a6abe211dc1004f2';
+    r'f66388bf6606d64d6e5bdc268ff277a61b5f5599';
 
 /// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
 
@@ -198,6 +201,7 @@ final class DreamingSchedulerProvider
           DreamingSchedulerProvider.$allTransitiveDependencies2,
           DreamingSchedulerProvider.$allTransitiveDependencies3,
           DreamingSchedulerProvider.$allTransitiveDependencies4,
+          DreamingSchedulerProvider.$allTransitiveDependencies5,
         },
       );
 
@@ -210,6 +214,8 @@ final class DreamingSchedulerProvider
       MemoryConsolidatorProvider.$allTransitiveDependencies2;
   static final $allTransitiveDependencies4 =
       MemoryConsolidatorProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies5 =
+      MemoryConsolidatorProvider.$allTransitiveDependencies4;
 
   @override
   String debugGetCreateSourceHash() => _$dreamingSchedulerHash();

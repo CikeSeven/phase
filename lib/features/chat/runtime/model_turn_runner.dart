@@ -790,6 +790,7 @@ class ModelTurnRunner {
       attachments: _attachments,
       cancellation: _cancellation,
       observe: _observe,
+      dynamicSession: _dynamicSession,
     );
   }
 

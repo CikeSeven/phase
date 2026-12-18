@@ -366,6 +366,8 @@ final class ChatToolRuntimeFactoryProvider
           webSearchRepositoryProvider,
           imageGenerationRepositoryProvider,
           videoGenerationRepositoryProvider,
+          memoryEmbeddingServiceProvider,
+          memoryRetrievalServiceProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies0,
@@ -377,6 +379,8 @@ final class ChatToolRuntimeFactoryProvider
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies6,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7,
           ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies9,
+          ChatToolRuntimeFactoryProvider.$allTransitiveDependencies10,
         },
       );
 
@@ -391,6 +395,8 @@ final class ChatToolRuntimeFactoryProvider
   static final $allTransitiveDependencies6 = webSearchRepositoryProvider;
   static final $allTransitiveDependencies7 = imageGenerationRepositoryProvider;
   static final $allTransitiveDependencies8 = videoGenerationRepositoryProvider;
+  static final $allTransitiveDependencies9 = memoryEmbeddingServiceProvider;
+  static final $allTransitiveDependencies10 = memoryRetrievalServiceProvider;
 
   @override
   String debugGetCreateSourceHash() => _$chatToolRuntimeFactoryHash();
@@ -408,7 +414,7 @@ final class ChatToolRuntimeFactoryProvider
 }
 
 String _$chatToolRuntimeFactoryHash() =>
-    r'5f336742bdc88e6037f85ca96280f7c67e88a94f';
+    r'd1cdc1da5b216026ae5948e37785735fd9bb9809';
 
 @ProviderFor(chatRunFactory)
 final chatRunFactoryProvider = ChatRunFactoryProvider._();
@@ -443,6 +449,8 @@ final class ChatRunFactoryProvider
           ChatRunFactoryProvider.$allTransitiveDependencies7,
           ChatRunFactoryProvider.$allTransitiveDependencies8,
           ChatRunFactoryProvider.$allTransitiveDependencies9,
+          ChatRunFactoryProvider.$allTransitiveDependencies10,
+          ChatRunFactoryProvider.$allTransitiveDependencies11,
         },
       );
 
@@ -465,6 +473,10 @@ final class ChatRunFactoryProvider
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies7;
   static final $allTransitiveDependencies9 =
       ChatToolRuntimeFactoryProvider.$allTransitiveDependencies8;
+  static final $allTransitiveDependencies10 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies9;
+  static final $allTransitiveDependencies11 =
+      ChatToolRuntimeFactoryProvider.$allTransitiveDependencies10;
 
   @override
   String debugGetCreateSourceHash() => _$chatRunFactoryHash();
@@ -508,6 +520,7 @@ final class ChatContextCoordinatorProvider
           secureKeyStorageProvider,
           aiProviderFactoryProvider,
           modelCatalogProvider,
+          memoryRetrievalServiceProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ChatContextCoordinatorProvider.$allTransitiveDependencies0,
@@ -516,6 +529,8 @@ final class ChatContextCoordinatorProvider
           ChatContextCoordinatorProvider.$allTransitiveDependencies3,
           ChatContextCoordinatorProvider.$allTransitiveDependencies4,
           ChatContextCoordinatorProvider.$allTransitiveDependencies5,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies6,
+          ChatContextCoordinatorProvider.$allTransitiveDependencies7,
         },
       );
 
@@ -527,6 +542,9 @@ final class ChatContextCoordinatorProvider
   static final $allTransitiveDependencies4 = modelCatalogProvider;
   static final $allTransitiveDependencies5 =
       ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies6 = memoryRetrievalServiceProvider;
+  static final $allTransitiveDependencies7 =
+      MemoryRetrievalServiceProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$chatContextCoordinatorHash();
@@ -544,7 +562,7 @@ final class ChatContextCoordinatorProvider
 }
 
 String _$chatContextCoordinatorHash() =>
-    r'f375e4ede28f21851cb378600468fbc078d016c5';
+    r'20ee1526a42bca0996f1fc583f3d84ec571544e0';
 
 @ProviderFor(modelTurnRunnerFactory)
 final modelTurnRunnerFactoryProvider = ModelTurnRunnerFactoryProvider._();
@@ -579,6 +597,8 @@ final class ModelTurnRunnerFactoryProvider
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies4,
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies5,
           ModelTurnRunnerFactoryProvider.$allTransitiveDependencies6,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies7,
+          ModelTurnRunnerFactoryProvider.$allTransitiveDependencies8,
         },
       );
 
@@ -593,6 +613,10 @@ final class ModelTurnRunnerFactoryProvider
       ChatContextCoordinatorProvider.$allTransitiveDependencies4;
   static final $allTransitiveDependencies6 =
       ChatContextCoordinatorProvider.$allTransitiveDependencies5;
+  static final $allTransitiveDependencies7 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies6;
+  static final $allTransitiveDependencies8 =
+      ChatContextCoordinatorProvider.$allTransitiveDependencies7;
 
   @override
   String debugGetCreateSourceHash() => _$modelTurnRunnerFactoryHash();

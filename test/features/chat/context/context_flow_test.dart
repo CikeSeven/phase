@@ -19,9 +19,9 @@ Future<ToolLoopHarness> longConversation() async {
   final h = await ToolLoopHarness.create(
     registry: ToolRegistry([]),
     models: const [
-      // 内置 v0.5 对话规范装配后，20500 窗口保证第 2 轮低于
-      // 0.8 触发线、第 3 轮落在触发线与预算上限之间。
-      ProfileModel(id: 'model-a', contextWindow: 20500, maxOutputTokens: 1000),
+      // 内置 v0.5 对话规范装配且默认助手继承全局长期记忆（含记忆工具 Schema）后，
+      // 22000 窗口保证第 2 轮低于 0.8 触发线、第 3 轮落在触发线与预算上限之间。
+      ProfileModel(id: 'model-a', contextWindow: 22000, maxOutputTokens: 1000),
     ],
   );
   h.provider.turns.addAll([textTurn('old ' * 1900), textTurn('recent ' * 320)]);

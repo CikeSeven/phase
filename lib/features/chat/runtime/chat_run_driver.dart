@@ -33,6 +33,7 @@ import '../chat_message_queue.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../in_flight_interjection.dart';
+import '../context/awareness/context_query_builder.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_configuration.dart';
 import '../context/history_resolver.dart';
@@ -448,7 +449,10 @@ class ChatRunDriver implements AgentLoopHost {
     await _tools?.tasks?.releaseCompletionHosts(
       conversationId: _run.conversationId,
     );
-    if (await _deliverPendingSteers(thread.currentMessageId)) {
+    if (await _deliverPendingSteers(
+      thread.currentMessageId,
+      previousBranch: thread.branch,
+    )) {
       thread = await _repository.getThread(_run.conversationId);
       if (thread == null) throw const OperationFailure('会话已不存在');
     }
@@ -562,7 +566,10 @@ class ChatRunDriver implements AgentLoopHost {
   }
 
   /// 将等待中的用户引导消息落库到当前分支末尾，使其立刻进入下一轮模型上下文。
-  Future<bool> _deliverPendingSteers(String? currentTailId) async {
+  Future<bool> _deliverPendingSteers(
+    String? currentTailId, {
+    List<ChatMessage> previousBranch = const [],
+  }) async {
     if (isCancelled) return false;
     final steers = _takePendingSteers?.call() ?? const [];
     if (steers.isEmpty) return false;
@@ -646,6 +653,24 @@ class ChatRunDriver implements AgentLoopHost {
       _onSteersSettled?.call(consumedSteers, failedSteers);
     }
     if (delivered) {
+      // 插话识别到目标/话题切换、自指身份问句或跨会话回忆时，主动失效冻结快照以便下轮重锚定重检。
+      final steerText = consumedSteers
+          .map((s) => s.text.trim())
+          .where((t) => t.isNotEmpty)
+          .join('\n');
+      if (steerText.isNotEmpty &&
+          !_pureSteerContinuePattern.hasMatch(steerText)) {
+        final queryPlan = buildContextQueryPlan(
+          currentInput: steerText,
+          recentMessages: previousBranch,
+        );
+        if (queryPlan.hasTopicShift ||
+            queryPlan.isSelfInfoQuery ||
+            queryPlan.explicitRecallCue) {
+          _dynamicContextSession.invalidateForTopicShift();
+        }
+      }
+
       // 附带一次性轻量插话上下文标记，协助模型在执行边界自然承接补充/修改/临时插话/换目标。
       final hintMsg = ChatMessage(
         id: generateId(),
@@ -1155,3 +1180,8 @@ class ChatRunDriver implements AgentLoopHost {
     }
   }
 }
+
+final _pureSteerContinuePattern = RegExp(
+  r'^(?:继续|继续吧|接着|接着说|好的|好|收到|行|可以|ok|okay|continue|go on)[！!。.,，\s]*$',
+  caseSensitive: false,
+);
