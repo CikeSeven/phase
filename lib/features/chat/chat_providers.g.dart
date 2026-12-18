@@ -698,3 +698,83 @@ final class ConversationTitleGeneratorProvider
 
 String _$conversationTitleGeneratorHash() =>
     r'2df419c5aef91501cef8c9f5a6eac28a31839490';
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+
+@ProviderFor(ChatMemoryFeedback)
+final chatMemoryFeedbackProvider = ChatMemoryFeedbackProvider._();
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+final class ChatMemoryFeedbackProvider
+    extends
+        $NotifierProvider<
+          ChatMemoryFeedback,
+          ({String conversationId, MemoryMutationEvent event, int seq})?
+        > {
+  /// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+  ChatMemoryFeedbackProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'chatMemoryFeedbackProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$chatMemoryFeedbackHash();
+
+  @$internal
+  @override
+  ChatMemoryFeedback create() => ChatMemoryFeedback();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(
+    ({String conversationId, MemoryMutationEvent event, int seq})? value,
+  ) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride:
+          $SyncValueProvider<
+            ({String conversationId, MemoryMutationEvent event, int seq})?
+          >(value),
+    );
+  }
+}
+
+String _$chatMemoryFeedbackHash() =>
+    r'6ee25f7da31074ee08b5164c444dfaa65146a549';
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+
+abstract class _$ChatMemoryFeedback
+    extends
+        $Notifier<
+          ({String conversationId, MemoryMutationEvent event, int seq})?
+        > {
+  ({String conversationId, MemoryMutationEvent event, int seq})? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref
+            as $Ref<
+              ({String conversationId, MemoryMutationEvent event, int seq})?,
+              ({String conversationId, MemoryMutationEvent event, int seq})?
+            >;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<
+                ({String conversationId, MemoryMutationEvent event, int seq})?,
+                ({String conversationId, MemoryMutationEvent event, int seq})?
+              >,
+              ({String conversationId, MemoryMutationEvent event, int seq})?,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

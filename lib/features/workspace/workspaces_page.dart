@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +17,11 @@ import '../../../core/widgets/app_linear_progress_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/models/memory_entry.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/workspace.dart';
+import '../../../data/repositories/memory_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/ssh_profile_repository.dart';
 import '../commands/command_channels_controller.dart';
 import '../commands/command_channels_section.dart';
@@ -494,6 +500,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
           const SizedBox(height: 8),
           _RemoteAndSafCard(isAndroid: isAndroid),
           const SizedBox(height: 20),
+          const QiaoyueSectionHeader(title: '环境感知'),
+          const SizedBox(height: 8),
+          const _EnvironmentPerceptionCard(),
+          const SizedBox(height: 20),
           const CommandChannelsSection(),
         ],
       ),
@@ -658,6 +668,179 @@ class _RemoteAndSafCard extends ConsumerWidget {
               tone: QiaoyuePillTone.ready,
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// 设备环境感知开关与只读时区状态卡。
+///
+/// - 「设备环境感知」独立于「暂停个性化」，控制按需注入日期、设备时区与工作区信息；
+/// - 个人常用时区覆盖另受个人资料授权与受控时区记忆约束，暂停个性化或遗忘后自动恢复「跟随设备时区」。
+class _EnvironmentPerceptionCard extends ConsumerStatefulWidget {
+  const _EnvironmentPerceptionCard();
+
+  @override
+  ConsumerState<_EnvironmentPerceptionCard> createState() =>
+      _EnvironmentPerceptionCardState();
+}
+
+class _EnvironmentPerceptionCardState
+    extends ConsumerState<_EnvironmentPerceptionCard> {
+  static final _timezonePrefixPattern = RegExp(
+    r'^(?:用户)?(?:常用)?时区\s*[:：是为]\s*',
+  );
+
+  bool _saving = false;
+
+  Future<void> _toggleEnvironmentContext(bool next) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final repo = await ref.read(personalizationRepositoryProvider.future);
+      await repo.update(
+        (current) => current.copyWith(environmentContextEnabled: next),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '设备环境感知设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  String? _resolvePersonalTimezoneOverride(
+    GlobalPersonalizationSettings? settings,
+    List<MemoryEntry> memories,
+  ) {
+    final effective = settings ?? const GlobalPersonalizationSettings();
+    if (!effective.personalizationEnabled) return null;
+
+    final now = DateTime.now();
+    final candidates = <MemoryEntry>[];
+    if (effective.memoryEnabled && effective.memoryReadScope.allowsGlobal) {
+      for (final entry in memories) {
+        if (!entry.enabled || entry.isExpiredAt(now)) continue;
+        if (entry.scopeType != MemoryScopeType.global) continue;
+        final topic = entry.topic.trim().toLowerCase();
+        if (entry.legacyProfileField == 'timezone' ||
+            topic == 'timezone' ||
+            topic == '时区' ||
+            topic == '常用时区') {
+          candidates.add(entry);
+        }
+      }
+    } else {
+      final compatId = effective.profileCompatEntryIds['timezone'];
+      if (compatId != null && compatId.isNotEmpty) {
+        for (final entry in memories) {
+          if (entry.id == compatId &&
+              entry.enabled &&
+              !entry.isExpiredAt(now) &&
+              entry.scopeType == MemoryScopeType.global &&
+              entry.legacyProfileField == 'timezone') {
+            candidates.add(entry);
+            break;
+          }
+        }
+      }
+    }
+
+    if (candidates.isNotEmpty) {
+      candidates.sort((a, b) {
+        if (a.locked != b.locked) return a.locked ? -1 : 1;
+        if (a.isUserConfirmed != b.isUserConfirmed) {
+          return a.isUserConfirmed ? -1 : 1;
+        }
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+      final value = candidates.first.content
+          .trim()
+          .replaceFirst(_timezonePrefixPattern, '')
+          .trim();
+      if (value.isNotEmpty) return value;
+    }
+
+    // 迁移至长期记忆事实源后，记忆清除/遗忘时不再回读旧 profile。
+    if (effective.profileMigratedToMemory) return null;
+    final legacy = effective.profile.timezone.trim();
+    return legacy.isEmpty ? null : legacy;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    final settings = ref.watch(personalizationSettingsProvider).value;
+    final memories = ref.watch(memoriesProvider).value ?? const <MemoryEntry>[];
+    final envEnabled = settings?.environmentContextEnabled ?? true;
+    final personalTimezone = _resolvePersonalTimezoneOverride(
+      settings,
+      memories,
+    );
+
+    return QiaoyueGroupedCard(
+      children: [
+        QiaoyueSettingsRow(
+          key: const ValueKey('workspace-environment-context'),
+          icon: QiaoyueIcons.localTime,
+          title: '设备环境感知',
+          subtitle: envEnabled ? '已开启 · 日期、时区与工作区摘要' : '已关闭',
+          showChevron: false,
+          trailing: AppElasticSwitch(
+            key: const ValueKey('workspace-environment-context-switch'),
+            value: envEnabled,
+            onChanged: _saving
+                ? null
+                : (next) => unawaited(_toggleEnvironmentContext(next)),
+          ),
+          onTap: _saving
+              ? null
+              : () => unawaited(_toggleEnvironmentContext(!envEnabled)),
+        ),
+        Padding(
+          key: const ValueKey('workspace-timezone-status'),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: QiaoyueIcon(
+                  QiaoyueIcons.localTime,
+                  size: 14,
+                  color: qy.ink2,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  personalTimezone != null
+                      ? '个人常用时区覆盖：$personalTimezone'
+                      : '跟随设备时区',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 18 / 13,
+                    color: envEnabled ? qy.ink3 : qy.ink2,
+                  ),
+                ),
+              ),
+              if (personalTimezone != null) ...[
+                const SizedBox(width: 8),
+                const QiaoyueStatusPill(
+                  label: '档案覆盖',
+                  tone: QiaoyuePillTone.neutral,
+                  showDot: false,
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }

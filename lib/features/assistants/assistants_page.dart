@@ -4,18 +4,18 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/theme/app_control_style.dart';
-import '../../../core/theme/app_radius.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_bottom_bar.dart';
 import '../../../core/widgets/app_empty_state.dart';
-import '../../core/widgets/settings_list_motion.dart';
 import '../../../core/widgets/app_scaffold.dart';
+import '../../../core/widgets/icons/icons.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../core/widgets/settings_list_motion.dart';
 import '../../../data/models/assistant.dart';
 import '../chat/chat_controller.dart';
-import '../../core/widgets/icons/icons.dart';
+import '../chat/context/prompt_assembly.dart';
+import 'assistant_display_helpers.dart';
 
-/// 巧月助手列表：首字徽章、实时配置摘要与「当前」茜色状态徽章。
+/// 巧月助手列表：标识徽章、简介与实时配置摘要以及「当前」茜色状态徽章。
 class AssistantsPage extends ConsumerWidget {
   const AssistantsPage({super.key});
 
@@ -85,7 +85,7 @@ class _AssistantList extends StatelessWidget {
     if (assistants.isEmpty) {
       return const AppEmptyState(
         title: '还没有助手',
-        message: '新建一个助手，为它写系统提示词并选定默认模型。',
+        message: '新建一个助手，为它设定身份、默认模型与能力。',
       );
     }
     return settingsListView(
@@ -112,34 +112,27 @@ class _AssistantRow extends StatelessWidget {
   final Assistant assistant;
   final bool current;
 
-  String _monogram(Assistant assistant) {
-    final avatar = assistant.avatar?.trim() ?? '';
-    if (avatar.isNotEmpty) {
-      return String.fromCharCode(avatar.runes.first).toUpperCase();
-    }
-    final trimmed = assistant.name.trim();
-    if (trimmed.isEmpty) return '助';
-    if (trimmed == '相月') return '月';
-    return String.fromCharCode(trimmed.runes.first).toUpperCase();
-  }
-
   String _subtitle() {
     final bio = assistant.bio.trim();
     final prompt = assistant.systemPrompt.trim();
-    final identity = assistant.identity.trim();
-    final persona = assistant.persona.trim();
+    final mergedPersona = mergeAssistantIdentityAndPersona(
+      assistant.identity,
+      assistant.persona,
+    );
     final selection = assistant.defaultModelSelection;
     if (bio.isEmpty &&
         prompt.isEmpty &&
-        identity.isEmpty &&
-        persona.isEmpty &&
+        mergedPersona.isEmpty &&
         selection == null &&
         assistant.mcpServerIds.isEmpty &&
         assistant.skillIds.isEmpty) {
       return '还没有系统提示词';
     }
+    final summaryBio = bio.isNotEmpty
+        ? bio
+        : deriveAssistantBioFromPersona(mergedPersona);
     final parts = <String>[
-      if (bio.isNotEmpty) bio,
+      if (summaryBio.isNotEmpty) summaryBio,
       selection == null ? '默认模型：跟随当前选择' : '默认模型：${selection.modelId}',
       if (assistant.mcpServerIds.isNotEmpty)
         '${assistant.mcpServerIds.length} 个 MCP',
@@ -151,26 +144,13 @@ class _AssistantRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qy = context.qy;
     return QiaoyueSettingsRow(
       key: ValueKey('assistant-${assistant.id}'),
       leading: ExcludeSemantics(
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: current ? qy.accent : qy.ink3,
-            borderRadius: AppRadius.innerAll,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            _monogram(assistant),
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: current ? qy.onAccent : qy.surface,
-            ),
-          ),
+        child: AssistantAvatarBadge(
+          name: assistant.name,
+          avatar: assistant.avatar,
+          highlighted: current,
         ),
       ),
       title: assistant.name,

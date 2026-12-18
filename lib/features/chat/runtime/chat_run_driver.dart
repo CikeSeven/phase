@@ -21,6 +21,7 @@ import '../../../data/repositories/workspace_repository.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
+import '../../memory/memory_tools.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/ask_question_models.dart';
 import '../../tools/tool.dart';
@@ -65,10 +66,12 @@ class ChatRunDriver implements AgentLoopHost {
     this._takePendingSteers,
     this._onSteersSettled,
     this._queuedMessages,
+    void Function(MemoryMutationEvent event)? onMemoryMutated,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
        _toolFactory = tools,
-       _modelFactory = models;
+       _modelFactory = models,
+       _onMemoryMutated = onMemoryMutated;
 
   AgentRun _run;
   PermissionMode _permissionMode;
@@ -97,6 +100,7 @@ class ChatRunDriver implements AgentLoopHost {
   )?
   _onSteersSettled;
   final QueuedMessageRepository? _queuedMessages;
+  final void Function(MemoryMutationEvent event)? _onMemoryMutated;
   ChatToolRuntime? _tools;
   ModelTurnRunner? _models;
   String? _turnTailId;
@@ -220,7 +224,10 @@ class ChatRunDriver implements AgentLoopHost {
         askQuestion: _askQuestion,
         requestMcpSecrets: _execution.requestSecretInput,
         onConfirmationRelaxed: _execution.approvePending,
-        onMemoryMutated: _dynamicContextSession.recordMemoryMutation,
+        onMemoryMutated: (event) {
+          _dynamicContextSession.recordMemoryMutation(event);
+          _onMemoryMutated?.call(event);
+        },
       );
       if (_permissionMode != _run.configuration.mode) {
         _tools!.executor.updatePermissionModeSync(_permissionMode);

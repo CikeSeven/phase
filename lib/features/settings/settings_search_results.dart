@@ -16,6 +16,7 @@ import '../memory/memory_consolidation_records_sheet.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../tools/tool_presentation.dart';
@@ -76,21 +77,28 @@ class SettingsSearchResults extends ConsumerWidget {
     ['工作区', '环境', 'ubuntu', 'linux', '沙盒', '依赖', '包', 'packages'],
     ['mcp', '远程工具', 'stdio', 'http', '扩展'],
     ['skills', '技能', '文档', '资源'],
-    ['记忆', '长期记忆', '偏好', 'memory', '摘要', '遗忘抑制'],
+    ['记忆', '管理记忆', '长期记忆', '偏好', 'memory', '摘要', '遗忘', '遗忘抑制', '不再记住', '撤销'],
     [
       '个性化',
+      '个性化与记忆',
+      '关于你',
       '资料',
       '档案',
       '指令',
+      '自定义指令',
       '语气',
       '详略',
       '跨会话',
       '历史参考',
-      '自动整理',
-      'dreaming',
+      '历史聊天',
       'personalization',
       'profile',
     ],
+    ['记忆整理', '自动整理', '自动记忆整理', '后台整理', '整理记录', 'dreaming'],
+    ['记忆向量', '向量索引', '向量模型', '语义检索', '混合检索', 'embedding', 'vector'],
+    ['项目感知', '项目资料感知', '项目资料', '项目上下文'],
+    ['设备环境', '设备环境感知', '环境感知', '时区', 'timezone'],
+    ['界面感知', '界面状态感知', '生成式界面', '交互组件'],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
     ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
     [
@@ -155,6 +163,30 @@ class SettingsSearchResults extends ConsumerWidget {
     }
   }
 
+  Future<void> _toggleProjectContext(
+    BuildContext context,
+    WidgetRef ref,
+    bool next,
+  ) async {
+    try {
+      final repo = await ref.read(personalizationRepositoryProvider.future);
+      await repo.update(
+        (current) => current.copyWith(projectContextEnabled: next),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '项目资料感知设置保存失败',
+            ),
+          ),
+        );
+    }
+  }
+
   List<String> _expandTerms(String raw) {
     final normalized = raw.trim().toLowerCase();
     if (normalized.isEmpty) return const [];
@@ -175,6 +207,12 @@ class SettingsSearchResults extends ConsumerWidget {
     final mcpServers = ref.watch(mcpServersProvider).value ?? const [];
     final skills = ref.watch(skillInstallationsProvider).value ?? const [];
     final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
+    final personalization = ref.watch(personalizationSettingsProvider).value;
+    final projectContextEnabled =
+        personalization?.projectContextEnabled ?? true;
+    final environmentContextEnabled =
+        personalization?.environmentContextEnabled ?? true;
+    final uiPerceptionEnabled = personalization?.uiPerceptionEnabled ?? true;
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
     );
@@ -297,7 +335,7 @@ class SettingsSearchResults extends ConsumerWidget {
       const _SearchEntry(
         icon: QiaoyueIcons.route,
         title: '模型路由',
-        breadcrumb: '设置 › 模型与助手 · 摘要与标题、子代理',
+        breadcrumb: '设置 › 模型与助手 · 摘要与标题、子代理、记忆整理、记忆向量',
         keywords: [
           '模型路由',
           '路由',
@@ -310,9 +348,42 @@ class SettingsSearchResults extends ConsumerWidget {
           '轮次上限',
           '轮次安全阀',
           '安全阀',
+          '记忆整理',
+          '自动整理',
+          '后台整理',
+          '记忆向量',
+          '向量索引',
+          '向量模型',
+          '语义检索',
+          'embedding',
           'subagent',
           'routing',
           'delegate',
+        ],
+        route: '/settings/model-routing',
+      ),
+      const _SearchEntry(
+        icon: QiaoyueIcons.memory,
+        title: '记忆整理模型',
+        breadcrumb: '设置 › 模型与助手 › 模型路由',
+        keywords: ['记忆整理', '记忆整理模型', '自动整理', '后台整理', '模型路由', 'dreaming'],
+        route: '/settings/model-routing',
+      ),
+      const _SearchEntry(
+        icon: QiaoyueIcons.database,
+        title: '记忆向量与索引',
+        breadcrumb: '设置 › 模型与助手 › 模型路由',
+        keywords: [
+          '记忆向量',
+          '向量索引',
+          '向量模型',
+          '语义检索',
+          '混合检索',
+          '维度',
+          '重建索引',
+          '模型路由',
+          'embedding',
+          'vector',
         ],
         route: '/settings/model-routing',
       ),
@@ -362,7 +433,34 @@ class SettingsSearchResults extends ConsumerWidget {
         icon: QiaoyueIcons.terminal,
         title: '环境设置',
         breadcrumb: '设置 › 工作区',
-        keywords: ['工作区', '环境', 'ubuntu', 'linux', '沙盒'],
+        keywords: [
+          '工作区',
+          '环境',
+          '设备环境',
+          '设备环境感知',
+          '时区',
+          'ubuntu',
+          'linux',
+          '沙盒',
+        ],
+        route: '/settings/workspaces',
+      ),
+      _SearchEntry(
+        icon: QiaoyueIcons.localTime,
+        title: '设备环境感知',
+        breadcrumb:
+            '设置 › 工作区 › 环境设置 · 当前：${environmentContextEnabled ? '已开启' : '已关闭'}',
+        keywords: const [
+          '设备环境',
+          '设备环境感知',
+          '环境感知',
+          '时区',
+          '日期',
+          '工作区',
+          '宿主环境',
+          'environment',
+          'timezone',
+        ],
         route: '/settings/workspaces',
       ),
       const _SearchEntry(
@@ -373,7 +471,7 @@ class SettingsSearchResults extends ConsumerWidget {
         route: '/settings/workspaces/packages',
       ),
       const _SearchEntry(
-        icon: QiaoyueIcons.package,
+        icon: QiaoyueIcons.mcp,
         title: 'MCP 服务',
         breadcrumb: '设置 › 扩展',
         keywords: ['mcp', '扩展', '工具', '服务器'],
@@ -393,39 +491,111 @@ class SettingsSearchResults extends ConsumerWidget {
         keywords: ['网页搜索', '联网', '搜索引擎', '返回来源数'],
         route: '/settings/web-search',
       ),
+      _SearchEntry(
+        icon: QiaoyueIcons.widget,
+        title: '界面状态感知',
+        breadcrumb: '设置 › 扩展 · 当前：${uiPerceptionEnabled ? '已开启' : '已关闭'}',
+        keywords: const [
+          '界面感知',
+          '界面状态感知',
+          '生成式界面',
+          '交互组件',
+          '扩展',
+          'ui',
+          'widget',
+        ],
+        route: '/settings/extensions',
+      ),
+      _SearchEntry(
+        icon: QiaoyueIcons.project,
+        title: '项目资料感知',
+        breadcrumb: '项目 · 当前：${projectContextEnabled ? '已开启' : '已关闭'}',
+        keywords: const ['项目感知', '项目资料感知', '项目资料', '项目上下文', '项目指令', 'project'],
+        trailing: AppElasticSwitch(
+          value: projectContextEnabled,
+          onChanged: (next) =>
+              unawaited(_toggleProjectContext(context, ref, next)),
+        ),
+        onTap: () => unawaited(
+          _toggleProjectContext(context, ref, !projectContextEnabled),
+        ),
+      ),
       const _SearchEntry(
-        icon: QiaoyueIcons.assistant,
-        title: '个性化',
-        breadcrumb: '设置 › 记忆与个性化',
+        icon: QiaoyueIcons.memory,
+        title: '个性化与记忆',
+        breadcrumb: '设置 › 记忆',
         keywords: [
           '个性化',
+          '个性化与记忆',
+          '记忆',
+          '关于你',
+          '个人摘要',
           '用户资料',
           '自定义指令',
           '全局指令',
+          '交流风格',
           '语气',
           '详略',
+          '历史聊天',
           '历史会话参考',
           '跨会话',
           '动态预算',
+          '自动整理',
           '自动记忆整理',
+          '后台整理',
+          '记忆整理',
+          '自动更新',
+          '更新前确认',
+          '语义检索',
+          '记忆向量',
+          '向量授权',
+          '暂停个性化',
           'dreaming',
           'personalization',
           'profile',
+          'memory',
         ],
         route: '/settings/personalization',
       ),
       const _SearchEntry(
         icon: QiaoyueIcons.memory,
-        title: '长期记忆',
-        breadcrumb: '设置 › 记忆与个性化',
-        keywords: ['记忆', '长期记忆', '偏好', '全局', '摘要', '遗忘抑制', '导入', '导出'],
+        title: '管理记忆',
+        breadcrumb: '设置 › 记忆 › 个性化与记忆',
+        keywords: [
+          '记忆',
+          '管理记忆',
+          '长期记忆',
+          '偏好',
+          '全局',
+          '摘要',
+          '遗忘',
+          '遗忘抑制',
+          '不再记住',
+          '撤销',
+          '记忆历史',
+          '待确认建议',
+          '锁定',
+          '导入',
+          '导出',
+          'memory',
+        ],
         route: '/settings/memories',
       ),
       _SearchEntry(
         icon: QiaoyueIcons.logs,
         title: '整理记录',
-        breadcrumb: '设置 › 记忆与个性化',
-        keywords: const ['整理记录', '自动记忆整理', '记忆整理', '失败原因', 'dreaming', '日志'],
+        breadcrumb: '设置 › 记忆 › 个性化与记忆',
+        keywords: const [
+          '整理记录',
+          '自动整理',
+          '自动记忆整理',
+          '后台整理',
+          '记忆整理',
+          '后台活动',
+          '失败原因',
+          'dreaming',
+          '日志',
+        ],
         onTap: () => unawaited(showMemoryConsolidationRecordsSheet(context)),
       ),
       const _SearchEntry(

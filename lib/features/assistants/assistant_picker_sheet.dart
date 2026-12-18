@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/error/failure.dart';
-import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
@@ -12,6 +11,8 @@ import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
 import '../chat/chat_controller.dart';
+import '../chat/context/prompt_assembly.dart';
+import 'assistant_display_helpers.dart';
 
 /// 会话内切换助手；选中后立即作用于当前会话（新会话则作用于下一条消息）。
 Future<void> showAssistantPickerSheet(BuildContext context) {
@@ -36,7 +37,6 @@ class _AssistantPickerSheet extends ConsumerWidget {
 
     return AppSheet(
       title: '切换助手',
-      subtitle: '决定本次会话的系统提示词与默认模型',
       titleTrailing: TextButton(
         key: const ValueKey('manage-assistants'),
         onPressed: () {
@@ -95,42 +95,37 @@ class _AssistantOption extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
-  String _monogram(String name) {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) return '助';
-    if (trimmed == '相月') return '月';
-    return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  String? _subtitle() {
+    final bio = assistant.bio.trim();
+    if (bio.isNotEmpty) return bio;
+    final derived = deriveAssistantBioFromPersona(
+      mergeAssistantIdentityAndPersona(assistant.identity, assistant.persona),
+    );
+    if (derived.isNotEmpty) return derived;
+    final prompt = assistant.systemPrompt.trim();
+    if (prompt.isNotEmpty) return prompt;
+    final modelId = assistant.defaultModelSelection?.modelId.trim() ?? '';
+    return modelId.isEmpty ? null : modelId;
   }
 
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final prompt = assistant.systemPrompt.trim();
     return Semantics(
       button: true,
       selected: selected,
       label: assistant.name,
       child: QiaoyueSettingsRow(
         key: ValueKey('assistant-option-${assistant.id}'),
-        leading: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: selected ? qy.accent : qy.ink3,
-            borderRadius: AppRadius.innerAll,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            _monogram(assistant.name),
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: selected ? qy.onAccent : qy.surface,
-            ),
+        leading: ExcludeSemantics(
+          child: AssistantAvatarBadge(
+            name: assistant.name,
+            avatar: assistant.avatar,
+            highlighted: selected,
           ),
         ),
         title: assistant.name,
-        subtitle: prompt.isEmpty ? '未设置系统提示词' : prompt,
+        subtitle: _subtitle(),
         trailing: QiaoyueBounceCheck(selected: selected, color: qy.accent),
         showChevron: false,
         onTap: onTap,

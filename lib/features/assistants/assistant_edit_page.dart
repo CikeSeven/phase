@@ -10,8 +10,8 @@ import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_dialog.dart';
-import '../../../core/widgets/app_elastic_switch.dart';
 import '../../../core/widgets/app_empty_state.dart';
+import '../../../core/widgets/app_expansion.dart';
 import '../../../core/widgets/app_icon_badge.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_scaffold.dart';
@@ -24,15 +24,20 @@ import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/personalization.dart';
 import '../../../data/repositories/assistant_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../chat/chat_controller.dart';
-import '../mcp/assistant_mcp_section.dart';
-import '../skills/assistant_skills_section.dart';
+import '../chat/context/prompt_assembly.dart';
+import '../tools/tool.dart';
 import 'assistant_behavior_templates_section.dart';
+import 'assistant_capabilities_section.dart';
 import 'assistant_context_policy_section.dart';
+import 'assistant_display_helpers.dart';
 import 'assistant_model_sheet.dart';
+import 'assistant_persona_polish_service.dart';
 
-/// 巧月助手新增 / 编辑页：四分区结构（身份、行为、记忆与上下文策略、模型与能力），
-/// 含底部浮动保存条与未保存离开确认。
+/// 巧月助手新增 / 编辑页：
+/// 首屏收敛为名称、单字标识、简介、「身份与人格」（附按需 AI 润色）、默认模型，
+/// 以及「工具与能力」「记忆与个性化」「高级设置」三个可展开分组。
 class AssistantEditPage extends ConsumerStatefulWidget {
   const AssistantEditPage({super.key, this.assistantId});
 
@@ -48,42 +53,50 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   final _nameController = TextEditingController();
   final _avatarController = TextEditingController();
   final _bioController = TextEditingController();
-  final _identityController = TextEditingController();
   final _personaController = TextEditingController();
-  final _styleOverrideController = TextEditingController();
   final _promptController = TextEditingController();
 
   String _initialName = '';
   String _initialAvatar = '';
   String _initialBio = '';
-  String _initialIdentity = '';
   String _initialPersona = '';
-  String _initialStyleOverride = '';
+  AssistantStyleOverride _initialStyleOverride = const AssistantStyleOverride();
   String _initialPrompt = '';
   ModelSelection? _initialModel;
   Set<String> _initialMcpIds = const {};
   Set<String> _initialSkillIds = const {};
   MemoryScope _initialMemoryScope = MemoryScope.disabled;
-  AssistantContextPolicy _initialContextPolicy =
-      AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
-  bool _initialAutoConsolidationIsLegacyDefault = true;
+  AssistantContextPolicy _initialContextPolicy = const AssistantContextPolicy();
+  bool _initialAutoConsolidationIsLegacyDefault = false;
   bool _initialGenerativeUiEnabled = true;
   AssistantBehaviorTemplateConfig _initialBehaviorTemplateConfig =
       AssistantBehaviorTemplateConfig.inherited;
   bool _initialWritingBlockEnabled = true;
 
+  AssistantStyleOverride _styleOverride = const AssistantStyleOverride();
   ModelSelection? _defaultModel;
   Set<String> _mcpServerIds = {};
   Set<String> _skillIds = {};
   MemoryScope _memoryScope = MemoryScope.disabled;
-  AssistantContextPolicy _contextPolicy =
-      AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
-  bool _autoConsolidationIsLegacyDefault = true;
+  AssistantContextPolicy _contextPolicy = const AssistantContextPolicy();
+  bool _autoConsolidationIsLegacyDefault = false;
   bool _generativeUiEnabled = true;
   AssistantBehaviorTemplateConfig _behaviorTemplateConfig =
       AssistantBehaviorTemplateConfig.inherited;
   bool _writingBlockEnabled = true;
   bool _clearDefaultModel = false;
+  bool _bioManuallyEdited = false;
+
+  bool _capabilitiesExpanded = false;
+  bool _memoryExpanded = false;
+  bool _advancedExpanded = false;
+
+  bool _polishing = false;
+  RunCancellation? _polishCancellation;
+  String? _polishPreview;
+  String? _polishError;
+  String? _personaBeforePolish;
+
   bool _loading = true;
   bool _saving = false;
   String? _loadError;
@@ -96,9 +109,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     if (_nameController.text != _initialName) count++;
     if (_avatarController.text != _initialAvatar) count++;
     if (_bioController.text != _initialBio) count++;
-    if (_identityController.text != _initialIdentity) count++;
     if (_personaController.text != _initialPersona) count++;
-    if (_styleOverrideController.text != _initialStyleOverride) count++;
+    if (_styleOverride != _initialStyleOverride) count++;
     if (_promptController.text != _initialPrompt) count++;
     if (_defaultModel != _initialModel) count++;
     if (!setEquals(_mcpServerIds, _initialMcpIds)) count++;
@@ -121,12 +133,11 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
 
   @override
   void dispose() {
+    _polishCancellation?.cancel();
     _nameController.dispose();
     _avatarController.dispose();
     _bioController.dispose();
-    _identityController.dispose();
     _personaController.dispose();
-    _styleOverrideController.dispose();
     _promptController.dispose();
     super.dispose();
   }
@@ -153,13 +164,17 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         return;
       }
       if (!mounted) return;
+      final mergedPersona = mergeAssistantIdentityAndPersona(
+        assistant.identity,
+        assistant.persona,
+      );
+      final parsedStyle = AssistantStyleOverride.parse(assistant.styleOverride);
       setState(() {
         _initialName = assistant.name;
         _initialAvatar = assistant.avatar ?? '';
         _initialBio = assistant.bio;
-        _initialIdentity = assistant.identity;
-        _initialPersona = assistant.persona;
-        _initialStyleOverride = assistant.styleOverride ?? '';
+        _initialPersona = mergedPersona;
+        _initialStyleOverride = parsedStyle;
         _initialPrompt = assistant.systemPrompt;
         _initialModel = assistant.defaultModelSelection;
         _initialMcpIds = {...assistant.mcpServerIds};
@@ -178,9 +193,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _nameController.text = _initialName;
         _avatarController.text = _initialAvatar;
         _bioController.text = _initialBio;
-        _identityController.text = _initialIdentity;
         _personaController.text = _initialPersona;
-        _styleOverrideController.text = _initialStyleOverride;
+        _styleOverride = _initialStyleOverride;
         _promptController.text = _initialPrompt;
         _defaultModel = _initialModel;
         _mcpServerIds = {..._initialMcpIds};
@@ -193,6 +207,7 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _behaviorTemplateConfig = _initialBehaviorTemplateConfig;
         _writingBlockEnabled = _initialWritingBlockEnabled;
         _clearDefaultModel = false;
+        _bioManuallyEdited = assistant.bio.trim().isNotEmpty;
         _loading = false;
       });
     } catch (error) {
@@ -205,13 +220,13 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
   }
 
   void _discard() {
+    _polishCancellation?.cancel();
     setState(() {
       _nameController.text = _initialName;
       _avatarController.text = _initialAvatar;
       _bioController.text = _initialBio;
-      _identityController.text = _initialIdentity;
       _personaController.text = _initialPersona;
-      _styleOverrideController.text = _initialStyleOverride;
+      _styleOverride = _initialStyleOverride;
       _promptController.text = _initialPrompt;
       _defaultModel = _initialModel;
       _mcpServerIds = {..._initialMcpIds};
@@ -224,34 +239,205 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       _behaviorTemplateConfig = _initialBehaviorTemplateConfig;
       _writingBlockEnabled = _initialWritingBlockEnabled;
       _clearDefaultModel = false;
+      _bioManuallyEdited = _initialBio.trim().isNotEmpty;
+      _polishing = false;
+      _polishCancellation = null;
+      _polishPreview = null;
+      _polishError = null;
+      _personaBeforePolish = null;
     });
   }
 
-  void _onMemoryAccessScopeChanged(MemoryAccessScope access) {
-    final previous =
-        _contextPolicy.memoryReadScope ??
-        MemoryAccessScope.fromLegacy(_memoryScope);
+  void _onPersonaChanged(String value) {
+    if (!_bioManuallyEdited) {
+      final derived = deriveAssistantBioFromPersona(value);
+      if (_bioController.text != derived) {
+        _bioController.text = derived;
+      }
+    }
+    setState(() {
+      if (_polishError != null) _polishError = null;
+    });
+  }
+
+  Future<void> _editAvatar() async {
+    if (_saving) return;
+    final controller = TextEditingController(text: _avatarController.text);
+    final result = await showAppDialog<String?>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final previewText = controller.text.trim();
+          return AppDialog(
+            title: '自定义标识',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: AssistantAvatarBadge(
+                    name: _nameController.text,
+                    avatar: previewText.isEmpty ? null : previewText,
+                    size: 56,
+                    borderRadius: AppRadius.controlAll,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  key: const ValueKey('assistant-avatar'),
+                  controller: controller,
+                  autofocus: true,
+                  maxLength: 2,
+                  onChanged: (_) => setDialogState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: '输入 1–2 个字，留空使用名称首字',
+                    counterText: '',
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              if (_avatarController.text.trim().isNotEmpty ||
+                  previewText.isNotEmpty)
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(''),
+                  child: const Text('恢复首字'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: AppControlStyle.inkPrimary(context, compact: true),
+                onPressed: () =>
+                    Navigator.of(context).pop(controller.text.trim()),
+                child: const Text('确定'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    setState(() => _avatarController.text = result);
+  }
+
+  Future<void> _polishPersona() async {
+    if (_saving) return;
+    if (_polishing) {
+      _polishCancellation?.cancel();
+      setState(() {
+        _polishing = false;
+        _polishCancellation = null;
+      });
+      return;
+    }
+    final cancellation = RunCancellation();
+    setState(() {
+      _polishing = true;
+      _polishCancellation = cancellation;
+      _polishError = null;
+      _polishPreview = null;
+    });
+    try {
+      final result = await AssistantPersonaPolishService.polish(
+        ref,
+        name: _nameController.text,
+        draft: _personaController.text,
+        bio: _bioController.text,
+        preferredModel: _defaultModel,
+        cancellation: cancellation,
+      );
+      if (!mounted || cancellation.isCancelled) return;
+      setState(() {
+        _polishing = false;
+        _polishCancellation = null;
+        _polishPreview = result;
+      });
+    } catch (error) {
+      if (!mounted || cancellation.isCancelled) return;
+      setState(() {
+        _polishing = false;
+        _polishCancellation = null;
+        _polishError = error is Failure ? error.userMessage : '润色失败，请稍后重试。';
+      });
+    }
+  }
+
+  void _acceptPolishPreview() {
+    final preview = _polishPreview;
+    if (preview == null) return;
+    final previous = _personaController.text;
+    _personaController.text = preview;
+    if (!_bioManuallyEdited) {
+      _bioController.text = deriveAssistantBioFromPersona(preview);
+    }
+    setState(() {
+      _personaBeforePolish = previous;
+      _polishPreview = null;
+      _polishError = null;
+    });
+  }
+
+  void _undoPolish() {
+    final previous = _personaBeforePolish;
+    if (previous == null) return;
+    _personaController.text = previous;
+    if (!_bioManuallyEdited) {
+      _bioController.text = deriveAssistantBioFromPersona(previous);
+    }
+    setState(() => _personaBeforePolish = null);
+  }
+
+  void _onMemoryAccessScopeChanged(MemoryAccessScope? access) {
+    if (access == null) {
+      final clearLegacy = _autoConsolidationIsLegacyDefault;
+      setState(() {
+        if (clearLegacy) {
+          _autoConsolidationIsLegacyDefault = false;
+          _contextPolicy = _contextPolicy.copyWith(
+            clearMemoryReadScope: true,
+            clearMemoryWriteScope: true,
+            clearMemoryWriteDisabled: true,
+            clearProactiveInjectionEnabled: true,
+            clearAutoConsolidationEnabled: true,
+            clearBackgroundUpdateMode: true,
+          );
+        } else {
+          _contextPolicy = _contextPolicy.copyWith(clearMemoryReadScope: true);
+        }
+      });
+      return;
+    }
+
+    final previous = _contextPolicy.memoryReadScope;
+    final clearLegacy =
+        _autoConsolidationIsLegacyDefault &&
+        previous == MemoryAccessScope.none &&
+        access != MemoryAccessScope.none;
+    final syncWrite =
+        clearLegacy ||
+        access == MemoryAccessScope.none ||
+        _contextPolicy.memoryWriteScope == previous;
     final nextProactive = access == MemoryAccessScope.none
         ? false
         : (previous == MemoryAccessScope.none
               ? true
               : _contextPolicy.proactiveInjectionEnabled);
-    // 仅在由旧版单列 disabled 兼容默认切换至开启时解除默认关闭，绝不覆盖用户显式设置的关闭覆盖。
-    final clearLegacyAutoConsolidation =
-        _autoConsolidationIsLegacyDefault &&
-        previous == MemoryAccessScope.none &&
-        access != MemoryAccessScope.none &&
-        _contextPolicy.autoConsolidationEnabled == false;
+
     setState(() {
       _memoryScope = access.toLegacy();
-      if (clearLegacyAutoConsolidation) {
+      if (clearLegacy) {
         _autoConsolidationIsLegacyDefault = false;
       }
       _contextPolicy = _contextPolicy.copyWith(
         memoryReadScope: access,
-        memoryWriteScope: access,
+        memoryWriteScope: syncWrite ? access : _contextPolicy.memoryWriteScope,
         proactiveInjectionEnabled: nextProactive,
-        clearAutoConsolidationEnabled: clearLegacyAutoConsolidation,
+        clearMemoryWriteDisabled: clearLegacy,
+        clearAutoConsolidationEnabled: clearLegacy,
+        clearBackgroundUpdateMode: clearLegacy,
       );
     });
   }
@@ -289,21 +475,23 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     setState(() => _saving = true);
     final controller = ref.read(chatControllerProvider.notifier);
     final avatarText = _avatarController.text.trim();
-    final styleText = _styleOverrideController.text.trim();
+    final encodedStyle = _styleOverride.encode();
+    final resolvedMemoryScope =
+        _contextPolicy.memoryReadScope?.toLegacy() ?? _memoryScope;
     try {
       if (_isNew) {
         await controller.createAssistant(
           name: _nameController.text,
           avatar: avatarText.isEmpty ? null : avatarText,
           bio: _bioController.text,
-          identity: _identityController.text,
+          identity: '',
           persona: _personaController.text,
-          styleOverride: styleText.isEmpty ? null : styleText,
+          styleOverride: encodedStyle,
           systemPrompt: _promptController.text,
           defaultModelSelection: _defaultModel,
           mcpServerIds: _mcpServerIds,
           skillIds: _skillIds,
-          memoryScope: _memoryScope,
+          memoryScope: resolvedMemoryScope,
           contextPolicy: _contextPolicy,
           generativeUiEnabled: _generativeUiEnabled,
           behaviorTemplateConfig: _behaviorTemplateConfig,
@@ -316,16 +504,16 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           avatar: avatarText.isEmpty ? null : avatarText,
           clearAvatar: avatarText.isEmpty,
           bio: _bioController.text,
-          identity: _identityController.text,
+          identity: '',
           persona: _personaController.text,
-          styleOverride: styleText.isEmpty ? null : styleText,
-          clearStyleOverride: styleText.isEmpty,
+          styleOverride: encodedStyle,
+          clearStyleOverride: encodedStyle == null,
           systemPrompt: _promptController.text,
           defaultModelSelection: _defaultModel,
           clearDefaultModel: _clearDefaultModel,
           mcpServerIds: _mcpServerIds,
           skillIds: _skillIds,
-          memoryScope: _memoryScope,
+          memoryScope: resolvedMemoryScope,
           contextPolicy: _contextPolicy,
           generativeUiEnabled: _generativeUiEnabled,
           behaviorTemplateConfig: _behaviorTemplateConfig,
@@ -393,9 +581,74 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     }
   }
 
+  String _capabilitiesSummary(GlobalPersonalizationSettings global) {
+    final parts = <String>[
+      if (_generativeUiEnabled) '生成式 UI',
+      if (_writingBlockEnabled) '文案块',
+      if (_contextPolicy.uiPerceptionEnabled != null)
+        _contextPolicy.uiPerceptionEnabled! ? '界面感知开启' : '界面感知关闭',
+      if (_skillIds.isNotEmpty) '${_skillIds.length} 个 Skill',
+      if (_mcpServerIds.isNotEmpty) '${_mcpServerIds.length} 个 MCP',
+    ];
+    if (parts.isEmpty) {
+      return global.uiPerceptionEnabled ? '界面感知继承开启' : '已关闭扩展能力';
+    }
+    return parts.join(' · ');
+  }
+
+  String _memorySummary(GlobalPersonalizationSettings global) {
+    final effective = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: _contextPolicy,
+      legacyAssistantMemoryScope: _memoryScope,
+      hasProject: true,
+    );
+    final hasOverride =
+        _contextPolicy.hasAnyOverride || _styleOverride.isNotEmpty;
+    final prefix = hasOverride ? '已覆盖' : '继承全局';
+    return '$prefix · 读取 ${effective.memoryReadScope.label} · ${effective.backgroundUpdateMode.label}';
+  }
+
+  String _advancedSummary() {
+    final hasPrompt = _promptController.text.trim().isNotEmpty;
+    final hasTemplates = _behaviorTemplateConfig.hasAnyCustomization;
+    if (!hasPrompt && !hasTemplates) return '默认行为模板';
+    final parts = <String>[
+      if (hasPrompt) '自定义提示词',
+      if (hasTemplates) '已调整行为模板',
+    ];
+    return parts.join(' · ');
+  }
+
+  Assistant _buildDraftAssistant() => Assistant(
+    id: widget.assistantId ?? 'draft',
+    name: _nameController.text.trim().isEmpty
+        ? defaultAssistantName
+        : _nameController.text.trim(),
+    avatar: _avatarController.text.trim().isEmpty
+        ? null
+        : _avatarController.text.trim(),
+    bio: _bioController.text,
+    identity: '',
+    persona: _personaController.text,
+    styleOverride: _styleOverride.encode(),
+    systemPrompt: _promptController.text,
+    memoryScope: _contextPolicy.memoryReadScope?.toLegacy() ?? _memoryScope,
+    contextPolicy: _contextPolicy,
+    generativeUiEnabled: _generativeUiEnabled,
+    behaviorTemplateConfig: _behaviorTemplateConfig.hasAnyCustomization
+        ? _behaviorTemplateConfig
+        : null,
+    writingBlockEnabled: _writingBlockEnabled,
+    createdAt: DateTime.now(),
+  );
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final global =
+        ref.watch(personalizationSettingsProvider).value ??
+        const GlobalPersonalizationSettings();
     final headerTitle = _isNew
         ? '新建助手'
         : (_nameController.text.trim().isEmpty
@@ -456,352 +709,99 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const QiaoyueSectionHeader(title: '身份'),
-                      const SizedBox(height: 8),
-                      const QiaoyueFieldLabel('名称', requiredField: true),
-                      TextFormField(
-                        key: const ValueKey('assistant-name'),
-                        controller: _nameController,
-                        textInputAction: TextInputAction.next,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(hintText: '如「代码助手」'),
-                        validator: (value) {
-                          final name = value?.trim() ?? '';
-                          if (name.isEmpty) return '填写助手名称';
-                          if (name.length > 100) return '名称最多 100 个字符';
-                          return null;
-                        },
-                      ),
+                      _buildNameAndAvatarSection(qy),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 108,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const QiaoyueFieldLabel('单字标识'),
-                                TextFormField(
-                                  key: const ValueKey('assistant-avatar'),
-                                  controller: _avatarController,
-                                  maxLength: 2,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: const InputDecoration(
-                                    hintText: '如 码',
-                                    counterText: '',
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const QiaoyueFieldLabel('简介'),
-                                TextFormField(
-                                  key: const ValueKey('assistant-bio'),
-                                  controller: _bioController,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: const InputDecoration(
-                                    hintText: '一句话说明适用场景',
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      const QiaoyueFieldLabel('身份说明'),
+                      const QiaoyueFieldLabel('简介'),
                       TextFormField(
-                        key: const ValueKey('assistant-identity'),
-                        controller: _identityController,
-                        minLines: 2,
-                        maxLines: 4,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: '助手角色定位，切换底层模型时保持一致',
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      const QiaoyueSectionHeader(title: '行为与风格'),
-                      const SizedBox(height: 8),
-                      const QiaoyueFieldLabel('人格特征'),
-                      TextFormField(
-                        key: const ValueKey('assistant-persona'),
-                        controller: _personaController,
-                        minLines: 2,
-                        maxLines: 5,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: '性格特质、思考方式与协作边界',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          const Expanded(child: QiaoyueFieldLabel('交流风格覆盖')),
-                          Text(
-                            _styleOverrideController.text.trim().isEmpty
-                                ? '继承全局'
-                                : '已覆盖',
-                            style: TextStyle(fontSize: 12, color: qy.ink2),
-                          ),
-                          if (_styleOverrideController.text.trim().isNotEmpty)
-                            TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => setState(
-                                      () => _styleOverrideController.clear(),
-                                    ),
-                              child: const Text('恢复继承'),
-                            ),
-                        ],
-                      ),
-                      TextFormField(
-                        key: const ValueKey('assistant-style-override'),
-                        controller: _styleOverrideController,
-                        minLines: 1,
-                        maxLines: 3,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: '留空继承全局语气与详略设置',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const QiaoyueFieldLabel('系统提示词'),
-                      TextFormField(
-                        key: const ValueKey('assistant-prompt'),
-                        controller: _promptController,
-                        minLines: 4,
-                        maxLines: 12,
-                        keyboardType: TextInputType.multiline,
-                        onChanged: (_) => setState(() {}),
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 22 / 14,
-                          color: qy.ink,
-                        ),
-                        decoration: const InputDecoration(
-                          hintText: '写给模型的角色与规则，随每次请求发送',
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '随每次请求发送给模型',
-                              style: TextStyle(fontSize: 12, color: qy.ink2),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${_promptController.text.length} 字',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: qy.ink2,
-                              fontFeatures: QiaoyueTypography.tabularFeatures,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      AssistantBehaviorTemplatesSection(
-                        config: _behaviorTemplateConfig,
-                        draftAssistant: Assistant(
-                          id: widget.assistantId ?? 'draft',
-                          name: _nameController.text.trim().isEmpty
-                              ? defaultAssistantName
-                              : _nameController.text.trim(),
-                          avatar: _avatarController.text.trim().isEmpty
-                              ? null
-                              : _avatarController.text.trim(),
-                          bio: _bioController.text,
-                          identity: _identityController.text,
-                          persona: _personaController.text,
-                          styleOverride:
-                              _styleOverrideController.text.trim().isEmpty
-                              ? null
-                              : _styleOverrideController.text.trim(),
-                          systemPrompt: _promptController.text,
-                          memoryScope: _memoryScope,
-                          contextPolicy: _contextPolicy,
-                          generativeUiEnabled: _generativeUiEnabled,
-                          behaviorTemplateConfig:
-                              _behaviorTemplateConfig.hasAnyCustomization
-                              ? _behaviorTemplateConfig
-                              : null,
-                          writingBlockEnabled: _writingBlockEnabled,
-                          createdAt: DateTime.now(),
-                        ),
-                        enabled: !_saving,
-                        onChanged: (next) =>
-                            setState(() => _behaviorTemplateConfig = next),
-                      ),
-                      const SizedBox(height: 20),
-                      AssistantContextPolicySection(
-                        memoryScope: _memoryScope,
-                        policy: _contextPolicy,
-                        enabled: !_saving,
-                        onAccessScopeChanged: _onMemoryAccessScopeChanged,
-                        onPolicyChanged: (next) => setState(() {
-                          _contextPolicy = next;
-                          _autoConsolidationIsLegacyDefault = false;
-                          if (next.memoryReadScope != null) {
-                            _memoryScope = next.memoryReadScope!.toLegacy();
-                          }
+                        key: const ValueKey('assistant-bio'),
+                        controller: _bioController,
+                        onChanged: (_) => setState(() {
+                          _bioManuallyEdited = true;
                         }),
+                        decoration: const InputDecoration(
+                          hintText: '仅列表展示，留空可按身份与人格自动归纳',
+                        ),
                       ),
-                      const SizedBox(height: 20),
-                      const QiaoyueSectionHeader(title: '模型与能力'),
-                      const SizedBox(height: 8),
-                      QiaoyueGroupedCard(
-                        children: [
-                          QiaoyueSettingsRow(
-                            icon: QiaoyueIcons.cloud,
-                            title: '默认模型',
-                            subtitle: '会话没有单独选择时使用',
-                            showChevron: false,
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                InkWell(
-                                  key: const ValueKey('pick-default-model'),
-                                  onTap: _saving ? null : _pickDefaultModel,
-                                  borderRadius: AppRadius.tagAll,
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      minHeight: 32,
-                                      maxWidth: 160,
-                                    ),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      10,
-                                      4,
-                                      6,
-                                      4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: qy.code,
-                                      borderRadius: AppRadius.tagAll,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            _defaultModel == null
-                                                ? '跟随当前选择'
-                                                : _defaultModel!.modelId,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: qy.ink,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 2),
-                                        QiaoyueIcon(
-                                          QiaoyueIcons.dropdown,
-                                          size: 14,
-                                          color: qy.ink2,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (_defaultModel != null) ...[
-                                  const SizedBox(width: 4),
-                                  InkWell(
-                                    key: const ValueKey('clear-default-model'),
-                                    onTap: _saving
-                                        ? null
-                                        : () => setState(() {
-                                            _defaultModel = null;
-                                            _clearDefaultModel = true;
-                                          }),
-                                    borderRadius: BorderRadius.circular(14),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(6),
-                                      child: QiaoyueIcon(
-                                        QiaoyueIcons.close,
-                                        size: 15,
-                                        color: qy.ink2,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            onTap: _saving ? null : _pickDefaultModel,
-                          ),
-                          QiaoyueSettingsRow(
-                            icon: QiaoyueIcons.widget,
-                            title: '生成式 UI',
-                            subtitle: _generativeUiEnabled ? '已开启' : '已关闭',
-                            showChevron: false,
-                            trailing: AppElasticSwitch(
-                              key: const ValueKey(
-                                'assistant-generative-ui-switch',
-                              ),
-                              value: _generativeUiEnabled,
-                              onChanged: _saving
-                                  ? null
-                                  : (v) => setState(
-                                      () => _generativeUiEnabled = v,
-                                    ),
-                            ),
-                            onTap: _saving
-                                ? null
-                                : () => setState(
-                                    () => _generativeUiEnabled =
-                                        !_generativeUiEnabled,
-                                  ),
-                          ),
-                          QiaoyueSettingsRow(
-                            icon: QiaoyueIcons.writingBlock,
-                            title: '可编辑文案块',
-                            subtitle: _writingBlockEnabled
-                                ? '起草独立成稿时提供原生可编辑块'
-                                : '已关闭',
-                            showChevron: false,
-                            trailing: AppElasticSwitch(
-                              key: const ValueKey(
-                                'assistant-writing-block-switch',
-                              ),
-                              value: _writingBlockEnabled,
-                              onChanged: _saving
-                                  ? null
-                                  : (v) => setState(
-                                      () => _writingBlockEnabled = v,
-                                    ),
-                            ),
-                            onTap: _saving
-                                ? null
-                                : () => setState(
-                                    () => _writingBlockEnabled =
-                                        !_writingBlockEnabled,
-                                  ),
-                          ),
-                        ],
-                      ),
+                      const SizedBox(height: 14),
+                      _buildPersonaSection(qy),
                       const SizedBox(height: 16),
-                      AssistantSkillsSection(
-                        ids: _skillIds,
-                        onChanged: _saving
-                            ? null
-                            : (ids) => setState(() => _skillIds = ids),
+                      _buildDefaultModelCard(qy),
+                      const SizedBox(height: 16),
+                      _CollapsibleSectionCard(
+                        rowKey: const ValueKey(
+                          'assistant-section-capabilities',
+                        ),
+                        icon: QiaoyueIcons.extensions,
+                        title: '工具与能力',
+                        subtitle: _capabilitiesSummary(global),
+                        expanded: _capabilitiesExpanded,
+                        onToggle: () => setState(
+                          () => _capabilitiesExpanded = !_capabilitiesExpanded,
+                        ),
+                        bodyBuilder: (_) => AssistantCapabilitiesSection(
+                          generativeUiEnabled: _generativeUiEnabled,
+                          writingBlockEnabled: _writingBlockEnabled,
+                          uiPerceptionOverride:
+                              _contextPolicy.uiPerceptionEnabled,
+                          skillIds: _skillIds,
+                          mcpServerIds: _mcpServerIds,
+                          enabled: !_saving,
+                          onGenerativeUiChanged: (v) =>
+                              setState(() => _generativeUiEnabled = v),
+                          onWritingBlockChanged: (v) =>
+                              setState(() => _writingBlockEnabled = v),
+                          onUiPerceptionChanged: (v) => setState(() {
+                            _contextPolicy = v == null
+                                ? _contextPolicy.copyWith(
+                                    clearUiPerceptionEnabled: true,
+                                  )
+                                : _contextPolicy.copyWith(
+                                    uiPerceptionEnabled: v,
+                                  );
+                          }),
+                          onSkillsChanged: (ids) =>
+                              setState(() => _skillIds = ids),
+                          onMcpChanged: (ids) =>
+                              setState(() => _mcpServerIds = ids),
+                        ),
                       ),
-                      const SizedBox(height: 20),
-                      AssistantMcpSection(
-                        serverIds: _mcpServerIds,
-                        onChanged: _saving
-                            ? null
-                            : (ids) => setState(() => _mcpServerIds = ids),
+                      const SizedBox(height: 12),
+                      _CollapsibleSectionCard(
+                        rowKey: const ValueKey('assistant-section-memory'),
+                        icon: QiaoyueIcons.memory,
+                        title: '记忆与个性化',
+                        subtitle: _memorySummary(global),
+                        expanded: _memoryExpanded,
+                        onToggle: () =>
+                            setState(() => _memoryExpanded = !_memoryExpanded),
+                        bodyBuilder: (_) => AssistantContextPolicySection(
+                          memoryScope: _memoryScope,
+                          policy: _contextPolicy,
+                          styleOverride: _styleOverride,
+                          enabled: !_saving,
+                          onAccessScopeChanged: _onMemoryAccessScopeChanged,
+                          onPolicyChanged: (next) => setState(() {
+                            _contextPolicy = next;
+                            _autoConsolidationIsLegacyDefault = false;
+                            if (next.memoryReadScope != null) {
+                              _memoryScope = next.memoryReadScope!.toLegacy();
+                            }
+                          }),
+                          onStyleOverrideChanged: (next) =>
+                              setState(() => _styleOverride = next),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _CollapsibleSectionCard(
+                        rowKey: const ValueKey('assistant-section-advanced'),
+                        icon: QiaoyueIcons.settings,
+                        title: '高级设置',
+                        subtitle: _advancedSummary(),
+                        expanded: _advancedExpanded,
+                        onToggle: () => setState(
+                          () => _advancedExpanded = !_advancedExpanded,
+                        ),
+                        bodyBuilder: (_) => _buildAdvancedBody(qy),
                       ),
                       if (_canDelete) ...[
                         const SizedBox(height: 24),
@@ -826,6 +826,378 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                 ),
               ),
       ),
+    );
+  }
+
+  Widget _buildNameAndAvatarSection(QiaoyueColors qy) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const QiaoyueFieldLabel('名称', requiredField: true),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Tooltip(
+              message: '点按自定义 1–2 字标识',
+              child: Semantics(
+                button: true,
+                label: '自定义助手标识',
+                child: InkWell(
+                  key: const ValueKey('assistant-avatar-button'),
+                  onTap: _saving ? null : _editAvatar,
+                  borderRadius: AppRadius.controlAll,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AssistantAvatarBadge(
+                        name: _nameController.text,
+                        avatar: _avatarController.text.trim().isEmpty
+                            ? null
+                            : _avatarController.text.trim(),
+                        size: 48,
+                        borderRadius: AppRadius.controlAll,
+                      ),
+                      Positioned(
+                        right: -3,
+                        bottom: -3,
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: qy.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: qy.line),
+                          ),
+                          alignment: Alignment.center,
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.edit,
+                            size: 10,
+                            color: qy.ink2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextFormField(
+                key: const ValueKey('assistant-name'),
+                controller: _nameController,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(hintText: '如「代码助手」'),
+                validator: (value) {
+                  final name = value?.trim() ?? '';
+                  if (name.isEmpty) return '填写助手名称';
+                  if (name.length > 100) return '名称最多 100 个字符';
+                  return null;
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPersonaSection(QiaoyueColors qy) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: QiaoyueFieldLabel('身份与人格')),
+            if (_personaBeforePolish != null && !_polishing)
+              TextButton.icon(
+                key: const ValueKey('assistant-undo-polish'),
+                onPressed: _saving ? null : _undoPolish,
+                style: TextButton.styleFrom(
+                  foregroundColor: qy.ink2,
+                  minimumSize: const Size(44, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: QiaoyueIcon(
+                  QiaoyueIcons.discard,
+                  size: 14,
+                  color: qy.ink2,
+                ),
+                label: const Text('撤销润色', style: TextStyle(fontSize: 12.5)),
+              ),
+            TextButton.icon(
+              key: const ValueKey('assistant-polish-persona'),
+              onPressed: _saving ? null : _polishPersona,
+              style: TextButton.styleFrom(
+                foregroundColor: qy.accent,
+                minimumSize: const Size(44, 34),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              icon: _polishing
+                  ? const AppLoadingIndicator.small(semanticsLabel: '正在润色')
+                  : QiaoyueIcon(
+                      QiaoyueIcons.polishDraft,
+                      size: 14,
+                      color: qy.accent,
+                    ),
+              label: Text(
+                _polishing ? '取消' : '帮我完善',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        TextFormField(
+          key: const ValueKey('assistant-persona'),
+          controller: _personaController,
+          minLines: 3,
+          maxLines: 8,
+          keyboardType: TextInputType.multiline,
+          onChanged: _onPersonaChanged,
+          decoration: const InputDecoration(hintText: '助手角色定位、思考方式与协作边界'),
+        ),
+        if (_polishError != null) QiaoyueFieldError(_polishError!),
+        if (_polishPreview != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const ValueKey('assistant-polish-preview'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: qy.code,
+              borderRadius: AppRadius.panelAll,
+              border: Border.all(color: qy.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    QiaoyueIcon(
+                      QiaoyueIcons.polishDraft,
+                      size: 14,
+                      color: qy.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '润色建议',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: qy.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  _polishPreview!,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 20 / 13.5,
+                    color: qy.ink3,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      key: const ValueKey('assistant-dismiss-polish'),
+                      style: AppControlStyle.secondaryOutlined(
+                        context,
+                        compact: true,
+                      ),
+                      onPressed: () => setState(() => _polishPreview = null),
+                      child: const Text('放弃'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      key: const ValueKey('assistant-accept-polish'),
+                      style: AppControlStyle.inkPrimary(context, compact: true),
+                      onPressed: _acceptPolishPreview,
+                      child: const Text('采用建议'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDefaultModelCard(QiaoyueColors qy) {
+    return QiaoyueGroupedCard(
+      children: [
+        QiaoyueSettingsRow(
+          icon: QiaoyueIcons.cloud,
+          title: '默认模型',
+          showChevron: false,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                key: const ValueKey('pick-default-model'),
+                onTap: _saving ? null : _pickDefaultModel,
+                borderRadius: AppRadius.tagAll,
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minHeight: 32,
+                    maxWidth: 168,
+                  ),
+                  padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+                  decoration: BoxDecoration(
+                    color: qy.code,
+                    borderRadius: AppRadius.tagAll,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _defaultModel == null
+                              ? '跟随当前选择'
+                              : _defaultModel!.modelId,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: qy.ink,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      QiaoyueIcon(
+                        QiaoyueIcons.dropdown,
+                        size: 14,
+                        color: qy.ink2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_defaultModel != null) ...[
+                const SizedBox(width: 4),
+                InkWell(
+                  key: const ValueKey('clear-default-model'),
+                  onTap: _saving
+                      ? null
+                      : () => setState(() {
+                          _defaultModel = null;
+                          _clearDefaultModel = true;
+                        }),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: QiaoyueIcon(
+                      QiaoyueIcons.close,
+                      size: 15,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          onTap: _saving ? null : _pickDefaultModel,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdvancedBody(QiaoyueColors qy) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: QiaoyueFieldLabel('自定义系统提示词')),
+            Text(
+              '${_promptController.text.length} 字',
+              style: TextStyle(
+                fontSize: 12,
+                color: qy.ink2,
+                fontFeatures: QiaoyueTypography.tabularFeatures,
+              ),
+            ),
+          ],
+        ),
+        TextFormField(
+          key: const ValueKey('assistant-prompt'),
+          controller: _promptController,
+          minLines: 4,
+          maxLines: 12,
+          keyboardType: TextInputType.multiline,
+          onChanged: (_) => setState(() {}),
+          style: TextStyle(fontSize: 14, height: 22 / 14, color: qy.ink),
+          decoration: const InputDecoration(hintText: '独立追加到稳定系统提示词，不覆盖行为模板'),
+        ),
+        const SizedBox(height: 16),
+        AssistantBehaviorTemplatesSection(
+          config: _behaviorTemplateConfig,
+          draftAssistant: _buildDraftAssistant(),
+          enabled: !_saving,
+          onChanged: (next) => setState(() => _behaviorTemplateConfig = next),
+        ),
+      ],
+    );
+  }
+}
+
+class _CollapsibleSectionCard extends StatelessWidget {
+  const _CollapsibleSectionCard({
+    required this.rowKey,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.expanded,
+    required this.onToggle,
+    required this.bodyBuilder,
+  });
+
+  final Key rowKey;
+  final QiaoyueIconData icon;
+  final String title;
+  final String subtitle;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final WidgetBuilder bodyBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final qy = context.qy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              key: rowKey,
+              icon: icon,
+              title: title,
+              subtitle: subtitle,
+              showChevron: false,
+              trailing: AppExpansionArrow(expanded: expanded, color: qy.ink2),
+              onTap: onToggle,
+            ),
+          ],
+        ),
+        AppExpansionBody(
+          expanded: expanded,
+          builder: (context) => Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: bodyBuilder(context),
+          ),
+        ),
+      ],
     );
   }
 }

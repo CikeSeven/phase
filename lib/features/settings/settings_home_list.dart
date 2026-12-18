@@ -12,6 +12,7 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/api_protocol.dart';
 import '../../data/models/conversation_mode.dart';
 import '../../data/models/generating_send_mode.dart';
 import '../../data/models/model_routing.dart';
@@ -31,7 +32,6 @@ import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
 import '../media_generation/media_settings_card.dart';
 import '../memory/dreaming/dreaming_scheduler.dart';
-import '../memory/memory_consolidation_records_sheet.dart';
 import '../tools/tool_permission_rules_controller.dart';
 import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
@@ -64,6 +64,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     with WidgetsBindingObserver {
   bool _savingInputTextAnimation = false;
   bool _savingPredictiveBack = false;
+  bool _savingUiPerception = false;
 
   @override
   void initState() {
@@ -154,6 +155,30 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     }
   }
 
+  Future<void> _toggleUiPerception(bool next) async {
+    if (_savingUiPerception) return;
+    setState(() => _savingUiPerception = true);
+    try {
+      final repo = await ref.read(personalizationRepositoryProvider.future);
+      await repo.update(
+        (current) => current.copyWith(uiPerceptionEnabled: next),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '界面状态感知设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _savingUiPerception = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeControllerProvider);
@@ -183,8 +208,26 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
       routing: modelRouting,
       profiles: providers,
     );
+    final consolidationRoute = resolveModelRole(
+      role: ModelRoutingRole.memoryConsolidation,
+      routing: modelRouting,
+      profiles: providers,
+    );
+    final embeddingRoute = resolveModelRole(
+      role: ModelRoutingRole.memoryEmbedding,
+      routing: modelRouting,
+      profiles: providers,
+    );
+    final embeddingUnsupported =
+        embeddingRoute.isResolved &&
+        embeddingRoute.selection?.profile.protocol ==
+            ApiProtocol.anthropicMessages;
     final hasUnavailableRoute =
-        summaryRoute.isUnavailable || subagentRoute.isUnavailable;
+        summaryRoute.isUnavailable ||
+        subagentRoute.isUnavailable ||
+        consolidationRoute.isUnavailable ||
+        embeddingRoute.isUnavailable ||
+        embeddingUnsupported;
     final modelCount = providers.fold<int>(
       0,
       (sum, item) => sum + item.models.length,
@@ -243,8 +286,8 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final skillsEnabled = skills.where((s) => s.enabled).length;
     final webSearch = ref.watch(webSearchControllerProvider).value?.settings;
     final memories = ref.watch(memoriesProvider).value ?? const [];
-    final globalMemories = memories.where((m) => m.assistantId == null).length;
     final personalization = ref.watch(personalizationSettingsProvider).value;
+    final uiPerceptionEnabled = personalization?.uiPerceptionEnabled ?? true;
 
     final providerSubtitle = providers.isEmpty
         ? '尚未添加服务商'
@@ -262,9 +305,27 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
       return matched?.label ?? sel.model;
     }
 
-    final routingSubtitle = modelRouting.isAllFollowingMain
-        ? '全部跟随主对话模型'
-        : '摘要：${roleLabel(summaryRoute)} · 子代理：${roleLabel(subagentRoute)}';
+    String embeddingRoleLabel(ResolvedModelRole resolved) {
+      if (resolved.isUnavailable) return '已失效';
+      final sel = resolved.selection;
+      if (sel == null) return '未绑定';
+      if (sel.profile.protocol == ApiProtocol.anthropicMessages) {
+        return '协议不支持';
+      }
+      return sel.model;
+    }
+
+    final boundRoutingParts = <String>[
+      if (modelRouting.summaryAndTitle != null) '摘要：${roleLabel(summaryRoute)}',
+      if (modelRouting.subagent != null) '子代理：${roleLabel(subagentRoute)}',
+      if (modelRouting.memoryConsolidation != null)
+        '整理：${roleLabel(consolidationRoute)}',
+      if (modelRouting.memoryEmbedding != null)
+        '向量：${embeddingRoleLabel(embeddingRoute)}',
+    ];
+    final routingSubtitle = boundRoutingParts.isEmpty
+        ? '跟随主对话模型'
+        : boundRoutingParts.join(' · ');
 
     final assistantSubtitle = assistants.isEmpty
         ? '尚未创建'
@@ -287,33 +348,66 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         ? '联网检索与搜索引擎'
         : '默认：${webSearch.selected?.name ?? '未选择'} · 每次 ${webSearch.maxResults} 条来源';
 
-    final memorySubtitle = memories.isEmpty
-        ? '暂无长期记忆'
-        : '${memories.length} 条 · 全局 $globalMemories 条';
-
+    final activeMemoryCount = memories
+        .where((m) => m.enabled && !m.isExpired)
+        .length;
     final dreamingStats = ref.watch(memoryConsolidationStatsProvider).value;
     final dreamingRunning = ref.watch(isDreamingRunningProvider);
-    final recordsSubtitle = dreamingRunning
-        ? '正在整理记忆，点击查看实时进度'
-        : dreamingStats != null && dreamingStats.totalJobs > 0
-        ? '完成 ${dreamingStats.completedJobs} · 失败 ${dreamingStats.failedJobs} · 待审 ${dreamingStats.pendingCandidateOps} 条'
-        : '查看每次整理状态、结果与详情';
+    final isConsolidationActive =
+        dreamingRunning || (dreamingStats?.activeJobs ?? 0) > 0;
+    final pendingSuggestions = dreamingStats?.pendingCandidateOps ?? 0;
+    final failedJobs = dreamingStats?.failedJobs ?? 0;
 
-    final personalizationSubtitle = personalization == null
-        ? '用户资料、指令、记忆策略与自动整理'
-        : !personalization.personalizationEnabled
-        ? '已暂停使用，已有资料与记忆保留'
-        : [
-            if (personalization.profile.nickname.trim().isNotEmpty)
-              personalization.profile.nickname.trim(),
-            if (personalization.preferences.customInstructions
-                .trim()
-                .isNotEmpty)
-              '已设全局指令',
-            dreamingRunning
-                ? '正在整理记忆…'
-                : (personalization.dreaming.enabled ? '自动整理已开启' : '自动整理未开启'),
-          ].join(' · ');
+    final String personalizationSubtitle;
+    if (personalization == null) {
+      personalizationSubtitle = activeMemoryCount == 0
+          ? '暂无记忆'
+          : '$activeMemoryCount 条记忆';
+    } else if (!personalization.personalizationEnabled) {
+      personalizationSubtitle = activeMemoryCount > 0
+          ? '已暂停 · $activeMemoryCount 条记忆'
+          : '已暂停';
+    } else if (!personalization.memoryEnabled) {
+      personalizationSubtitle =
+          personalization.preferences.customInstructions.trim().isNotEmpty
+          ? '已设指令 · 长期记忆已关闭'
+          : '长期记忆已关闭';
+    } else {
+      final countLabel = activeMemoryCount == 0
+          ? '暂无记忆'
+          : '$activeMemoryCount 条记忆';
+      final modeLabel = personalization.memoryWriteDisabled
+          ? '仅读取'
+          : personalization.dreaming.updateMode.label;
+      personalizationSubtitle = '$countLabel · $modeLabel';
+    }
+
+    final Widget? personalizationTrailing;
+    if (personalization != null && !personalization.personalizationEnabled) {
+      personalizationTrailing = pendingSuggestions > 0
+          ? QiaoyueStatusPill(
+              label: '待确认 $pendingSuggestions',
+              tone: QiaoyuePillTone.neutral,
+            )
+          : null;
+    } else if (isConsolidationActive) {
+      personalizationTrailing = const QiaoyueStatusPill(
+        label: '整理中',
+        tone: QiaoyuePillTone.progress,
+      );
+    } else if (pendingSuggestions > 0) {
+      personalizationTrailing = QiaoyueStatusPill(
+        label: '待确认 $pendingSuggestions',
+        tone: QiaoyuePillTone.progress,
+      );
+    } else if (failedJobs > 0) {
+      personalizationTrailing = QiaoyueStatusPill(
+        label: '失败 $failedJobs',
+        tone: QiaoyuePillTone.warning,
+      );
+    } else {
+      personalizationTrailing = null;
+    }
 
     return settingsListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -476,57 +570,37 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               subtitle: searchSubtitle,
               onTap: () => context.push('/settings/web-search'),
             ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-ui-perception'),
+              icon: QiaoyueIcons.widget,
+              title: '界面状态感知',
+              subtitle: uiPerceptionEnabled ? '已开启 · 生成式界面交互状态' : '已关闭',
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                key: const ValueKey('settings-ui-perception-switch'),
+                value: uiPerceptionEnabled,
+                onChanged: _savingUiPerception
+                    ? null
+                    : (next) => unawaited(_toggleUiPerception(next)),
+              ),
+              onTap: _savingUiPerception
+                  ? null
+                  : () => unawaited(_toggleUiPerception(!uiPerceptionEnabled)),
+            ),
           ],
         ),
         const SizedBox(height: 20),
-        const QiaoyueSectionHeader(title: '记忆与个性化'),
+        const QiaoyueSectionHeader(title: '记忆'),
         const SizedBox(height: 8),
         QiaoyueGroupedCard(
           children: [
             QiaoyueSettingsRow(
               key: const ValueKey('settings-personalization'),
-              icon: QiaoyueIcons.assistant,
-              title: '个性化',
-              subtitle: personalizationSubtitle,
-              trailing:
-                  personalization != null &&
-                      !personalization.personalizationEnabled
-                  ? const QiaoyueStatusPill(
-                      label: '已暂停',
-                      tone: QiaoyuePillTone.neutral,
-                    )
-                  : null,
-              onTap: () => context.push('/settings/personalization'),
-            ),
-            QiaoyueSettingsRow(
               icon: QiaoyueIcons.memory,
-              title: '长期记忆',
-              subtitle: memorySubtitle,
-              onTap: () => context.push('/settings/memories'),
-            ),
-            QiaoyueSettingsRow(
-              key: const ValueKey('settings-consolidation-records'),
-              icon: QiaoyueIcons.logs,
-              title: '整理记录',
-              subtitle: recordsSubtitle,
-              trailing: dreamingRunning || (dreamingStats?.activeJobs ?? 0) > 0
-                  ? const QiaoyueStatusPill(
-                      label: '整理中',
-                      tone: QiaoyuePillTone.progress,
-                    )
-                  : (dreamingStats?.pendingCandidateOps ?? 0) > 0
-                  ? QiaoyueStatusPill(
-                      label: '待审 ${dreamingStats!.pendingCandidateOps}',
-                      tone: QiaoyuePillTone.progress,
-                    )
-                  : (dreamingStats?.failedJobs ?? 0) > 0
-                  ? QiaoyueStatusPill(
-                      label: '失败 ${dreamingStats!.failedJobs}',
-                      tone: QiaoyuePillTone.warning,
-                    )
-                  : null,
-              onTap: () =>
-                  unawaited(showMemoryConsolidationRecordsSheet(context)),
+              title: '个性化与记忆',
+              subtitle: personalizationSubtitle,
+              trailing: personalizationTrailing,
+              onTap: () => context.push('/settings/personalization'),
             ),
           ],
         ),

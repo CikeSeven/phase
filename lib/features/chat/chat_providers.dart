@@ -23,6 +23,7 @@ import '../commands/command_channels_controller.dart';
 import '../mcp/mcp_connections.dart';
 import '../memory/memory_embedding_service.dart';
 import '../memory/memory_retrieval_service.dart';
+import '../memory/memory_tools.dart';
 import '../subagent/subagent_live_tracker.dart';
 import '../workspace/process_driver.dart';
 import '../tasks/command_task_controller.dart';
@@ -327,4 +328,18 @@ Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
     profiles: await ref.watch(providerProfileRepositoryProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
   );
+}
+
+/// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
+@Riverpod(keepAlive: true)
+class ChatMemoryFeedback extends _$ChatMemoryFeedback {
+  int _seq = 0;
+
+  @override
+  ({int seq, String conversationId, MemoryMutationEvent event})? build() =>
+      null;
+
+  void notify(String conversationId, MemoryMutationEvent event) {
+    state = (seq: ++_seq, conversationId: conversationId, event: event);
+  }
 }
