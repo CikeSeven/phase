@@ -83,6 +83,7 @@ abstract final class MemorySummaryResolver {
     required List<MemoryEntry> activeEntries,
     String? ownerId,
     MemorySummary? storedSummary,
+    bool Function(MemoryEntry entry)? fallbackEntryFilter,
     int maxItems = defaultMaxItems,
     int maxCharacters = defaultMaxCharacters,
   }) {
@@ -202,6 +203,7 @@ abstract final class MemorySummaryResolver {
     final rankBuckets = List<List<MemoryEntry>>.generate(6, (_) => []);
     for (final entry in activeEntries) {
       if (coveredEntryIds.contains(entry.id)) continue;
+      if (fallbackEntryFilter != null && !fallbackEntryFilter(entry)) continue;
       rankBuckets[entryPriorityRank(entry)].add(entry);
     }
     var takenUncovered = 0;

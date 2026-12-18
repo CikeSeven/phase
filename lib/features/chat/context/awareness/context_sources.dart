@@ -266,15 +266,21 @@ class UserProfileAndSummarySource implements DetailedContextSource {
             : ownerId?.trim();
         final rawScopeEntries =
             authorizedByScope[(scopeType, normalizedOwner)] ?? const [];
-        // 纯闲聊仅保留稳定背景（锁定/置顶/档案/偏好/已确认核心事实），不夹带普通详细历史笔记。
-        final scopeEntries = request.isPureChitChat
-            ? [
-                for (final entry in rawScopeEntries)
-                  if (MemorySummaryResolver.entryPriorityRank(entry) <= 2)
-                    entry,
-              ]
-            : rawScopeEntries;
-        if (scopeEntries.isEmpty) continue;
+        if (rawScopeEntries.isEmpty) continue;
+
+        // 本地回退摘要仅自动纳入当前作用域的稳定背景：
+        // - 全局作用域只主动带入锁定/置顶/档案/偏好/已确认核心事实，避免把专题项目笔记或零散随记无差别注入无关话题（如切题 Steer）；
+        // - 项目/助手作用域在非纯闲聊时额外包含同作用域的 project / assistantKnowledge 稳定背景。
+        bool fallbackFilter(MemoryEntry entry) {
+          if (MemorySummaryResolver.entryPriorityRank(entry) <= 2) return true;
+          if (request.isPureChitChat) return false;
+          return switch (scopeType) {
+            MemoryScopeType.project => entry.category == MemoryCategory.project,
+            MemoryScopeType.assistant =>
+              entry.category == MemoryCategory.assistantKnowledge,
+            MemoryScopeType.global => false,
+          };
+        }
 
         final storedSummary = await memories.getStoredSummary(
           scopeType: scopeType,
@@ -283,8 +289,9 @@ class UserProfileAndSummarySource implements DetailedContextSource {
         final resolved = MemorySummaryResolver.resolve(
           scopeType: scopeType,
           ownerId: normalizedOwner,
-          activeEntries: scopeEntries,
+          activeEntries: rawScopeEntries,
           storedSummary: storedSummary,
+          fallbackEntryFilter: fallbackFilter,
           maxItems:
               remainingChitChatSummarySlots ??
               MemorySummaryResolver.defaultMaxItems,

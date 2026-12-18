@@ -1895,11 +1895,9 @@ void main() {
     expect(summaryTrace.metadata['summaryOrigin'], 'localIncrementalFallback');
     expect(summaryTrace.metadata['summarySourceLabel'], '本地增量回退');
     expect(summaryTrace.metadata['reusedItemCount'], 1);
-    expect(summaryTrace.metadata['patchedItemCount'], 1);
-    expect(
-      summaryTrace.metadata['sourceEntryIds'],
-      containsAll([pref.id, unrelated.id]),
-    );
+    expect(summaryTrace.metadata['patchedItemCount'], 0);
+    expect(summaryTrace.metadata['sourceEntryIds'], [pref.id]);
+    expect(text, isNot(contains(unrelated.content)));
 
     final dedupMemoryTrace = snap.diagnostics.traces
         .where(

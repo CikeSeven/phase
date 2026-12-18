@@ -35,8 +35,10 @@ import 'package:phase/features/chat/context/context_budget_governance.dart';
 import 'package:phase/features/chat/context/context_debug_sheet.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/memory/dreaming/dreaming_scheduler.dart';
+import 'package:phase/features/memory/memory_consolidation_job_detail_sheet.dart';
 import 'package:phase/features/memory/memory_embedding_service.dart';
 import 'package:phase/features/settings/model_routing_controller.dart';
+import 'package:phase/features/settings/personalization_advanced_sheet.dart';
 import 'package:phase/features/settings/personalization_page.dart';
 import 'package:phase/providers/embedding_provider.dart';
 import 'package:phase/providers/provider_factory.dart';
@@ -1327,6 +1329,152 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(Duration.zero);
         container.dispose();
+        await closeDatabaseInWidgetTest(tester, db);
+      },
+    );
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      '窄屏 320dp 2x 字号下高级设置 40/100 候选与失败任务「重试此会话积压」无溢出 ${dark ? '深色' : '浅色'}',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 640);
+        addTearDown(tester.view.reset);
+
+        final failedJob = MemoryConsolidationJob(
+          id: 'job-failed-narrow-1',
+          idempotencyKey: 'idem-failed-1',
+          conversationId: 'conv-failed-1',
+          scopeSnapshot: const {},
+          messageIds: const ['m1', 'm2', 'm3'],
+          sourceVersionHash: 'vh-1',
+          status: ConsolidationJobStatus.failed,
+          errorMessage: '网络超时，稍后将自动重试或可手动触发恢复',
+          usage: const TokenUsage(promptTokens: 1200, outputTokens: 280),
+          estimatedCostUsd: 0.0012,
+          createdAt: DateTime(2026, 12, 18, 10, 0),
+          finishedAt: DateTime(2026, 12, 18, 10, 1),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            consolidationJobProvider(failedJob.id)
+                .overrideWith((_) => Stream.value(failedJob)),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // 1. 验证失败整理详情底板「重试此会话积压」在 320dp + 2x 字体下浅/深色无 RenderFlex 溢出。
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 640),
+                  textScaler: TextScaler.linear(2.0),
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => ElevatedButton(
+                    onPressed: () => showMemoryConsolidationJobDetailSheet(
+                      context,
+                      jobId: failedJob.id,
+                      conversationTitle: '超长灰度审批回滚复盘会话标题测试',
+                    ),
+                    child: const Text('打开详情'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开详情'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('整理记录详情'), findsOneWidget);
+        expect(find.text('任务状态'), findsOneWidget);
+        final retryBtn = find.byKey(
+          const ValueKey('consolidation-job-retry-session'),
+        );
+        await tester.scrollUntilVisible(
+          retryBtn,
+          160,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+        expect(retryBtn, findsOneWidget);
+        expect(find.text('重试此会话积压'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2. 验证高级设置页「近期会话候选数」默认 40 与手动上限 100 在 320dp + 2x 字体下无溢出。
+        final dir = Directory.systemTemp.createTempSync('phase_adv_narrow');
+        final db = openAppDatabase(
+          path: p.join(dir.path, 'phase.sqlite'),
+          hexKey: '0123456789abcdef' * 4,
+          background: false,
+        );
+        addTearDown(() async {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final advContainer = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWith((_) async => db),
+            settingsStorageProvider.overrideWithValue(SettingsStorage(prefs)),
+            secureKeyStorageProvider.overrideWithValue(
+              SecureKeyStorage(FakeSecureStorage()),
+            ),
+          ],
+        );
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: advContainer,
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 640),
+                  textScaler: TextScaler.linear(2.0),
+                ),
+                child: PersonalizationAdvancedPage(
+                  initialSettings: const GlobalPersonalizationSettings(),
+                  onPersisted: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settleDb(tester);
+        final candidateDropdown = find.byKey(
+          const ValueKey('personalization-recall-limit'),
+        );
+        await _scrollIn(
+          tester,
+          candidateDropdown,
+          scrollableContainerKey: const ValueKey(
+            'personalization-advanced-scroll',
+          ),
+        );
+        expect(find.text('近期会话候选数'), findsWidgets);
+        expect(candidateDropdown, findsOneWidget);
+        expect(find.text('40 个'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(Duration.zero);
+        advContainer.dispose();
         await closeDatabaseInWidgetTest(tester, db);
       },
     );

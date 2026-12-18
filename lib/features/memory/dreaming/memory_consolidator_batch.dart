@@ -728,7 +728,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
       final totalOutput = effectiveQuotaUsage?.outputTokens ?? 0;
       var remainingPrompt = totalPrompt;
       var remainingOutput = totalOutput;
-      var remainingCost = estimatedCost ?? 0.0;
+      var remainingCost = estimatedCost;
 
       for (var idx = 0; idx < liveMembers.length; idx++) {
         final m = liveMembers[idx];
@@ -740,14 +740,10 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
         final memberOutput = isLast
             ? remainingOutput
             : (totalOutput * share).round().clamp(0, remainingOutput);
-        final memberCost = estimatedCost == null
-            ? null
-            : (isLast ? remainingCost : estimatedCost * share);
+        final memberCost = isLast ? remainingCost : estimatedCost * share;
         remainingPrompt -= memberPrompt;
         remainingOutput -= memberOutput;
-        if (memberCost != null) {
-          remainingCost = math.max(0.0, remainingCost - memberCost);
-        }
+        remainingCost = math.max(0.0, remainingCost - memberCost);
         final memberUsage = effectiveQuotaUsage == null
             ? null
             : TokenUsage(
