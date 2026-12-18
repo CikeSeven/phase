@@ -74,7 +74,9 @@ void main() {
       find.byKey(const ValueKey(('provider-group', 'daily'))),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('model-picker-limits')), findsNothing);
+    expect(find.text('上下文与输出上限'), findsNothing);
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsNothing);
     final selectedContainer = tester.widget<AnimatedContainer>(
       find.descendant(
         of: _option('daily', 'chat-basic'),
@@ -99,6 +101,7 @@ void main() {
     }
     final optionHeight = tester.getSize(_option('daily', 'think-model')).height;
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(
       tester.getSize(_option('daily', 'think-model')).height,
       optionHeight,
@@ -121,6 +124,7 @@ void main() {
     expect(_effortSlider, findsNothing);
 
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(find.byType(ModelPickerSheet), findsOneWidget);
     expect(host.preferences.getString('last_model'), 'think-model');
     expect(_selectedEffort(tester), ReasoningEffort.low);
@@ -418,6 +422,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.medium);
     await _chooseModel(tester, 'daily', 'chat-basic');
@@ -755,6 +760,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await _chooseModel(tester, 'workspace', 'think-model');
     await _setEffort(tester, ReasoningEffort.high);
     gate.complete();
@@ -776,6 +782,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerSheet), findsNothing);
@@ -796,6 +803,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     gate.complete();
     await tester.pumpAndSettle();
