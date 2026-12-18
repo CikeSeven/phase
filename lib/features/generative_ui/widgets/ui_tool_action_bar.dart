@@ -22,7 +22,7 @@ class UiToolActionStatusBar extends StatelessWidget {
 
   final UiToolActionState state;
   final VoidCallback onCancel;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
   final VoidCallback onSendToAssistant;
   final VoidCallback? onOpenConfirmation;
 
@@ -166,12 +166,13 @@ class UiToolActionStatusBar extends StatelessWidget {
           ),
         );
         if (state.phase == UiToolActionPhase.partialSuccess) {
+          final canRetry = onRetry != null;
           buttons.add(
             _MiniActionButton(
               label: '重试失败项',
-              bg: qy.surface,
-              fg: qy.ink,
-              border: qy.outline,
+              bg: canRetry ? qy.surface : qy.disBg,
+              fg: canRetry ? qy.ink : qy.disFg,
+              border: canRetry ? qy.outline : null,
               onTap: onRetry,
             ),
           );
@@ -182,11 +183,12 @@ class UiToolActionStatusBar extends StatelessWidget {
           UiToolActionPhase.rejected ||
           UiToolActionPhase.timedOut ||
           UiToolActionPhase.incomplete:
+        final canRetry = onRetry != null;
         buttons.add(
           _MiniActionButton(
             label: '重试',
-            bg: qy.inkBtn,
-            fg: qy.onInkBtn,
+            bg: canRetry ? qy.inkBtn : qy.disBg,
+            fg: canRetry ? qy.onInkBtn : qy.disFg,
             onTap: onRetry,
           ),
         );

@@ -595,6 +595,10 @@ class ChatToolRuntimeFactory {
     ChatModelSelection? selection,
     RequestMcpSecrets? requestMcpSecrets,
     void Function(String runId, String toolCallId)? onConfirmationRelaxed,
+    FutureOr<PermissionMode> Function()? currentPermissionMode,
+    void Function(Tool tool, Map<String, dynamic> arguments, String toolCallId)?
+    onToolExecuting,
+    bool manageRunLifecycle = true,
   }) async {
     final config = run.configuration;
     final generationRevisions = {
@@ -797,15 +801,17 @@ class ChatToolRuntimeFactory {
 
     final executor = ToolExecutor(
       permissionMode: config.mode,
+      currentMode: currentPermissionMode,
       permissionRules: config.permissionRules,
       currentRules: settings.readToolPermissionRules,
       registry: registry,
       toolCalls: calls,
-      runs: runs,
+      runs: manageRunLifecycle ? runs : null,
       onConfirmationRequired: confirm,
       onConfirmationRelaxed: onConfirmationRelaxed,
       onExecuting: (tool, arguments, callId) {
         if (cancellation.isCancelled) return;
+        onToolExecuting?.call(tool, arguments, callId);
         final toolTitle = ToolPresentation.toolLabel(tool.name);
         final label = tool.name == 'task_output'
             ? ((arguments['waitMs'] as num? ?? 0) > 0 ? '正在等待后台任务' : '后台任务完成')

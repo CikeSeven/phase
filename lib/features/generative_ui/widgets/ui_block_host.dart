@@ -40,6 +40,7 @@ class UiBlockHost extends StatefulWidget {
     this.previousVersionState,
     this.attachments = const {},
     this.branchToolCalls = const {},
+    this.isToolDataLoading = false,
     this.onPersistState,
     this.onSubmitEvent,
     this.onFollowup,
@@ -60,6 +61,7 @@ class UiBlockHost extends StatefulWidget {
   final Map<String, Object?>? previousVersionState;
   final Map<String, Attachment> attachments;
   final Map<String, ToolCallRecord> branchToolCalls;
+  final bool isToolDataLoading;
   final Future<void> Function(GeneratedUiStateRecord record)? onPersistState;
   final void Function(UiEventPart event)? onSubmitEvent;
   final void Function(String prompt)? onFollowup;
@@ -77,7 +79,6 @@ class _UiBlockHostState extends State<UiBlockHost> {
   late UiBlockController _controller;
   final _moreMenuCtrl = MenuController();
   bool _snapshotExpanded = false;
-  final Map<String, Map<String, Object?>> _lastToolArgs = {};
 
   UiDocument _parseCurrentDoc() {
     if (widget.topologyEntry != null &&
@@ -109,6 +110,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
       replacesBlockId: widget.topologyEntry?.replacesBlockId,
       replacesState: widget.previousVersionState,
       branchToolCalls: widget.branchToolCalls,
+      isToolDataLoading: widget.isToolDataLoading,
       onPersist: widget.onPersistState,
     );
     _controller.addListener(_onControllerChanged);
@@ -134,6 +136,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
         replacesBlockId: widget.topologyEntry?.replacesBlockId,
         replacesState: widget.previousVersionState,
         branchToolCalls: widget.branchToolCalls,
+        isToolDataLoading: widget.isToolDataLoading,
         onPersist: widget.onPersistState,
       );
       _controller.addListener(_onControllerChanged);
@@ -145,6 +148,13 @@ class _UiBlockHostState extends State<UiBlockHost> {
       _controller.updateDocument(
         _parseCurrentDoc(),
         branchToolCalls: widget.branchToolCalls,
+        isToolDataLoading: widget.isToolDataLoading,
+      );
+    } else if (!identical(oldWidget.branchToolCalls, widget.branchToolCalls) ||
+        oldWidget.isToolDataLoading != widget.isToolDataLoading) {
+      _controller.syncBranchToolCalls(
+        widget.branchToolCalls,
+        isLoading: widget.isToolDataLoading,
       );
     }
     if (widget.persistedRecord != null &&
@@ -668,9 +678,11 @@ class _UiBlockHostState extends State<UiBlockHost> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      snap.error != null
-                          ? '${snap.sourceLabel} · ${snap.error}'
-                          : '来自 ${snap.sourceLabel} · ${snap.recordCount} 条${snap.isStale(now) ? ' · ${snap.staleLabel(now)}' : ''}',
+                      snap.loading
+                          ? '正在读取 ${snap.sourceLabel}…'
+                          : (snap.error != null
+                                ? '${snap.sourceLabel} · ${snap.error}'
+                                : '来自 ${snap.sourceLabel} · ${snap.recordCount} 条${snap.truncated ? ' · 已截断' : ''}${snap.isStale(now) ? ' · ${snap.staleLabel(now)}' : ''}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: QiaoyueTypography.mono(
@@ -680,7 +692,8 @@ class _UiBlockHostState extends State<UiBlockHost> {
                       ),
                     ),
                   ),
-                  if (snap.error == null &&
+                  if (!snap.loading &&
+                      snap.error == null &&
                       snap.sourceId.isNotEmpty &&
                       widget.onViewToolCall != null)
                     GestureDetector(
@@ -718,11 +731,14 @@ class _UiBlockHostState extends State<UiBlockHost> {
           UiToolActionStatusBar(
             state: act,
             onCancel: () => _controller.cancelToolAction(act.actionId),
-            onRetry: () => _handleToolCall(
-              act.actionId,
-              act.toolName,
-              _lastToolArgs[act.actionId] ?? const {},
-            ),
+            onRetry:
+                widget.onExecuteToolAction != null &&
+                    _controller.canRetryToolAction(act.actionId)
+                ? () => _controller.retryToolAction(
+                    actionId: act.actionId,
+                    executor: widget.onExecuteToolAction!,
+                  )
+                : null,
             onSendToAssistant: () => _handleSendToolFeedback(act),
           ),
       ],
@@ -955,7 +971,6 @@ class _UiBlockHostState extends State<UiBlockHost> {
   ) {
     final executor = widget.onExecuteToolAction;
     if (executor == null) return;
-    _lastToolArgs[actionId] = Map<String, Object?>.of(arguments);
     _controller.triggerToolAction(
       actionId: actionId,
       toolName: toolName,

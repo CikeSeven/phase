@@ -94,14 +94,23 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
   bool _decided = false;
   late PermissionGrantScope _grantScope;
 
-  bool get _isFromGeneratedUi =>
-      widget.originUiTitle != null && widget.originUiTitle!.trim().isNotEmpty;
+  String? get _effectiveOriginUiTitle {
+    final explicit = widget.originUiTitle?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final fromRequest = widget.request.originUiTitle?.trim();
+    if (fromRequest != null && fromRequest.isNotEmpty) return fromRequest;
+    return null;
+  }
+
+  bool get _isFromGeneratedUi => _effectiveOriginUiTitle != null;
+
+  bool get _forceSingleUse =>
+      _isFromGeneratedUi || widget.request.forceSingleUse;
 
   @override
   void initState() {
     super.initState();
-    _grantScope =
-        !_isFromGeneratedUi && widget.request.applicationOperationsForRun
+    _grantScope = !_forceSingleUse && widget.request.applicationOperationsForRun
         ? PermissionGrantScope.run
         : PermissionGrantScope.once;
     _remaining = _timeLeft();
@@ -205,7 +214,7 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '来自「${widget.originUiTitle!.trim()}」界面 · 仅本次授权',
+                      '来自「$_effectiveOriginUiTitle」界面 · 仅本次授权',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -274,7 +283,7 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
               ),
             ],
           _buildToolBody(record),
-          if (!_isFromGeneratedUi &&
+          if (!_forceSingleUse &&
               widget.request.applicationOperationsForRun) ...[
             const SizedBox(height: 14),
             Text(

@@ -114,6 +114,7 @@ class UiBlockController extends ChangeNotifier {
     String? replacesBlockId,
     Map<String, Object?>? replacesState,
     Map<String, ToolCallRecord> branchToolCalls = const {},
+    bool isToolDataLoading = false,
     this.onPersist,
     UiExpressionEngine? exprEngine,
   }) : _doc = doc,
@@ -151,10 +152,16 @@ class UiBlockController extends ChangeNotifier {
         doc: doc,
         branchToolCalls: branchToolCalls,
         existingSnapshots: _dataSnapshots,
+        isLoading: isToolDataLoading,
       );
       if (resolved.isNotEmpty) {
         _dataSnapshots = resolved;
-        if (initialRecord == null || initialRecord.dataSnapshots.isEmpty) {
+        final hasNewlyResolved = resolved.entries.any(
+          (e) =>
+              e.value.isResolved &&
+              !(initialRecord?.dataSnapshots[e.key]?.isResolved ?? false),
+        );
+        if (hasNewlyResolved) {
           _needsInitialPersist = true;
         }
       }
@@ -205,8 +212,10 @@ class UiBlockController extends ChangeNotifier {
   Timer? _playTimer;
   String? _playingField;
   Timer? _persistTimer;
-  final Map<String, Timer> _countdownTimers = {};
-  final Map<String, VoidCallback> _cancelCallbacks = {};
+
+  // 倒计时与取消回调按 (actionId, attempt) 严格隔离，防止旧 attempt 收尾误伤新 attempt。
+  final Map<(String actionId, int attempt), Timer> _countdownTimers = {};
+  final Map<(String actionId, int attempt), VoidCallback> _cancelCallbacks = {};
 
   UiDocument get doc => _doc;
   Map<String, Object?> get values => Map.unmodifiable(_values);
@@ -249,20 +258,59 @@ class UiBlockController extends ChangeNotifier {
   void updateDocument(
     UiDocument nextDoc, {
     Map<String, ToolCallRecord> branchToolCalls = const {},
+    bool isToolDataLoading = false,
   }) {
     _doc = nextDoc;
     for (final decl in nextDoc.states) {
       _values.putIfAbsent(decl.name, () => decl.initial);
     }
+    var newlyResolved = false;
     if (nextDoc.dataSources.isNotEmpty) {
-      _dataSnapshots = UiToolDataResolver.resolveAll(
+      final nextSnapshots = UiToolDataResolver.resolveAll(
         doc: nextDoc,
         branchToolCalls: branchToolCalls,
         existingSnapshots: _dataSnapshots,
+        isLoading: isToolDataLoading,
       );
+      newlyResolved = nextSnapshots.entries.any(
+        (e) =>
+            e.value.isResolved && !(_dataSnapshots[e.key]?.isResolved ?? false),
+      );
+      _dataSnapshots = nextSnapshots;
     }
     _recomputeDerived();
     notifyListeners();
+    if (newlyResolved) _persistNow();
+  }
+
+  /// 当前分支工具记录或异步加载状态更新时刷新尚未冻结的 `<data>` 快照；
+  /// 已成功冻结的历史快照保持不变，确保历史回放一致性并避免重复解析。
+  void syncBranchToolCalls(
+    Map<String, ToolCallRecord> branchToolCalls, {
+    bool isLoading = false,
+  }) {
+    if (_disposed || _doc.dataSources.isEmpty) return;
+    final allResolved = _doc.dataSources.every(
+      (decl) => _dataSnapshots[decl.name]?.isResolved ?? false,
+    );
+    if (allResolved) return;
+
+    final nextSnapshots = UiToolDataResolver.resolveAll(
+      doc: _doc,
+      branchToolCalls: branchToolCalls,
+      existingSnapshots: _dataSnapshots,
+      isLoading: isLoading,
+    );
+    if (_snapshotsEquivalent(_dataSnapshots, nextSnapshots)) return;
+
+    final newlyResolved = nextSnapshots.entries.any(
+      (e) =>
+          e.value.isResolved && !(_dataSnapshots[e.key]?.isResolved ?? false),
+    );
+    _dataSnapshots = nextSnapshots;
+    _recomputeDerived();
+    notifyListeners();
+    if (newlyResolved) _persistNow();
   }
 
   /// 从外部仓储变更同步（例如跨区域同步），正在本地拖动防抖时不覆盖。
@@ -279,6 +327,13 @@ class UiBlockController extends ChangeNotifier {
     for (final entry in record.values.entries) {
       if (!_valuesEqual(_values[entry.key], entry.value)) {
         _values[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    for (final entry in record.dataSnapshots.entries) {
+      final local = _dataSnapshots[entry.key];
+      if (entry.value.isResolved && !(local?.isResolved ?? false)) {
+        _dataSnapshots[entry.key] = entry.value;
         changed = true;
       }
     }
@@ -567,6 +622,30 @@ class UiBlockController extends ChangeNotifier {
       _actionStates[actionId] ??
       UiToolActionState(actionId: actionId, toolName: toolName);
 
+  /// 当前动作是否具备可可靠重放的持久化参数快照。
+  bool canRetryToolAction(String actionId) {
+    final cur = _actionStates[actionId];
+    return cur != null && !cur.isBusy && cur.canRetry;
+  }
+
+  /// 按持久化参数快照重试已结束的界面内工具动作；无法可靠恢复参数时直接忽略，不静默传 `{}`。
+  Future<void> retryToolAction({
+    required String actionId,
+    required UiToolExecutionCallback executor,
+    bool requiresConfirmation = true,
+  }) async {
+    final cur = _actionStates[actionId];
+    if (cur == null || cur.isBusy || !cur.canRetry) return;
+    await triggerToolAction(
+      actionId: actionId,
+      toolName: cur.toolName,
+      arguments: cur.arguments!,
+      executor: executor,
+      initialItems: cur.items,
+      requiresConfirmation: requiresConfirmation,
+    );
+  }
+
   /// 触发一次受控工具调用（同动作在等待确认/执行中禁止重复提交）。
   Future<void> triggerToolAction({
     required String actionId,
@@ -584,8 +663,9 @@ class UiBlockController extends ChangeNotifier {
         '$conversationId:$branchScopeKey:$blockId:$actionId:r${_doc.revision}:a$nextAttempt';
     final expectedRevision = _doc.revision;
     final expectedBranch = branchScopeKey;
+    final sanitizedArgs = UiToolArgumentsSnapshot.sanitize(arguments);
 
-    var state = UiToolActionState(
+    final state = UiToolActionState(
       actionId: actionId,
       toolName: toolName,
       attempt: nextAttempt,
@@ -596,6 +676,8 @@ class UiBlockController extends ChangeNotifier {
       confirmationLeftSeconds: requiresConfirmation ? 60 : null,
       summary: requiresConfirmation ? '待确认' : '执行中',
       items: initialItems,
+      arguments: sanitizedArgs.snapshot,
+      retryable: sanitizedArgs.retryable,
       updatedAt: DateTime.now(),
     );
     _actionStates[actionId] = state;
@@ -603,7 +685,12 @@ class UiBlockController extends ChangeNotifier {
     _persistNow();
 
     if (requiresConfirmation) {
-      _startConfirmationCountdown(actionId, nextAttempt);
+      _startConfirmationCountdown(
+        actionId,
+        nextAttempt,
+        expectedRevision: expectedRevision,
+        expectedBranch: expectedBranch,
+      );
     }
 
     final request = UiToolInvocationRequest(
@@ -620,14 +707,16 @@ class UiBlockController extends ChangeNotifier {
       attempt: nextAttempt,
       idempotencyKey: idempotencyKey,
       toolName: toolName,
-      arguments: arguments,
+      arguments: Map<String, Object?>.unmodifiable(
+        Map<String, Object?>.of(arguments),
+      ),
     );
 
     try {
       final result = await executor(
         request,
         onProgress: (phase, {summary, items}) {
-          if (!_isAttemptValid(
+          if (!_isAttemptActive(
             actionId: actionId,
             attempt: nextAttempt,
             expectedRevision: expectedRevision,
@@ -635,10 +724,19 @@ class UiBlockController extends ChangeNotifier {
           )) {
             return;
           }
-          if (phase != UiToolActionPhase.awaitingConfirmation) {
-            _stopConfirmationCountdown(actionId);
-          }
+          // 禁止回退到 idle 或从 running 退回 awaitingConfirmation
+          if (phase == UiToolActionPhase.idle) return;
           final cur = _actionStates[actionId]!;
+          if (cur.phase == UiToolActionPhase.running &&
+              phase == UiToolActionPhase.awaitingConfirmation) {
+            return;
+          }
+          if (phase != UiToolActionPhase.awaitingConfirmation) {
+            _stopConfirmationCountdown(actionId, nextAttempt);
+          }
+          if (phase.isTerminal) {
+            _removeCancelCallback(actionId, nextAttempt);
+          }
           _actionStates[actionId] = cur.copyWith(
             phase: phase,
             clearCountdown: phase != UiToolActionPhase.awaitingConfirmation,
@@ -647,15 +745,27 @@ class UiBlockController extends ChangeNotifier {
             updatedAt: DateTime.now(),
           );
           notifyListeners();
+          if (phase.isTerminal) _persistNow();
         },
         registerCancel: (cancel) {
-          _cancelCallbacks[actionId] = cancel;
+          if (!_isAttemptActive(
+            actionId: actionId,
+            attempt: nextAttempt,
+            expectedRevision: expectedRevision,
+            expectedBranch: expectedBranch,
+          )) {
+            // 若在注册前已取消或已被新 attempt 取代，立即补发取消，不覆盖新 attempt 句柄。
+            cancel();
+            return;
+          }
+          _cancelCallbacks[(actionId, nextAttempt)] = cancel;
         },
       );
 
-      _stopConfirmationCountdown(actionId);
-      _cancelCallbacks.remove(actionId);
-      if (!_isAttemptValid(
+      // 仅清理属于本次 (actionId, nextAttempt) 的句柄，绝不影响新 attempt。
+      _stopConfirmationCountdown(actionId, nextAttempt);
+      _removeCancelCallback(actionId, nextAttempt);
+      if (!_isAttemptActive(
         actionId: actionId,
         attempt: nextAttempt,
         expectedRevision: expectedRevision,
@@ -665,8 +775,11 @@ class UiBlockController extends ChangeNotifier {
       }
 
       final cur = _actionStates[actionId]!;
+      final settledPhase = result.phase.isTerminal
+          ? result.phase
+          : UiToolActionPhase.failed;
       _actionStates[actionId] = cur.copyWith(
-        phase: result.phase,
+        phase: settledPhase,
         clearCountdown: true,
         summary: result.summary,
         resultText: result.resultText,
@@ -678,9 +791,9 @@ class UiBlockController extends ChangeNotifier {
       notifyListeners();
       _persistNow();
     } on Exception catch (e) {
-      _stopConfirmationCountdown(actionId);
-      _cancelCallbacks.remove(actionId);
-      if (!_isAttemptValid(
+      _stopConfirmationCountdown(actionId, nextAttempt);
+      _removeCancelCallback(actionId, nextAttempt);
+      if (!_isAttemptActive(
         actionId: actionId,
         attempt: nextAttempt,
         expectedRevision: expectedRevision,
@@ -704,10 +817,11 @@ class UiBlockController extends ChangeNotifier {
   /// 取消当前待确认或执行中的界面内工具动作。
   void cancelToolAction(String actionId) {
     final cur = _actionStates[actionId];
-    if (cur == null || !cur.isBusy) return;
-    _stopConfirmationCountdown(actionId);
-    final cancel = _cancelCallbacks.remove(actionId);
-    cancel?.call();
+    if (cur == null || !cur.isBusy || cur.isTerminal) return;
+    final attempt = cur.attempt;
+    _stopConfirmationCountdown(actionId, attempt);
+    final cancel = _removeCancelCallback(actionId, attempt);
+    // 先落终态再触发外部 cancel，避免同步重入的 onProgress 反向覆盖 cancelled。
     _actionStates[actionId] = cur.copyWith(
       phase: UiToolActionPhase.cancelled,
       clearCountdown: true,
@@ -724,6 +838,7 @@ class UiBlockController extends ChangeNotifier {
     );
     notifyListeners();
     _persistNow();
+    cancel?.call();
   }
 
   /// 标记该工具结果已通过「让相月看看」同步给模型，持久化防止重复发送。
@@ -792,7 +907,8 @@ class UiBlockController extends ChangeNotifier {
 
   // ── 内部工具方法 ──
 
-  bool _isAttemptValid({
+  /// 仅当控制器未释放、文档修订与分支匹配、且目标 `(actionId, attempt)` 仍处于非终态活跃期时返回 true。
+  bool _isAttemptActive({
     required String actionId,
     required int attempt,
     required int expectedRevision,
@@ -801,28 +917,47 @@ class UiBlockController extends ChangeNotifier {
     if (_disposed) return false;
     if (_doc.revision != expectedRevision) return false;
     if (branchScopeKey != expectedBranch) return false;
-    return _actionStates[actionId]?.attempt == attempt;
+    final cur = _actionStates[actionId];
+    if (cur == null || cur.attempt != attempt) return false;
+    return cur.isBusy && !cur.isTerminal;
   }
 
-  void _startConfirmationCountdown(String actionId, int attempt) {
-    _stopConfirmationCountdown(actionId);
-    _countdownTimers[actionId] = Timer.periodic(const Duration(seconds: 1), (
-      timer,
-    ) {
-      if (_disposed) {
+  void _startConfirmationCountdown(
+    String actionId,
+    int attempt, {
+    required int expectedRevision,
+    required String expectedBranch,
+  }) {
+    _stopConfirmationCountdown(actionId, attempt);
+    final key = (actionId, attempt);
+    _countdownTimers[key] = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!_isAttemptActive(
+        actionId: actionId,
+        attempt: attempt,
+        expectedRevision: expectedRevision,
+        expectedBranch: expectedBranch,
+      )) {
         timer.cancel();
+        if (identical(_countdownTimers[key], timer)) {
+          _countdownTimers.remove(key);
+        }
         return;
       }
-      final cur = _actionStates[actionId];
-      if (cur == null ||
-          cur.attempt != attempt ||
-          cur.phase != UiToolActionPhase.awaitingConfirmation) {
+      final cur = _actionStates[actionId]!;
+      if (cur.phase != UiToolActionPhase.awaitingConfirmation) {
         timer.cancel();
+        if (identical(_countdownTimers[key], timer)) {
+          _countdownTimers.remove(key);
+        }
         return;
       }
       final left = (cur.confirmationLeftSeconds ?? 1) - 1;
       if (left <= 0) {
         timer.cancel();
+        if (identical(_countdownTimers[key], timer)) {
+          _countdownTimers.remove(key);
+        }
+        final cancel = _removeCancelCallback(actionId, attempt);
         _actionStates[actionId] = cur.copyWith(
           phase: UiToolActionPhase.timedOut,
           clearCountdown: true,
@@ -831,6 +966,7 @@ class UiBlockController extends ChangeNotifier {
         );
         notifyListeners();
         _persistNow();
+        cancel?.call();
       } else {
         _actionStates[actionId] = cur.copyWith(confirmationLeftSeconds: left);
         notifyListeners();
@@ -838,9 +974,12 @@ class UiBlockController extends ChangeNotifier {
     });
   }
 
-  void _stopConfirmationCountdown(String actionId) {
-    _countdownTimers.remove(actionId)?.cancel();
+  void _stopConfirmationCountdown(String actionId, int attempt) {
+    _countdownTimers.remove((actionId, attempt))?.cancel();
   }
+
+  VoidCallback? _removeCancelCallback(String actionId, int attempt) =>
+      _cancelCallbacks.remove((actionId, attempt));
 
   void _recomputeDerived() {
     if (_doc.computeds.isEmpty) {
@@ -896,12 +1035,37 @@ class UiBlockController extends ChangeNotifier {
           ? null
           : Map<String, Object?>.of(_submittedValues!),
       actionStates: Map<String, UiToolActionState>.of(_actionStates),
-      dataSnapshots: Map<String, UiDataSnapshot>.of(_dataSnapshots),
+      dataSnapshots: {
+        for (final entry in _dataSnapshots.entries)
+          if (!entry.value.loading) entry.key: entry.value,
+      },
       migratedFromBlockId: _migratedFromBlockId,
       migrationSummary: _migrationSummary,
       updatedAt: DateTime.now(),
     );
     unawaited(persist(record));
+  }
+
+  static bool _snapshotsEquivalent(
+    Map<String, UiDataSnapshot> a,
+    Map<String, UiDataSnapshot> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null) return false;
+      final s = entry.value;
+      if (s.sourceId != other.sourceId ||
+          s.toolName != other.toolName ||
+          s.sourceLabel != other.sourceLabel ||
+          s.recordCount != other.recordCount ||
+          s.error != other.error ||
+          s.truncated != other.truncated ||
+          s.loading != other.loading) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static String? _validateSingleField({
@@ -983,6 +1147,11 @@ class UiBlockController extends ChangeNotifier {
       t.cancel();
     }
     _countdownTimers.clear();
+    final cancels = _cancelCallbacks.values.toList(growable: false);
+    _cancelCallbacks.clear();
+    for (final cancel in cancels) {
+      cancel();
+    }
     if (_dirtyPending) {
       _persistNow();
     } else {

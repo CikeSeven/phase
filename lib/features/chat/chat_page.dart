@@ -29,6 +29,7 @@ import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
+import '../../../data/repositories/tool_call_repository.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
@@ -40,6 +41,7 @@ import '../execution/execution_setup_controller.dart';
 import '../execution/virtual_display_preview_controller.dart';
 import '../generative_ui/engine/ui_branch_topology.dart';
 import '../generative_ui/models/ui_state_record.dart';
+import '../generative_ui/state/branch_tool_calls_tracker.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/state/ui_tool_action_runner.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
@@ -1126,12 +1128,25 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
   ConversationBranchProjection _branchProjection =
       ConversationBranchProjection.empty;
   bool _forking = false;
-  Map<String, ToolCallRecord> _branchToolCalls = const {};
-  String _loadedToolCallsKey = '';
+  late final BranchToolCallsTracker _toolCallsTracker;
+  List<ChatMessage>? _uiTopologyMessages;
+  Map<String, GeneratedUiStateRecord>? _uiTopologyStateRecords;
+  Map<String, ToolCallRecord>? _uiTopologyToolCalls;
+  bool _uiTopologyToolDataLoading = false;
+  UiBranchTopology _uiTopology = UiBranchTopology.empty;
 
   @override
   void initState() {
     super.initState();
+    _toolCallsTracker = BranchToolCallsTracker(
+      watchByIds: (ids) async {
+        final repo = await ref.read(toolCallRepositoryProvider.future);
+        return repo.watchByIds(ids);
+      },
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
     _settleStaleUiActions(widget.conversationId);
   }
 
@@ -1144,10 +1159,20 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
       _branchSourceGenerating = false;
       _branchProjection = ConversationBranchProjection.empty;
       _forking = false;
-      _branchToolCalls = const {};
-      _loadedToolCallsKey = '';
+      _toolCallsTracker.reset();
+      _uiTopologyMessages = null;
+      _uiTopologyStateRecords = null;
+      _uiTopologyToolCalls = null;
+      _uiTopologyToolDataLoading = false;
+      _uiTopology = UiBranchTopology.empty;
       _settleStaleUiActions(widget.conversationId);
     }
+  }
+
+  @override
+  void dispose() {
+    _toolCallsTracker.dispose();
+    super.dispose();
   }
 
   void _settleStaleUiActions(String conversationId) {
@@ -1161,29 +1186,29 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     }());
   }
 
-  void _syncBranchToolCallsIfNeeded(List<ChatMessage> branch) {
-    final hasUi = branch.any((m) => m.parts.any((p) => p is GeneratedUiPart));
-    if (!hasUi) return;
-    final ids = <String>{
-      for (final m in branch)
-        for (final p in m.parts)
-          if (p is ToolCallPart) p.toolCallId,
-    };
-    if (ids.isEmpty) return;
-    final key = '${widget.conversationId}:${ids.length}:${ids.last}';
-    if (key == _loadedToolCallsKey) return;
-    _loadedToolCallsKey = key;
-    final convId = widget.conversationId;
-    unawaited(() async {
-      try {
-        final repo = await ref.read(conversationRepositoryProvider.future);
-        final records = await repo.toolCallsByIds(ids);
-        if (!mounted || widget.conversationId != convId) return;
-        setState(() => _branchToolCalls = records);
-      } on Object {
-        // 工具数据读取失败时由 UiToolDataResolver 降级提示
-      }
-    }());
+  UiBranchTopology _resolveUiTopology({
+    required List<ChatMessage> messages,
+    required Map<String, GeneratedUiStateRecord> stateRecords,
+    required Map<String, ToolCallRecord> branchToolCalls,
+    required bool isToolDataLoading,
+  }) {
+    if (identical(_uiTopologyMessages, messages) &&
+        identical(_uiTopologyStateRecords, stateRecords) &&
+        identical(_uiTopologyToolCalls, branchToolCalls) &&
+        _uiTopologyToolDataLoading == isToolDataLoading) {
+      return _uiTopology;
+    }
+    _uiTopologyMessages = messages;
+    _uiTopologyStateRecords = stateRecords;
+    _uiTopologyToolCalls = branchToolCalls;
+    _uiTopologyToolDataLoading = isToolDataLoading;
+    _uiTopology = UiBranchTopology.build(
+      branchMessages: messages,
+      stateRecords: stateRecords,
+      branchToolCalls: branchToolCalls,
+      isToolDataLoading: isToolDataLoading,
+    );
+    return _uiTopology;
   }
 
   ConversationBranchProjection _resolveBranchProjection({
@@ -1425,18 +1450,25 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
                 .watch(conversationUiStatesProvider(widget.conversationId))
                 .value ??
             const <String, GeneratedUiStateRecord>{};
-        _syncBranchToolCallsIfNeeded(messages);
-        final uiTopology = UiBranchTopology.build(
-          branchMessages: messages,
+        _toolCallsTracker.sync(
+          conversationId: widget.conversationId,
+          branch: messages,
+        );
+        final branchToolCalls = _toolCallsTracker.records;
+        final isToolDataLoading = _toolCallsTracker.isLoading;
+        final uiTopology = _resolveUiTopology(
+          messages: messages,
           stateRecords: uiStateRecords,
-          branchToolCalls: _branchToolCalls,
+          branchToolCalls: branchToolCalls,
+          isToolDataLoading: isToolDataLoading,
         );
         return GenerativeUiChatScope(
           conversationId: widget.conversationId,
           branchScopeKey: '',
           topology: uiTopology,
           stateRecords: uiStateRecords,
-          branchToolCalls: _branchToolCalls,
+          branchToolCalls: branchToolCalls,
+          isToolDataLoading: isToolDataLoading,
           attachments: state.$2,
           onPersistState: (record) async {
             final repo = await ref.read(generatedUiRepositoryProvider.future);

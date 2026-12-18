@@ -71,6 +71,8 @@ class UiDataSnapshot {
     required this.recordCount,
     required this.data,
     this.error,
+    this.truncated = false,
+    this.loading = false,
   });
 
   final String name;
@@ -81,6 +83,15 @@ class UiDataSnapshot {
   final int recordCount;
   final Object? data;
   final String? error;
+
+  /// 解析阶段触发了体积/深度/节点数/条数/长度预算上限并截断时为 true。
+  final bool truncated;
+
+  /// 当前分支工具记录仍在异步读取或工具仍在执行时的瞬态占位，不落库。
+  final bool loading;
+
+  /// 已成功冻结的快照：历史回放默认直接沿用，不再覆盖。
+  bool get isResolved => !loading && error == null;
 
   bool isStale(DateTime now) => now.difference(capturedAt).inHours >= 24;
 
@@ -101,6 +112,7 @@ class UiDataSnapshot {
     'recordCount': recordCount,
     'data': data,
     if (error != null) 'error': error,
+    if (truncated) 'truncated': true,
   };
 
   factory UiDataSnapshot.fromJson(Map<String, dynamic> json) => UiDataSnapshot(
@@ -114,6 +126,7 @@ class UiDataSnapshot {
     recordCount: (json['recordCount'] as num?)?.toInt() ?? 0,
     data: json['data'],
     error: json['error'] as String?,
+    truncated: json['truncated'] as bool? ?? false,
   );
 }
 

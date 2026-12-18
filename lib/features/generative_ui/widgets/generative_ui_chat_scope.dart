@@ -19,6 +19,7 @@ class GenerativeUiChatScope extends InheritedWidget {
     required this.topology,
     required this.stateRecords,
     required this.branchToolCalls,
+    this.isToolDataLoading = false,
     required this.attachments,
     this.onPersistState,
     this.onSubmitEvent,
@@ -37,6 +38,7 @@ class GenerativeUiChatScope extends InheritedWidget {
   final UiBranchTopology topology;
   final Map<String, GeneratedUiStateRecord> stateRecords;
   final Map<String, ToolCallRecord> branchToolCalls;
+  final bool isToolDataLoading;
   final Map<String, Attachment> attachments;
   final Future<void> Function(GeneratedUiStateRecord record)? onPersistState;
   final void Function(UiEventPart event)? onSubmitEvent;
@@ -57,6 +59,7 @@ class GenerativeUiChatScope extends InheritedWidget {
       topology != oldWidget.topology ||
       stateRecords != oldWidget.stateRecords ||
       branchToolCalls != oldWidget.branchToolCalls ||
+      isToolDataLoading != oldWidget.isToolDataLoading ||
       attachments != oldWidget.attachments;
 }
 
@@ -148,6 +151,7 @@ class GenerativeUiRailRow extends StatelessWidget {
           previousVersionState: prevState,
           attachments: scope?.attachments ?? const {},
           branchToolCalls: scope?.branchToolCalls ?? const {},
+          isToolDataLoading: scope?.isToolDataLoading ?? false,
           onPersistState: scope?.onPersistState,
           onSubmitEvent: scope?.onSubmitEvent,
           onFollowup: scope?.onFollowup,

@@ -38,6 +38,27 @@ abstract final class UiResourceLimits {
   /// 单个 UI 块持久化状态 JSON 最大字节数。
   static const int maxStateBytes = 16 * 1024;
 
+  /// 界面内工具动作持久化参数快照最大 UTF-8 字节数。
+  static const int maxToolActionArgsBytes = 8 * 1024;
+
+  /// 工具数据绑定原始输入最大 UTF-8 字节数（超限前即拦截或截断，避免主线程全量解析超大报文）。
+  static const int maxToolDataInputBytes = 256 * 1024;
+
+  /// 工具数据快照最大递归嵌套深度。
+  static const int maxToolDataDepth = 8;
+
+  /// 工具数据快照最大递归节点数。
+  static const int maxToolDataNodes = 2000;
+
+  /// 工具数据单层对象最大键数 / CSV 最大列数。
+  static const int maxToolDataMapEntries = 64;
+
+  /// 工具数据单条字符串最大字符数。
+  static const int maxToolDataStringLength = 1024;
+
+  /// 工具数据归一化后快照估算最大字节数。
+  static const int maxToolDataSnapshotBytes = 64 * 1024;
+
   /// 受限表达式最大递归深度。
   static const int maxExprDepth = 32;
 

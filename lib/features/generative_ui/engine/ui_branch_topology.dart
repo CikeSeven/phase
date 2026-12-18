@@ -95,6 +95,7 @@ class UiBranchTopology {
     required List<ChatMessage> branchMessages,
     required Map<String, GeneratedUiStateRecord> stateRecords,
     Map<String, ToolCallRecord> branchToolCalls = const {},
+    bool isToolDataLoading = false,
   }) {
     final validator = UiValidator();
     final parsed = <_ParsedUiItem>[];
@@ -215,6 +216,7 @@ class UiBranchTopology {
               doc: latest.doc,
               branchToolCalls: branchToolCalls,
               existingSnapshots: record?.dataSnapshots ?? const {},
+              isLoading: isToolDataLoading,
             );
       final dataScope = <String, Object?>{
         for (final e in snapshots.entries) e.key: e.value.data,
