@@ -8,12 +8,14 @@ import 'core/router/app_router.dart';
 import 'core/router/settings_material_page.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
+import 'data/repositories/personalization_repository.dart';
 import 'features/settings/predictive_back_controller.dart';
 import 'features/settings/theme_mode_controller.dart';
 import 'features/tools/run_recovery_controller.dart';
 import 'features/chat/tool_confirmation_host.dart';
 import 'features/tasks/command_task_controller.dart';
 import 'features/chat/chat_controller.dart';
+import 'features/chat/context/request_debug_store.dart';
 import 'features/memory/dreaming/dreaming_scheduler.dart';
 
 /// 应用根组件：装配主题与路由。
@@ -47,6 +49,12 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
       );
       unawaited(
         ref
+            .read(chatControllerProvider.notifier)
+            .initializePersistedQueues()
+            .catchError((Object _) {}),
+      );
+      unawaited(
+        ref
             .read(commandTaskControllerProvider.notifier)
             .initialize()
             .catchError((Object _) {}),
@@ -69,6 +77,7 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
+    ref.read(requestDebugStoreProvider.notifier).onAppLifecycleChanged(state);
     unawaited(
       ref
           .read(dreamingSchedulerProvider.future)
@@ -79,6 +88,13 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(personalizationSettingsProvider, (prev, next) {
+      if (prev != null && prev.value != next.value) {
+        ref
+            .read(requestDebugStoreProvider.notifier)
+            .onPermissionOrPrivacyRevoked();
+      }
+    });
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeControllerProvider);
     final settingsPredictiveBack = ref.watch(

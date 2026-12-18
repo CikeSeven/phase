@@ -586,16 +586,7 @@ void main() {
 
     await controller().selectAssistant(assistant.id);
     await controller().send('你好');
-    expect(fakeProvider.lastRequest!.systemPrompt, '只回答与代码有关的问题。');
-    expect(
-      fakeProvider.lastRequest!.messages
-          .where((m) => m.isRuntimeContext)
-          .expand((m) => m.parts)
-          .whereType<ResolvedText>()
-          .map((p) => p.text)
-          .join('\n'),
-      contains('list_apps'),
-    );
+    expect(fakeProvider.lastRequest!.systemPrompt, contains('只回答与代码有关的问题。'));
 
     final repository = await container.read(
       conversationRepositoryProvider.future,

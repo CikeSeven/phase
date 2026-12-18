@@ -1,0 +1,151 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/conversation_mode.dart';
+import 'package:phase/data/models/model_selection.dart';
+import 'package:phase/data/models/tool_source.dart';
+import 'package:phase/data/models/workspace.dart';
+import 'package:phase/features/chat/context/context_configuration.dart';
+
+void main() {
+  RunConfiguration makeConfig({
+    ConversationMode conversationMode = ConversationMode.chat,
+    bool supportsTools = true,
+    Set<String> enabledTools = const {'web_search', 'read_file', 'shell'},
+    List<ToolSnapshot>? snapshots,
+    WorkspaceSnapshot? workspace,
+    bool generativeUiEnabled = true,
+    bool writingBlockEnabled = true,
+    String? projectId,
+  }) => RunConfiguration(
+    conversationMode: conversationMode,
+    supportsTools: supportsTools,
+    enabledTools: enabledTools,
+    toolSnapshots:
+        snapshots ??
+        [
+          ToolSnapshot(
+            name: 'web_search',
+            description: '搜索网页',
+            inputSchema: const {'type': 'object'},
+            source: const ToolSource(
+              kind: ToolSourceKind.builtIn,
+              id: 'builtIn',
+              originalName: 'web_search',
+              definitionRevision: 'r1',
+              effectClass: ToolEffectClass.readOnly,
+            ),
+            promptSnippet: '搜索网页中的最新信息与来源',
+            promptGuidelines: const ['引用网页内容时以 Markdown 链接标注 URL 来源。'],
+          ),
+          ToolSnapshot(
+            name: 'shell',
+            description: '执行命令',
+            inputSchema: const {'type': 'object'},
+            source: const ToolSource(
+              kind: ToolSourceKind.builtIn,
+              id: 'builtIn',
+              originalName: 'shell',
+              definitionRevision: 'r2',
+              effectClass: ToolEffectClass.mutating,
+            ),
+            promptSnippet: '在当前环境执行 shell 命令',
+            promptGuidelines: const ['优先使用相对路径执行命令。'],
+          ),
+        ],
+    workspace: workspace,
+    generativeUiEnabled: generativeUiEnabled,
+    writingBlockEnabled: writingBlockEnabled,
+    projectId: projectId,
+    connection: const RunConnection(
+      profileId: 'p1',
+      protocol: 'openaiCompletions',
+      baseUrl: 'https://example.com',
+      requiresKey: false,
+    ),
+    modelSelection: const ModelSelection(profileId: 'p1', modelId: 'm1'),
+    systemPrompt: 'sys',
+  );
+
+  test('Chat 模式下省略空 Skills、未开虚拟屏、空白默认工作区与大量冗余 promptSnippet', () {
+    final defaultSessionWorkspace = WorkspaceSnapshot(
+      id: 'ws-1',
+      name: '会话工作区',
+      kind: WorkspaceKind.session,
+      rootPath: '/tmp/ws',
+      environmentRoot: '/tmp/rootfs',
+      environmentRevision: 'r1',
+    );
+    final parts = contextRuntimeParts(
+      makeConfig(
+        conversationMode: ConversationMode.chat,
+        workspace: defaultSessionWorkspace,
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+    );
+    final bySection = {for (final p in parts) p.section: p.text};
+
+    expect(bySection.containsKey('skills'), isFalse);
+    expect(bySection.containsKey('environment'), isFalse);
+    expect(bySection.containsKey('generative_ui'), isFalse);
+    expect(bySection.containsKey('writing_block'), isFalse);
+    expect(bySection['tools'], isNot(contains('在当前环境执行 shell 命令')));
+    expect(bySection['tools'], contains('Markdown 链接'));
+  });
+
+  test('无工具且历史未发过时省略 tools/permissions/skills，曾发过后撤权则补发最小失效声明', () {
+    final freshParts = contextRuntimeParts(
+      makeConfig(
+        supportsTools: false,
+        enabledTools: const {},
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+    );
+    expect(freshParts, isEmpty);
+
+    final revokedParts = contextRuntimeParts(
+      makeConfig(
+        supportsTools: false,
+        enabledTools: const {},
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+      previouslyEmittedSections: const {
+        'tools',
+        'permissions',
+        'environment',
+        'skills',
+        'generative_ui',
+        'writing_block',
+      },
+    );
+    final bySection = {for (final p in revokedParts) p.section: p.text};
+    expect(bySection['tools'], contains('当前无可调用工具'));
+    expect(bySection['skills'], contains('已停用所有 Skill'));
+    expect(bySection['generative_ui'], contains('已停用生成式 UI'));
+    expect(bySection['writing_block'], contains('已停用可编辑文案块'));
+    expect(bySection['environment'], contains('无额外工作区'));
+  });
+
+  test('Agent 模式与显式绑定项目的 Chat 模式保留工作区环境说明', () {
+    final projectWorkspace = WorkspaceSnapshot(
+      id: 'ws-p',
+      name: '项目工作区',
+      kind: WorkspaceKind.project,
+      rootPath: '/tmp/project',
+      environmentRoot: '/tmp/rootfs',
+      environmentRevision: 'r1',
+    );
+    final parts = contextRuntimeParts(
+      makeConfig(
+        conversationMode: ConversationMode.chat,
+        workspace: projectWorkspace,
+        projectId: 'proj-1',
+      ),
+    );
+    final bySection = {for (final p in parts) p.section: p.text};
+    expect(bySection['environment'], isNotNull);
+    expect(bySection['environment'], isNot(contains('未开放虚拟屏控制')));
+  });
+}

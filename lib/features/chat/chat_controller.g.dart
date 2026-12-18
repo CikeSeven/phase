@@ -28,6 +28,7 @@ final class ChatControllerProvider
           modelSelectionProvider,
           currentAssistantProvider,
           activeConversationProvider,
+          defaultConversationModeControllerProvider,
           defaultPermissionModeControllerProvider,
           settingsStorageProvider,
           secureKeyStorageProvider,
@@ -65,6 +66,7 @@ final class ChatControllerProvider
           ChatControllerProvider.$allTransitiveDependencies21,
           ChatControllerProvider.$allTransitiveDependencies22,
           ChatControllerProvider.$allTransitiveDependencies23,
+          ChatControllerProvider.$allTransitiveDependencies24,
         },
       );
 
@@ -85,27 +87,29 @@ final class ChatControllerProvider
       ModelSelectionProvider.$allTransitiveDependencies6;
   static final $allTransitiveDependencies8 = currentAssistantProvider;
   static final $allTransitiveDependencies9 =
+      defaultConversationModeControllerProvider;
+  static final $allTransitiveDependencies10 =
       defaultPermissionModeControllerProvider;
-  static final $allTransitiveDependencies10 = secureKeyStorageProvider;
-  static final $allTransitiveDependencies11 = aiProviderFactoryProvider;
-  static final $allTransitiveDependencies12 = modelCatalogProvider;
-  static final $allTransitiveDependencies13 =
+  static final $allTransitiveDependencies11 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies12 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies13 = modelCatalogProvider;
+  static final $allTransitiveDependencies14 =
       ModelCatalogProvider.$allTransitiveDependencies0;
-  static final $allTransitiveDependencies14 = chatRunFactoryProvider;
-  static final $allTransitiveDependencies15 =
-      ChatRunFactoryProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies15 = chatRunFactoryProvider;
   static final $allTransitiveDependencies16 =
-      ChatRunFactoryProvider.$allTransitiveDependencies7;
+      ChatRunFactoryProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies17 =
-      ChatRunFactoryProvider.$allTransitiveDependencies8;
+      ChatRunFactoryProvider.$allTransitiveDependencies7;
   static final $allTransitiveDependencies18 =
+      ChatRunFactoryProvider.$allTransitiveDependencies8;
+  static final $allTransitiveDependencies19 =
       ChatRunFactoryProvider.$allTransitiveDependencies9;
-  static final $allTransitiveDependencies19 = chatContextCoordinatorProvider;
-  static final $allTransitiveDependencies20 = modelTurnRunnerFactoryProvider;
-  static final $allTransitiveDependencies21 =
+  static final $allTransitiveDependencies20 = chatContextCoordinatorProvider;
+  static final $allTransitiveDependencies21 = modelTurnRunnerFactoryProvider;
+  static final $allTransitiveDependencies22 =
       conversationTitleGeneratorProvider;
-  static final $allTransitiveDependencies22 = dreamingSchedulerProvider;
-  static final $allTransitiveDependencies23 =
+  static final $allTransitiveDependencies23 = dreamingSchedulerProvider;
+  static final $allTransitiveDependencies24 =
       DreamingSchedulerProvider.$allTransitiveDependencies0;
 
   @override
@@ -124,7 +128,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'6a31dc171cceaca520cad5542b753badabc2de6c';
+String _$chatControllerHash() => r'5f04bfc82e181bde0ef541b7df0f3b230d276da7';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

@@ -181,6 +181,25 @@ String _scopeName(MemoryScopeType scope) => switch (scope) {
   MemoryScopeType.project => '项目',
 };
 
+/// 同轮记忆工具写操作变更事件，供上下文协调器在同轮工具循环内执行增量失效与同步。
+enum MemoryMutationAction { create, replace, merge, update, delete }
+
+class MemoryMutationEvent {
+  const MemoryMutationEvent({
+    required this.action,
+    required this.memoryId,
+    this.mergedIds = const [],
+    this.newRevision,
+  });
+
+  final MemoryMutationAction action;
+  final String memoryId;
+  final List<String> mergedIds;
+  final int? newRevision;
+
+  Set<String> get affectedIds => {memoryId, ...mergedIds};
+}
+
 /// 记忆读取与写入工具（`read_memory` / `write_memory`）。
 class MemoryTool extends Tool {
   const MemoryTool({
@@ -195,6 +214,7 @@ class MemoryTool extends Tool {
     this.conversationId,
     this.projectId,
     this.effectivePolicy,
+    this.onMutated,
   });
 
   final MemoryRepository repository;
@@ -208,6 +228,7 @@ class MemoryTool extends Tool {
   final MemoryScope scope;
   final EffectiveContextPolicy? effectivePolicy;
   final bool write;
+  final void Function(MemoryMutationEvent event)? onMutated;
 
   MemoryToolAuth get _auth => MemoryToolAuth(
     assistants: assistants,
@@ -466,6 +487,15 @@ class MemoryTool extends Tool {
               expectedOwnerId: ownerId,
               actor: 'mainModel',
             );
+      onMutated?.call(
+        MemoryMutationEvent(
+          action: mode == 'replace'
+              ? MemoryMutationAction.replace
+              : MemoryMutationAction.merge,
+          memoryId: updated.id,
+          newRevision: updated.revision,
+        ),
+      );
       return ToolOutcome.success(
         jsonEncode({
           'action': mode,
@@ -557,6 +587,13 @@ class MemoryTool extends Tool {
       expiresAt: expiresAt,
       actor: 'mainModel',
     );
+    onMutated?.call(
+      MemoryMutationEvent(
+        action: MemoryMutationAction.create,
+        memoryId: entry.id,
+        newRevision: entry.revision,
+      ),
+    );
     return ToolOutcome.success(
       jsonEncode({
         'action': 'create',
@@ -582,6 +619,7 @@ class UpdateMemoryTool extends Tool {
     required this.repository,
     required this.auth,
     required this.sourceMessageId,
+    this.onMutated,
   });
 
   static const toolName = 'update_memory';
@@ -589,6 +627,7 @@ class UpdateMemoryTool extends Tool {
   final MemoryRepository repository;
   final MemoryToolAuth auth;
   final String sourceMessageId;
+  final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
 
@@ -846,6 +885,16 @@ class UpdateMemoryTool extends Tool {
         projectId: auth.projectId,
       );
       final includeContent = canReadTarget || arguments['content'] != null;
+      onMutated?.call(
+        MemoryMutationEvent(
+          action: mergeIds.isNotEmpty
+              ? MemoryMutationAction.merge
+              : MemoryMutationAction.update,
+          memoryId: updated.id,
+          mergedIds: mergeIds,
+          newRevision: updated.revision,
+        ),
+      );
       return ToolOutcome.success(
         jsonEncode({
           'action': mergeIds.isNotEmpty ? 'merge' : 'update',
@@ -871,12 +920,17 @@ class UpdateMemoryTool extends Tool {
 
 /// 删除指定长期记忆的工具（`delete_memory`），支持附带最小化遗忘抑制记录。
 class DeleteMemoryTool extends Tool {
-  const DeleteMemoryTool({required this.repository, required this.auth});
+  const DeleteMemoryTool({
+    required this.repository,
+    required this.auth,
+    this.onMutated,
+  });
 
   static const toolName = 'delete_memory';
 
   final MemoryRepository repository;
   final MemoryToolAuth auth;
+  final void Function(MemoryMutationEvent event)? onMutated;
 
   Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
 
@@ -973,6 +1027,9 @@ class DeleteMemoryTool extends Tool {
         suppress: suppress,
         suppressionTopic: arguments['suppressionTopic'] as String?,
         actor: 'mainModel',
+      );
+      onMutated?.call(
+        MemoryMutationEvent(action: MemoryMutationAction.delete, memoryId: id),
       );
       return ToolOutcome.success(
         jsonEncode({

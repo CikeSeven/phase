@@ -13,15 +13,26 @@ sealed class MessagePart {
   Map<String, dynamic> toJson();
 }
 
+/// 正文块语义角色：最终回答（[answer]）或工具循环内的自然语言中间进度（[progress]）。
+enum TextPartKind { answer, progress }
+
 /// 助手可见正文。
 class TextPart extends MessagePart {
-  const TextPart({required this.text, this.partId, this.providerData});
+  const TextPart({
+    required this.text,
+    this.partId,
+    this.providerData,
+    this.kind = TextPartKind.answer,
+  });
 
   /// 仅供同源协议回放的消息边界与阶段，不含正文副本。
   final Map<String, dynamic>? providerData;
 
   final String? partId;
   final String text;
+  final TextPartKind kind;
+
+  bool get isProgress => kind == TextPartKind.progress;
 
   @override
   String get type => 'text';
@@ -31,12 +42,16 @@ class TextPart extends MessagePart {
     'type': type,
     if (partId != null) 'partId': partId,
     'text': text,
+    if (kind != TextPartKind.answer) 'kind': kind.name,
     'providerData': ?providerData,
   };
 
   factory TextPart.fromJson(Map<String, dynamic> json) => TextPart(
     partId: json['partId'] as String?,
     text: json['text'] as String? ?? '',
+    kind: json['kind'] == 'progress'
+        ? TextPartKind.progress
+        : TextPartKind.answer,
     providerData: json['providerData'] as Map<String, dynamic>?,
   );
 }
@@ -471,6 +486,7 @@ class UiEventPart extends MessagePart {
     this.frozenAt,
     this.uiCount = 1,
     this.fieldCount = 0,
+    this.meta,
   });
 
   final UiEventKind kind;
@@ -487,6 +503,9 @@ class UiEventPart extends MessagePart {
   final DateTime? frozenAt;
   final int uiCount;
   final int fieldCount;
+
+  /// 仅供宿主内部对账的持久化结构化元数据（如冻结文案快照），不渲染气泡也不拼接进模型正文。
+  final Map<String, dynamic>? meta;
 
   @override
   String get type => 'uiEvent';
@@ -506,6 +525,7 @@ class UiEventPart extends MessagePart {
     if (frozenAt != null) 'frozenAt': frozenAt!.toIso8601String(),
     if (uiCount > 1) 'uiCount': uiCount,
     if (fieldCount > 0) 'fieldCount': fieldCount,
+    if (meta != null && meta!.isNotEmpty) 'meta': meta,
   };
 
   factory UiEventPart.fromJson(Map<String, dynamic> json) => UiEventPart(
@@ -529,7 +549,104 @@ class UiEventPart extends MessagePart {
         : null,
     uiCount: (json['uiCount'] as num?)?.toInt() ?? 1,
     fieldCount: (json['fieldCount'] as num?)?.toInt() ?? 0,
+    meta: json['meta'] is Map
+        ? Map<String, dynamic>.from(json['meta'] as Map)
+        : null,
   );
+}
+
+/// 可编辑文案块（`<phase-draft>`）的流式解析与渲染状态。
+enum WritingBlockStatus { streaming, ready, incomplete, cancelled, invalid }
+
+/// 助手生成的原生可编辑文案块（如 Issue、邮件、文章、回复、文档草稿）。
+class WritingBlockPart extends MessagePart {
+  const WritingBlockPart({
+    required this.draftId,
+    required this.blockId,
+    required this.content,
+    this.rawSource = '',
+    this.title = '',
+    this.kind = 'doc',
+    this.revision = 1,
+    this.baseRevision,
+    this.status = WritingBlockStatus.ready,
+    this.partId,
+  });
+
+  /// 同篇文案跨轮润色演进的逻辑标识（来自 `<phase-draft id="...">`）。
+  final String draftId;
+
+  /// 单条消息内唯一的块标识（结合 `messageId` 与 `branchId` 组成持久化主键）。
+  final String blockId;
+  final String title;
+
+  /// 文案类型：`issue` | `email` | `article` | `reply` | `doc`。
+  final String kind;
+  final int revision;
+  final int? baseRevision;
+
+  /// 纯净 Markdown 成稿正文（不含 `<phase-draft>` 协议标签）。
+  final String content;
+  final String rawSource;
+  final WritingBlockStatus status;
+  final String? partId;
+
+  @override
+  String get type => 'writingBlock';
+
+  WritingBlockPart copyWith({
+    String? title,
+    String? kind,
+    int? revision,
+    int? baseRevision,
+    String? content,
+    String? rawSource,
+    WritingBlockStatus? status,
+  }) => WritingBlockPart(
+    draftId: draftId,
+    blockId: blockId,
+    title: title ?? this.title,
+    kind: kind ?? this.kind,
+    revision: revision ?? this.revision,
+    baseRevision: baseRevision ?? this.baseRevision,
+    content: content ?? this.content,
+    rawSource: rawSource ?? this.rawSource,
+    status: status ?? this.status,
+    partId: partId,
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    if (partId != null) 'partId': partId,
+    'draftId': draftId,
+    'blockId': blockId,
+    if (title.isNotEmpty) 'title': title,
+    'kind': kind,
+    'revision': revision,
+    if (baseRevision != null) 'baseRevision': baseRevision,
+    'content': content,
+    'rawSource': rawSource,
+    'status': status.name,
+  };
+
+  factory WritingBlockPart.fromJson(Map<String, dynamic> json) =>
+      WritingBlockPart(
+        partId: json['partId'] as String?,
+        draftId: json['draftId'] as String? ?? 'draft',
+        blockId:
+            json['blockId'] as String? ?? (json['partId'] as String? ?? ''),
+        title: json['title'] as String? ?? '',
+        kind: json['kind'] as String? ?? 'doc',
+        revision: (json['revision'] as num?)?.toInt() ?? 1,
+        baseRevision: (json['baseRevision'] as num?)?.toInt(),
+        content: json['content'] as String? ?? '',
+        rawSource: json['rawSource'] as String? ?? '',
+        status: WritingBlockStatus.values.firstWhere(
+          (s) => s.name == json['status'],
+          orElse: () => WritingBlockStatus.ready,
+        ),
+      );
 }
 
 /// 解码消息的 parts_json 列。
@@ -557,6 +674,7 @@ MessagePart _partFromJson(Map<String, dynamic> json) {
     'toolResult' => ToolResultPart.fromJson(json),
     'incompleteToolCall' => IncompleteToolCallPart.fromJson(json),
     'generatedUi' => GeneratedUiPart.fromJson(json),
+    'writingBlock' => WritingBlockPart.fromJson(json),
     'uiEvent' => UiEventPart.fromJson(json),
     'provider' => ProviderPart.fromJson(json),
     final unknown => throw FormatException('未定义的内容块类型：$unknown'),

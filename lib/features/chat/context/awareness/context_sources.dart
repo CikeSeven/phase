@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import '../../../../data/datasources/local/app_database.dart';
+import '../../../../data/datasources/local/memory_search_fts.dart';
 import '../../../../data/models/assistant.dart';
+import '../../../../data/models/conversation_mode.dart';
 import '../../../../data/models/memory_entry.dart';
 import '../../../../data/models/personalization.dart';
 import '../../../../data/repositories/conversation_repository.dart';
@@ -10,63 +12,30 @@ import '../../../../data/repositories/memory_governance.dart';
 import '../../../../data/repositories/memory_repository.dart';
 import '../../../../data/repositories/project_repository.dart';
 import '../context_builder.dart';
+import '../prompt_assembly.dart';
 import 'context_awareness_models.dart';
 import 'ui_perception_port.dart';
 
-/// 构造稳定系统前缀（助手身份/人格/角色 + 高级 systemPrompt + 全局显式指令与风格偏好）。
+/// 构造稳定系统前缀（共享对话规范 + 当前模式文案 + 助手身份/人格/提示词 + 全局显式指令与风格偏好）。
 ///
 /// 职责边界：
-/// - 将「显式配置指令」保留在稳定前缀以利于协议缓存，不混入动态检索到的参考资料；
-/// - 切换底层模型时助手身份与人格保持不变；助手设置 `styleOverride` 时覆盖全局交流风格；
+/// - 统一委托给 [PromptAssembler.assemble]，确保预览、发送与调试口径一致；
+/// - 切换底层模型时助手身份与人格保持不变；助手设置 `styleOverride` 时仅覆盖全局交流风格；
 /// - 临时会话或关闭个性化时自动剥离全局用户指令与全局风格偏好。
 String buildStablePersonalizationPrefix({
   required Assistant? assistant,
   required GlobalPersonalizationSettings globalSettings,
   required EffectiveContextPolicy policy,
+  ConversationMode conversationMode = ConversationMode.agent,
   String fallbackSystemPrompt = '',
 }) {
-  final sections = <String>[];
-
-  // 1. 助手身份、人格与角色（始终保持连续，不因切换模型丢失）。
-  final assistantLines = <String>[];
-  final identity = assistant?.identity.trim() ?? '';
-  final persona = assistant?.persona.trim() ?? '';
-  final styleOverride = assistant?.styleOverride?.trim() ?? '';
-  final customSystem = (assistant?.systemPrompt ?? fallbackSystemPrompt).trim();
-
-  if (identity.isNotEmpty || persona.isNotEmpty || styleOverride.isNotEmpty) {
-    if (assistant != null && assistant.name.trim().isNotEmpty) {
-      assistantLines.add('助手名称：${assistant.name.trim()}');
-    }
-    if (identity.isNotEmpty) assistantLines.add('身份角色：$identity');
-    if (persona.isNotEmpty) assistantLines.add('人格特征：$persona');
-    if (styleOverride.isNotEmpty) assistantLines.add('交流风格：$styleOverride');
-    sections.add(assistantLines.join('\n'));
-  }
-
-  if (customSystem.isNotEmpty) {
-    sections.add(customSystem);
-  } else if (sections.isEmpty) {
-    sections.add('相月（Phase）是一个多模型聊天与设备执行助手。回答保持简明扼要。');
-  }
-
-  // 2. 用户全局显式指令与普通交流偏好（明确分离，且受个性化/临时会话开关约束）。
-  if (policy.userInstructionsEnabled) {
-    final customInstructions = globalSettings.preferences.customInstructions
-        .trim();
-    if (customInstructions.isNotEmpty) {
-      sections.add('[用户自定义指令]\n$customInstructions');
-    }
-    if (styleOverride.isEmpty &&
-        globalSettings.preferences.hasStylePreference) {
-      final styleText = globalSettings.preferences.styleSummary();
-      if (styleText.isNotEmpty) {
-        sections.add('[用户交流风格偏好]\n$styleText');
-      }
-    }
-  }
-
-  return sections.join('\n\n');
+  return PromptAssembler.assemble(
+    conversationMode: conversationMode,
+    assistant: assistant,
+    globalSettings: globalSettings,
+    policy: policy,
+    fallbackSystemPrompt: fallbackSystemPrompt,
+  ).text;
 }
 
 /// 剥离先前由 [buildStablePersonalizationPrefix] 拼入的全局用户指令与风格段，避免收紧权限后残留在回退提示词中。
@@ -207,8 +176,10 @@ class LongTermMemorySource implements ContextSource {
           );
 
     final byId = <String, ContextCandidate>{};
+    final entryById = <String, MemoryEntry>{};
     for (final hit in hits) {
       final entry = hit.entry;
+      entryById[entry.id] = entry;
       final scopeLabel = switch (entry.scopeType) {
         MemoryScopeType.global => '全局',
         MemoryScopeType.assistant => '助手',
@@ -228,7 +199,7 @@ class LongTermMemorySource implements ContextSource {
             ? '中文全文索引命中'
             : (hit.semanticScore != null ? '语义混合检索命中' : '关键词与词元相关命中'),
         estimatedTokens: ContextBudget.estimateText(line),
-        priority: entry.pinned ? 85 : (entry.isUserConfirmed ? 60 : 40),
+        priority: _memoryPriority(entry),
       );
     }
 
@@ -242,6 +213,7 @@ class LongTermMemorySource implements ContextSource {
       );
       for (final entry in authorized) {
         if (!entry.pinned || byId.containsKey(entry.id)) continue;
+        entryById[entry.id] = entry;
         final scopeLabel = entry.scopeType.label;
         final line =
             '- [$scopeLabel·${entry.category.label}·置顶·v${entry.revision}] ${entry.content}';
@@ -255,12 +227,51 @@ class LongTermMemorySource implements ContextSource {
           version: 'm:${entry.id}:v${entry.revision}',
           selectionReason: '用户置顶记忆',
           estimatedTokens: ContextBudget.estimateText(line),
-          priority: 88,
+          priority: 95,
         );
       }
     }
 
+    // L3 冲突仲裁：同分类下用户明确维护的记忆优先于模型推断/自动整理条目，抑制被覆盖的推断项。
+    final explicitEntries = [
+      for (final entry in entryById.values)
+        if (_isExplicitlyMaintained(entry)) entry,
+    ];
+    if (explicitEntries.isNotEmpty) {
+      byId.removeWhere((id, _) {
+        final entry = entryById[id];
+        if (entry == null || !_isModelInferred(entry)) return false;
+        return explicitEntries.any(
+          (explicit) =>
+              explicit.id != entry.id &&
+              explicit.category == entry.category &&
+              lexicalSemanticSimilarity(explicit.content, entry.content) >=
+                  0.55,
+        );
+      });
+    }
+
     return byId.values.toList();
+  }
+
+  static bool _isExplicitlyMaintained(MemoryEntry entry) =>
+      entry.pinned ||
+      entry.sourceType == MemorySourceType.userExplicit ||
+      entry.sourceType == MemorySourceType.userEdited;
+
+  static bool _isModelInferred(MemoryEntry entry) =>
+      entry.sourceType == MemorySourceType.modelInferred ||
+      entry.sourceType == MemorySourceType.consolidated;
+
+  static int _memoryPriority(MemoryEntry entry) {
+    if (entry.pinned) return 95;
+    if (entry.sourceType == MemorySourceType.userExplicit ||
+        entry.sourceType == MemorySourceType.userEdited) {
+      return 80;
+    }
+    if (entry.isUserConfirmed) return 65;
+    if (_isModelInferred(entry)) return 30;
+    return 45;
   }
 }
 

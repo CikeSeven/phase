@@ -16,8 +16,10 @@ import '../../../data/repositories/model_request_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
+import 'context_budget_governance.dart';
 import 'context_builder.dart';
 import 'context_meter.dart';
+import 'prompt_assembly.dart';
 import 'summary_request.dart';
 
 /// 独立分派的摘要模型目标；为 null 时复用主对话模型与连接。
@@ -58,7 +60,11 @@ class CompactionCoordinator {
   final ModelRequestRepository requests;
   static const summarySystem =
       '将历史对话材料整理为结构化累计摘要，供后续继续任务。'
-      '固定段落：目标、约束与偏好、已完成、进行中、阻塞、关键决策、下一步。'
+      '固定段落：当前目标、当前对象与版本、已确认约束与最近修正、已完成与待办、已取消事项、状态不明的外部操作、阻塞与关键决策、下一步。'
+      '要求：若目标从旧目标替换为新目标，仅保留新目标为生效目标，旧目标归入已取消事项；'
+      '保留关键文件路径、草稿/文案块标识与版本引用；'
+      '已取消事项明确标注不因“继续”自动重启；'
+      '对中断、超时或结果未确认的外部操作归入“状态不明的外部操作”，标注继续前先查证，防重复提交；'
       '合并已有摘要与新增材料，保持内容精炼准确。';
 
   Future<ContextBuild> build({
@@ -79,6 +85,9 @@ class CompactionCoordinator {
     ContextPolicy policy = const ContextPolicy(),
     bool force = false,
     bool measureOnly = false,
+    bool allowInvalidBudget = false,
+    bool isTemporarySession = false,
+    AssembledSystemPrompt? assembledPrompt,
     SummaryModelTarget? summaryTarget,
     String? summaryUnavailableNotice,
     void Function(bool)? onSummarizing,
@@ -118,6 +127,7 @@ class CompactionCoordinator {
       windowSource: windowSource,
       catalogMaxOutputTokens: catalogMaxOutputTokens,
       policy: policy,
+      assembledPrompt: assembledPrompt,
     );
     void checkBudget() {
       if (measurement.inputBudget <= 0 ||
@@ -129,7 +139,9 @@ class CompactionCoordinator {
       }
     }
 
-    if (measurement.inputBudget <= 0 || measurement.outputReserveTokens <= 0) {
+    if (!allowInvalidBudget &&
+        (measurement.inputBudget <= 0 ||
+            measurement.outputReserveTokens <= 0)) {
       throw OperationFailure(
         '上下文预算配置不可用：窗口 ${measurement.windowTokens}，输出预留 '
         '${measurement.outputReserveTokens}，协议余量 ${measurement.marginTokens}。'
@@ -138,7 +150,53 @@ class CompactionCoordinator {
     }
     var applied = active;
     String? notice;
-    final before = plan.estimatedInputTokens;
+    var before = plan.estimatedInputTokens;
+    // 确定性阶梯裁剪为纯内存变换（零模型调用、零持久化副作用），只读预览与真实发送共用以保持计量一致；
+    // 裁剪后经协议重测若已回落到阈值以内，可避免无谓的摘要模型请求或无历史可摘要时的硬失败。
+    if (!cancellation.isCancelled &&
+        ((!force &&
+                measurement.estimatedInputTokens >
+                    measurement.inputBudget * policy.trigger) ||
+            measurement.estimatedInputTokens > measurement.inputBudget)) {
+      final fixedPrefixTokens =
+          measurement.systemTokens + measurement.toolTokens;
+      final trimTargetBudget = !force
+          ? (measurement.inputBudget * policy.trigger).floor()
+          : measurement.inputBudget;
+      final trimResult = ContextBudgetGovernance.applyOverflowTrimming(
+        messages: selected,
+        fixedPrefixTokens: fixedPrefixTokens,
+        inputBudget: trimTargetBudget,
+        protectedMessageIds: protectedIds,
+      );
+      final didTrim = trimResult.appliedActions.any(
+        (action) =>
+            action != ContextTrimAction.requiresCompaction &&
+            action != ContextTrimAction.rejected,
+      );
+      if (didTrim) {
+        final trimmedPlan = await planRequest(
+          profile,
+          request.copyWith(messages: trimResult.messages),
+        );
+        if (trimmedPlan.estimatedInputTokens < before) {
+          selected = trimResult.messages;
+          plan = trimmedPlan;
+          before = trimmedPlan.estimatedInputTokens;
+          measurement = await meter.measure(
+            conversationId: conversationId,
+            plan: plan,
+            generation: sourceGeneration,
+            requests: const [],
+            contextWindow: contextWindow,
+            windowSource: windowSource,
+            catalogMaxOutputTokens: catalogMaxOutputTokens,
+            policy: policy,
+            assembledPrompt: assembledPrompt,
+          );
+        }
+      }
+    }
     if (!measureOnly &&
         !cancellation.isCancelled &&
         (force ||
@@ -347,7 +405,9 @@ class CompactionCoordinator {
                 : ModelRequestPurpose.contextSummary,
             summaryId: candidate.id,
             summaryJobId: jobId,
-            contextSnapshot: summaryMeasurement.toSnapshot(),
+            contextSnapshot: isTemporarySession
+                ? const {}
+                : summaryMeasurement.toSnapshot(),
             createdAt: DateTime.now(),
           ),
         );
@@ -447,17 +507,47 @@ class CompactionCoordinator {
           notice = response.cancelled ? '已停止整理，原窗口保持不变' : '摘要生成未完成，原窗口保持不变';
           break;
         }
-        final proposed = builder.select(
+        var proposed = builder.select(
           messages: request.messages,
           summary: finished,
           summaries: previous,
           protectedIds: protectedIds,
           canReadHistory: canReadHistory,
         );
-        final nextPlan = await planRequest(
+        var nextPlan = await planRequest(
           profile,
           request.copyWith(messages: proposed),
         );
+        final postSummaryLimit = force
+            ? measurement.inputBudget
+            : (measurement.inputBudget * policy.trigger).floor();
+        // 当需要「摘要 + 确定性裁剪」组合才能装进窗口时，对摘要后保留的尾部应用相同的纯内存裁剪再评估收益与准入。
+        if (!cancellation.isCancelled &&
+            nextPlan.estimatedInputTokens > postSummaryLimit) {
+          final postTrim = ContextBudgetGovernance.applyOverflowTrimming(
+            messages: proposed,
+            fixedPrefixTokens:
+                measurement.systemTokens + measurement.toolTokens,
+            inputBudget: postSummaryLimit,
+            protectedMessageIds: protectedIds,
+          );
+          final didPostTrim = postTrim.appliedActions.any(
+            (action) =>
+                action != ContextTrimAction.requiresCompaction &&
+                action != ContextTrimAction.rejected,
+          );
+          if (didPostTrim) {
+            final trimmedNextPlan = await planRequest(
+              profile,
+              request.copyWith(messages: postTrim.messages),
+            );
+            if (trimmedNextPlan.estimatedInputTokens <
+                nextPlan.estimatedInputTokens) {
+              proposed = postTrim.messages;
+              nextPlan = trimmedNextPlan;
+            }
+          }
+        }
         final after = nextPlan.estimatedInputTokens;
         final gain = after < stageBefore;
         final fits =
@@ -578,6 +668,7 @@ class CompactionCoordinator {
                   {
                     'result': part.recordId ?? part.callId,
                     'status': part.status,
+                    'terminalCategory': toolResultTerminalCategory(part),
                     'isError': part.isError,
                     'contentPreview': String.fromCharCodes(
                       part.content.runes.take(1024),

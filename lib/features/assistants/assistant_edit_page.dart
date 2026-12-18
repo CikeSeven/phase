@@ -19,6 +19,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/icons/icons.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/behavior_template_config.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_selection.dart';
 import '../../../data/models/personalization.dart';
@@ -26,6 +27,7 @@ import '../../../data/repositories/assistant_repository.dart';
 import '../chat/chat_controller.dart';
 import '../mcp/assistant_mcp_section.dart';
 import '../skills/assistant_skills_section.dart';
+import 'assistant_behavior_templates_section.dart';
 import 'assistant_context_policy_section.dart';
 import 'assistant_model_sheet.dart';
 
@@ -66,6 +68,9 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
   bool _initialAutoConsolidationIsLegacyDefault = true;
   bool _initialGenerativeUiEnabled = true;
+  AssistantBehaviorTemplateConfig _initialBehaviorTemplateConfig =
+      AssistantBehaviorTemplateConfig.inherited;
+  bool _initialWritingBlockEnabled = true;
 
   ModelSelection? _defaultModel;
   Set<String> _mcpServerIds = {};
@@ -75,6 +80,9 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       AssistantContextPolicy.fromLegacyScope(MemoryScope.disabled);
   bool _autoConsolidationIsLegacyDefault = true;
   bool _generativeUiEnabled = true;
+  AssistantBehaviorTemplateConfig _behaviorTemplateConfig =
+      AssistantBehaviorTemplateConfig.inherited;
+  bool _writingBlockEnabled = true;
   bool _clearDefaultModel = false;
   bool _loading = true;
   bool _saving = false;
@@ -98,6 +106,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
     if (_memoryScope != _initialMemoryScope) count++;
     if (_contextPolicy != _initialContextPolicy) count++;
     if (_generativeUiEnabled != _initialGenerativeUiEnabled) count++;
+    if (_behaviorTemplateConfig != _initialBehaviorTemplateConfig) count++;
+    if (_writingBlockEnabled != _initialWritingBlockEnabled) count++;
     return count;
   }
 
@@ -160,6 +170,10 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
             assistant.contextPolicy == null &&
             assistant.memoryScope == MemoryScope.disabled;
         _initialGenerativeUiEnabled = assistant.generativeUiEnabled;
+        _initialBehaviorTemplateConfig =
+            assistant.behaviorTemplateConfig ??
+            AssistantBehaviorTemplateConfig.inherited;
+        _initialWritingBlockEnabled = assistant.writingBlockEnabled;
 
         _nameController.text = _initialName;
         _avatarController.text = _initialAvatar;
@@ -176,6 +190,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
         _autoConsolidationIsLegacyDefault =
             _initialAutoConsolidationIsLegacyDefault;
         _generativeUiEnabled = _initialGenerativeUiEnabled;
+        _behaviorTemplateConfig = _initialBehaviorTemplateConfig;
+        _writingBlockEnabled = _initialWritingBlockEnabled;
         _clearDefaultModel = false;
         _loading = false;
       });
@@ -205,6 +221,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
       _autoConsolidationIsLegacyDefault =
           _initialAutoConsolidationIsLegacyDefault;
       _generativeUiEnabled = _initialGenerativeUiEnabled;
+      _behaviorTemplateConfig = _initialBehaviorTemplateConfig;
+      _writingBlockEnabled = _initialWritingBlockEnabled;
       _clearDefaultModel = false;
     });
   }
@@ -288,6 +306,8 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           memoryScope: _memoryScope,
           contextPolicy: _contextPolicy,
           generativeUiEnabled: _generativeUiEnabled,
+          behaviorTemplateConfig: _behaviorTemplateConfig,
+          writingBlockEnabled: _writingBlockEnabled,
         );
       } else {
         await controller.updateAssistant(
@@ -308,6 +328,10 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
           memoryScope: _memoryScope,
           contextPolicy: _contextPolicy,
           generativeUiEnabled: _generativeUiEnabled,
+          behaviorTemplateConfig: _behaviorTemplateConfig,
+          clearBehaviorTemplateConfig:
+              !_behaviorTemplateConfig.hasAnyCustomization,
+          writingBlockEnabled: _writingBlockEnabled,
         );
       }
       if (!mounted) return;
@@ -585,6 +609,39 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                         ],
                       ),
                       const SizedBox(height: 20),
+                      AssistantBehaviorTemplatesSection(
+                        config: _behaviorTemplateConfig,
+                        draftAssistant: Assistant(
+                          id: widget.assistantId ?? 'draft',
+                          name: _nameController.text.trim().isEmpty
+                              ? defaultAssistantName
+                              : _nameController.text.trim(),
+                          avatar: _avatarController.text.trim().isEmpty
+                              ? null
+                              : _avatarController.text.trim(),
+                          bio: _bioController.text,
+                          identity: _identityController.text,
+                          persona: _personaController.text,
+                          styleOverride:
+                              _styleOverrideController.text.trim().isEmpty
+                              ? null
+                              : _styleOverrideController.text.trim(),
+                          systemPrompt: _promptController.text,
+                          memoryScope: _memoryScope,
+                          contextPolicy: _contextPolicy,
+                          generativeUiEnabled: _generativeUiEnabled,
+                          behaviorTemplateConfig:
+                              _behaviorTemplateConfig.hasAnyCustomization
+                              ? _behaviorTemplateConfig
+                              : null,
+                          writingBlockEnabled: _writingBlockEnabled,
+                          createdAt: DateTime.now(),
+                        ),
+                        enabled: !_saving,
+                        onChanged: (next) =>
+                            setState(() => _behaviorTemplateConfig = next),
+                      ),
+                      const SizedBox(height: 20),
                       AssistantContextPolicySection(
                         memoryScope: _memoryScope,
                         policy: _contextPolicy,
@@ -703,6 +760,31 @@ class _AssistantEditPageState extends ConsumerState<AssistantEditPage> {
                                 : () => setState(
                                     () => _generativeUiEnabled =
                                         !_generativeUiEnabled,
+                                  ),
+                          ),
+                          QiaoyueSettingsRow(
+                            icon: QiaoyueIcons.writingBlock,
+                            title: '可编辑文案块',
+                            subtitle: _writingBlockEnabled
+                                ? '起草独立成稿时提供原生可编辑块'
+                                : '已关闭',
+                            showChevron: false,
+                            trailing: AppElasticSwitch(
+                              key: const ValueKey(
+                                'assistant-writing-block-switch',
+                              ),
+                              value: _writingBlockEnabled,
+                              onChanged: _saving
+                                  ? null
+                                  : (v) => setState(
+                                      () => _writingBlockEnabled = v,
+                                    ),
+                            ),
+                            onTap: _saving
+                                ? null
+                                : () => setState(
+                                    () => _writingBlockEnabled =
+                                        !_writingBlockEnabled,
                                   ),
                           ),
                         ],

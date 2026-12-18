@@ -92,6 +92,7 @@ class ToolCallDisplay {
       'read_skill' ||
       'manage_skill' ||
       'manage_mcp' ||
+      'tool_search' ||
       'mcp_search' ||
       'mcp_call' ||
       'mcp_resource' ||
@@ -269,6 +270,7 @@ class ToolCallDisplay {
             'read_ui_spec' ||
             'manage_skill' ||
             'manage_mcp' ||
+            'tool_search' ||
             'mcp_search' ||
             'mcp_call' ||
             'mcp_resource' ||

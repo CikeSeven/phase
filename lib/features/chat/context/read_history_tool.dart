@@ -175,6 +175,22 @@ class ReadHistoryTool extends Tool {
                   'form': form,
                   'rawSource': rawSource,
                 },
+              WritingBlockPart(
+                :final draftId,
+                :final blockId,
+                :final revision,
+                :final title,
+                :final kind,
+                :final content,
+              ) =>
+                {
+                  'writingBlock': draftId,
+                  'sourceRef': blockId,
+                  'revision': revision,
+                  if (title.isNotEmpty) 'title': title,
+                  'kind': kind,
+                  'content': content,
+                },
               UiEventPart(
                 :final kind,
                 :final uiId,
@@ -192,24 +208,30 @@ class ReadHistoryTool extends Tool {
         ],
       };
     } else {
-      // 优先检查是否为当前分支中生成式 UI 块的 sourceRef（blockId）
+      // 优先检查是否为当前分支中生成式 UI 块或文案块的 sourceRef（blockId）
       GeneratedUiPart? matchedUi;
-      String? matchedUiMsgId;
+      WritingBlockPart? matchedDraft;
+      String? matchedMsgId;
       for (final m in branch) {
         for (final p in m.parts) {
           if (p is GeneratedUiPart && p.blockId == sourceId) {
             matchedUi = p;
-            matchedUiMsgId = m.id;
+            matchedMsgId = m.id;
+            break;
+          }
+          if (p is WritingBlockPart && p.blockId == sourceId) {
+            matchedDraft = p;
+            matchedMsgId = m.id;
             break;
           }
         }
-        if (matchedUi != null) break;
+        if (matchedUi != null || matchedDraft != null) break;
       }
 
       if (matchedUi != null) {
         evidence = {
           'type': 'generated_ui',
-          'messageId': matchedUiMsgId,
+          'messageId': matchedMsgId,
           'uiId': matchedUi.uiId,
           'blockId': matchedUi.blockId,
           'revision': matchedUi.revision,
@@ -217,6 +239,18 @@ class ReadHistoryTool extends Tool {
           if (matchedUi.title != null) 'title': matchedUi.title,
           'status': matchedUi.status.name,
           'rawSource': matchedUi.rawSource,
+        };
+      } else if (matchedDraft != null) {
+        evidence = {
+          'type': 'writing_block',
+          'messageId': matchedMsgId,
+          'draftId': matchedDraft.draftId,
+          'blockId': matchedDraft.blockId,
+          'revision': matchedDraft.revision,
+          if (matchedDraft.title.isNotEmpty) 'title': matchedDraft.title,
+          'kind': matchedDraft.kind,
+          'status': matchedDraft.status.name,
+          'content': matchedDraft.content,
         };
       } else {
         // 先验证当前分支的引用，再查记录；不能凭任意 ID 读取其他会话。

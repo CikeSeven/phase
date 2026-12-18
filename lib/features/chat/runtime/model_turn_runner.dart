@@ -29,11 +29,12 @@ import '../../../providers/ai_provider.dart';
 import '../../../providers/openai_responses/cache_diagnostics.dart';
 import '../../../providers/dio_failure_mapper.dart';
 import '../../../providers/provider_factory.dart';
+import '../../../providers/request_dispatch_observer.dart';
 import '../../../providers/tool_result_images.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
 import '../../execution/task_activity.dart';
-import '../../generative_ui/engine/ui_parser.dart';
+import '../../writing_block/writing_block_parser.dart';
 import '../../tools/agent_loop.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_presentation.dart';
@@ -42,7 +43,10 @@ import '../chat_operation.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_builder.dart';
 import '../context/context_configuration.dart';
+import '../context/context_budget_governance.dart';
 import '../context/context_meter.dart';
+import '../context/request_debug_snapshot.dart';
+import '../context/run_dynamic_context_session.dart';
 import '../model_retry.dart';
 import '../streaming_tool_argument_scanner.dart';
 import '../streaming_tool_call.dart';
@@ -66,6 +70,8 @@ class ModelTurnRunnerFactory {
     required this.retryPolicy,
     required this.contexts,
     this.credentials,
+    this.onRequestDispatched,
+    this.onRequestUsageRecorded,
   });
   final ConversationRepository conversations;
   final AgentRunRepository runs;
@@ -75,6 +81,23 @@ class ModelTurnRunnerFactory {
   final AiProvider Function(ProviderProfile, String) buildProvider;
   final ModelRetryPolicy retryPolicy;
   final ChatContextCoordinator contexts;
+  final DispatchedRequestMetadataView? Function({
+    required String requestId,
+    required String conversationId,
+    required String modelId,
+    required bool isTemporarySession,
+    required DispatchedRequestEvent event,
+    required ContextTokenBreakdown breakdown,
+    Set<String> secretHeaderNames,
+    Iterable<String> extraSecrets,
+  })?
+  onRequestDispatched;
+  final void Function({
+    required String conversationId,
+    required String requestId,
+    required TokenUsage usage,
+  })?
+  onRequestUsageRecorded;
 
   ModelTurnRunner create({
     required AgentRun run,
@@ -84,6 +107,7 @@ class ModelTurnRunnerFactory {
     required ChatRunObserver observe,
     required ExecutionController execution,
     bool Function()? hasPendingSteering,
+    RunDynamicContextSession? dynamicSession,
   }) => ModelTurnRunner(
     run: run,
     selection: selection,
@@ -92,6 +116,7 @@ class ModelTurnRunnerFactory {
     observe: observe,
     execution: execution,
     hasPendingSteering: hasPendingSteering,
+    dynamicSession: dynamicSession,
     conversations: conversations,
     runs: runs,
     requests: requests,
@@ -100,6 +125,8 @@ class ModelTurnRunnerFactory {
     buildProvider: buildProvider,
     retryPolicy: retryPolicy,
     contexts: contexts,
+    onRequestDispatched: onRequestDispatched,
+    onRequestUsageRecorded: onRequestUsageRecorded,
   );
 }
 
@@ -113,6 +140,7 @@ class ModelTurnRunner {
     required this._observe,
     required this._execution,
     this._hasPendingSteering,
+    this._dynamicSession,
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
@@ -121,6 +149,8 @@ class ModelTurnRunner {
     required this._buildProvider,
     required this._retryPolicy,
     required this._contexts,
+    this._onRequestDispatched,
+    this._onRequestUsageRecorded,
   }) : _repository = conversations,
        _credentials = credentials ?? ProviderCredentialResolver(keys) {
     unawaited(
@@ -141,6 +171,7 @@ class ModelTurnRunner {
   final ChatRunObserver _observe;
   final ExecutionController _execution;
   final bool Function()? _hasPendingSteering;
+  final RunDynamicContextSession? _dynamicSession;
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
@@ -148,6 +179,23 @@ class ModelTurnRunner {
   final AiProvider Function(ProviderProfile, String) _buildProvider;
   final ModelRetryPolicy _retryPolicy;
   final ChatContextCoordinator _contexts;
+  final DispatchedRequestMetadataView? Function({
+    required String requestId,
+    required String conversationId,
+    required String modelId,
+    required bool isTemporarySession,
+    required DispatchedRequestEvent event,
+    required ContextTokenBreakdown breakdown,
+    Set<String> secretHeaderNames,
+    Iterable<String> extraSecrets,
+  })?
+  _onRequestDispatched;
+  final void Function({
+    required String conversationId,
+    required String requestId,
+    required TokenUsage usage,
+  })?
+  _onRequestUsageRecorded;
   // 落库降频至 500ms（终态立即落盘），降低流式期 SQLite 加密序列化写入压力；
   // 界面发布对齐 Rust 16ms 帧合批，悬浮窗活动状态按 120ms 节流推送。
   static const _flushInterval = Duration(milliseconds: 500);
@@ -174,6 +222,10 @@ class ModelTurnRunner {
   List<MessagePart> _turnParts = const [];
   TokenUsage? _turnUsage;
   String? _requestId;
+  ContextMeasurement? _currentInputMeasurement;
+  ProviderRuntimeCredentials? _currentCredentials;
+  bool _currentIsTemporarySession = false;
+  Map<String, dynamic> _currentContextSnapshot = const {};
   int _usageRevision = 0;
   String? _responseModelId;
   int? _turnThinkingDurationMs;
@@ -192,6 +244,15 @@ class ModelTurnRunner {
       isCancelled || _stoppedManually || _steerInterrupted;
   RunCancellation get _activeCancellation => _turnCancellation ?? _cancellation;
   String? get tailId => _turnTailId;
+
+  /// 最近一次上下文测算估算出的剩余可用上下文空间（字节，供工具目录大 Schema 降级判定）。
+  int? get lastRemainingContextBudgetBytes {
+    final m = _currentInputMeasurement;
+    if (m == null) return null;
+    final remainingTokens = m.inputBudget - m.estimatedInputTokens;
+    if (remainingTokens <= 0) return 0;
+    return remainingTokens * 3;
+  }
 
   Future<ModelTurnResult> runTurn({
     required int logicalTurn,
@@ -274,6 +335,7 @@ class ModelTurnRunner {
     attachments: _attachments,
     cancellation: _activeCancellation,
     force: force,
+    dynamicSession: _dynamicSession,
     onSummarizing: (value) =>
         _observe(ChatSummarizingChanged(_run.id, _run.conversationId, value)),
   );
@@ -327,6 +389,18 @@ class ModelTurnRunner {
     _requestId = generateId();
     _usageRevision = 0;
     _responseModelId = null;
+    final isTemporarySession =
+        personalizationSnapshot?['isTemporarySession'] == true;
+    final initialContextSnapshot = isTemporarySession
+        ? const <String, dynamic>{}
+        : <String, dynamic>{
+            ...?inputMeasurement?.toSnapshot(),
+            'personalization': ?personalizationSnapshot,
+          };
+    _currentInputMeasurement = inputMeasurement;
+    _currentCredentials = credentials;
+    _currentIsTemporarySession = isTemporarySession;
+    _currentContextSnapshot = initialContextSnapshot;
     await _requests.prepare(
       ModelRequestRecord(
         id: _requestId!,
@@ -338,10 +412,7 @@ class ModelTurnRunner {
         protocol: run.configuration.connection.protocol,
         requestedModelId: selection.model,
         assistantMessageId: assistantMessage.id,
-        contextSnapshot: {
-          ...?inputMeasurement?.toSnapshot(),
-          'personalization': ?personalizationSnapshot,
-        },
+        contextSnapshot: initialContextSnapshot,
         createdAt: DateTime.now(),
       ),
     );
@@ -488,6 +559,7 @@ class ModelTurnRunner {
             ToolResultPart() ||
             IncompleteToolCallPart() ||
             GeneratedUiPart() ||
+            WritingBlockPart() ||
             UiEventPart() => true,
             ProviderPart() || RuntimeContextPart() => false,
           },
@@ -598,7 +670,7 @@ class ModelTurnRunner {
           ),
       ];
       var callIndex = 0;
-      _turnParts = _expandUiParts(
+      final expandedTurnParts = _expandUiParts(
         [
           for (final part in _liveParts)
             if (part.kind == PartKind.toolCall)
@@ -614,6 +686,21 @@ class ModelTurnRunner {
         isStreaming: false,
         incompleteStatus: GeneratedUiStatus.incomplete,
       );
+      // 工具子轮内的自然语言段自动标为中间进度（TextPartKind.progress），与最终收口回答清晰分层。
+      _turnParts = toolCalls.isEmpty
+          ? expandedTurnParts
+          : [
+              for (final part in expandedTurnParts)
+                if (part is TextPart)
+                  TextPart(
+                    text: part.text,
+                    partId: part.partId,
+                    providerData: part.providerData,
+                    kind: TextPartKind.progress,
+                  )
+                else
+                  part,
+            ];
       await _settleAttempt(ModelRequestStatus.completed, () async {
         await repository.completeToolTurn(
           messageId: assistantMessage.id,
@@ -687,6 +774,13 @@ class ModelTurnRunner {
           (status == ModelRequestStatus.failed ? _turnFailure?.name : null),
       persistResult: persist,
     );
+    if (_turnUsage != null && _requestId != null) {
+      _onRequestUsageRecorded?.call(
+        conversationId: _run.conversationId,
+        requestId: _requestId!,
+        usage: _turnUsage!,
+      );
+    }
     _turnTailId = tailId ?? _turnTailId;
     await _contexts.refreshForRun(
       run: _run,
@@ -778,23 +872,24 @@ class ModelTurnRunner {
           steered: true,
         );
       }
-      var request =
-          context.preparedRequest ??
-          ChatRequest(
-            cacheScope: 'chat:${_run.conversationId}',
-            modelId: selection.model,
-            systemPrompt: systemPrompt,
-            messages: context.messages,
-            tools: tools,
-            // 模型不支持推理时不下发任何推理字段。
-            reasoningEffort: selection.supportsReasoning
-                ? selection.effort
-                : ReasoningEffort.off,
-            temperature: modelConfig?.temperature,
-            topP: modelConfig?.topP,
-            maxOutputTokens: modelConfig?.maxOutputTokens,
-            extraBody: modelConfig?.extraBody,
-          );
+      var request = _withDispatchObserver(
+        context.preparedRequest ??
+            ChatRequest(
+              cacheScope: 'chat:${_run.conversationId}',
+              modelId: selection.model,
+              systemPrompt: systemPrompt,
+              messages: context.messages,
+              tools: tools,
+              // 模型不支持推理时不下发任何推理字段。
+              reasoningEffort: selection.supportsReasoning
+                  ? selection.effort
+                  : ReasoningEffort.off,
+              temperature: modelConfig?.temperature,
+              topP: modelConfig?.topP,
+              maxOutputTokens: modelConfig?.maxOutputTokens,
+              extraBody: modelConfig?.extraBody,
+            ),
+      );
 
       final policy = _retryPolicy;
       var activeMessages = messages;
@@ -850,7 +945,7 @@ class ModelTurnRunner {
               steered: true,
             );
           }
-          request = context.preparedRequest!;
+          request = _withDispatchObserver(context.preparedRequest!);
           _observe(
             ChatRetryChanged(
               _run.id,
@@ -894,7 +989,7 @@ class ModelTurnRunner {
             }
             return turn;
           }
-          request = context.preparedRequest!;
+          request = _withDispatchObserver(context.preparedRequest!);
           _observe(
             ChatRetryChanged(
               _run.id,
@@ -1048,6 +1143,47 @@ class ModelTurnRunner {
   }
 
   /// 订阅一次请求的事件流，直到结束、出错或被停止。
+  /// 在请求构建时单次绑定发包观测器，保证同一轮重试复用同一个 [ChatRequest] 实例。
+  ChatRequest _withDispatchObserver(ChatRequest request) {
+    final onDispatched = _onRequestDispatched;
+    if (onDispatched == null) return request;
+    return request.copyWith(
+      onDispatch: (event) {
+        final reqId = _requestId;
+        if (reqId == null) return;
+        final breakdown =
+            _currentInputMeasurement?.breakdown ??
+            ContextBudgetGovernance.analyze(
+              request: request,
+              outputReserveTokens:
+                  _currentInputMeasurement?.outputReserveTokens ?? 4096,
+              marginTokens: _currentInputMeasurement?.marginTokens ?? 1024,
+            );
+        final creds = _currentCredentials;
+        final meta = onDispatched(
+          requestId: reqId,
+          conversationId: _run.conversationId,
+          modelId: _selection.model,
+          isTemporarySession: _currentIsTemporarySession,
+          event: event,
+          breakdown: breakdown,
+          secretHeaderNames: creds?.customHeaders.keys.toSet() ?? const {},
+          extraSecrets: creds?.redactionSecrets ?? const [],
+        );
+        if (meta != null && !_currentIsTemporarySession) {
+          unawaited(
+            _requests
+                .updateContextSnapshot(reqId, {
+                  ..._currentContextSnapshot,
+                  'dispatchedDebug': meta.toPersistedJson(),
+                })
+                .catchError((Object _) {}),
+          );
+        }
+      },
+    );
+  }
+
   Future<void> _consume(
     AiProvider provider,
     ChatRequest request, {
@@ -1512,11 +1648,15 @@ class ModelTurnRunner {
     required bool isStreaming,
     GeneratedUiStatus? incompleteStatus,
   }) {
-    if (!_run.configuration.generativeUiEnabled) return parts;
     final hasCandidate = parts.any(
       (p) => p is TextPart && p.text.contains('<'),
     );
     if (!hasCandidate) return parts;
+    final draftIncompleteStatus = switch (incompleteStatus) {
+      GeneratedUiStatus.cancelled => WritingBlockStatus.cancelled,
+      GeneratedUiStatus.incomplete => WritingBlockStatus.incomplete,
+      _ => null,
+    };
     final expanded = <MessagePart>[];
     for (var i = 0; i < parts.length; i++) {
       final part = parts[i];
@@ -1524,11 +1664,14 @@ class ModelTurnRunner {
         expanded.add(part);
         continue;
       }
-      final split = UiParser.splitContentParts(
+      final split = WritingBlockParser.splitAssistantParts(
         part.text,
         basePartId: '${messageId}_${part.partId ?? i}',
+        generativeUiEnabled: _run.configuration.generativeUiEnabled,
+        writingBlockEnabled: _run.configuration.writingBlockEnabled,
         isStreaming: isStreaming,
-        incompleteStatus: incompleteStatus,
+        uiIncompleteStatus: incompleteStatus,
+        draftIncompleteStatus: draftIncompleteStatus,
       );
       if (split.length == 1 && split.first is TextPart) {
         final only = split.first as TextPart;

@@ -7,6 +7,8 @@ import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/command_channel.dart';
+import '../../../data/models/command_task.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_catalog.dart';
@@ -16,6 +18,7 @@ import '../../../data/models/personalization.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/models/tool_discovery_strategy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
@@ -69,9 +72,11 @@ import '../../tasks/task_tools.dart';
 import '../../tools/ask_question_tool.dart';
 import '../../tools/search_tools.dart';
 import '../../tools/tool.dart';
+import '../../tools/tool_discovery_layers.dart';
 import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
+import '../../tools/tool_search_tool.dart';
 import '../../video_generation/video_generation_tool.dart';
 import '../../web_search/web_tools.dart';
 import '../../workspace/install_tool.dart';
@@ -86,6 +91,8 @@ import '../context/cross_conversation_tools.dart';
 import '../context/read_history_tool.dart';
 
 const _environmentTools = {'shell', 'install_packages', 'grep', 'find'};
+const _taskTools = {'task_list', 'task_output', 'task_stop'};
+const _visualImageTools = {'capture_screen', 'perform_gestures'};
 
 bool workspaceToolAvailable(String name, WorkspaceSnapshot? workspace) =>
     name == 'install_packages'
@@ -191,6 +198,9 @@ class ChatToolCatalog {
     required this.mcpServers,
     this.webSearch,
     this.permissionRules = const [],
+    this.effectiveStrategy = ToolDiscoveryStrategy.direct,
+    this.deferredTools = const {},
+    this.capabilityIndexPrompt,
   });
 
   final ToolRegistry registry;
@@ -200,14 +210,25 @@ class ChatToolCatalog {
   final List<McpServerProfile> mcpServers;
   final WebSearchSettings? webSearch;
   final List<ToolPermissionRule> permissionRules;
+  final ToolDiscoveryStrategy effectiveStrategy;
+  final Set<String> deferredTools;
+  final String? capabilityIndexPrompt;
 
-  List<ToolDefinition> get definitions => [
-    ...registry.definitionsFor(enabledTools, policies, includeDenied: true),
-    for (final snapshot in snapshots)
-      if (snapshot.source.kind == ToolSourceKind.mcp &&
-          enabledTools.contains(snapshot.name))
-        SnapshotToolDefinition(snapshot),
-  ]..sort((a, b) => a.name.compareTo(b.name));
+  /// 当前轮应直接写入 `ChatRequest.tools` 的工具名称集合。
+  Set<String> get exposedTools => deferredTools.isEmpty
+      ? enabledTools
+      : enabledTools.difference(deferredTools);
+
+  List<ToolDefinition> get definitions {
+    final exposed = exposedTools;
+    return [
+      ...registry.definitionsFor(exposed, policies, includeDenied: true),
+      for (final snapshot in snapshots)
+        if (snapshot.source.kind == ToolSourceKind.mcp &&
+            exposed.contains(snapshot.name))
+          SnapshotToolDefinition(snapshot),
+    ]..sort((a, b) => a.name.compareTo(b.name));
+  }
 }
 
 /// 配置与运行复用同一目录规则；执行资源仍按每次驱动独立创建。
@@ -290,6 +311,7 @@ class ChatToolRuntimeFactory {
     bool generativeUiEnabled = true,
     RequestMcpSecrets? requestMcpSecrets,
     void Function()? onExtensionsMutated,
+    void Function(MemoryMutationEvent event)? onMemoryMutated,
   }) async {
     final memoryAuth = MemoryToolAuth(
       assistants: assistants,
@@ -372,13 +394,19 @@ class ChatToolRuntimeFactory {
           effectivePolicy: effectivePolicy,
           sourceMessageId: inputMessageId,
           write: true,
+          onMutated: onMemoryMutated,
         ),
         UpdateMemoryTool(
           repository: memories,
           auth: memoryAuth,
           sourceMessageId: inputMessageId,
+          onMutated: onMemoryMutated,
         ),
-        DeleteMemoryTool(repository: memories, auth: memoryAuth),
+        DeleteMemoryTool(
+          repository: memories,
+          auth: memoryAuth,
+          onMutated: onMemoryMutated,
+        ),
       ],
     ];
   }
@@ -492,6 +520,7 @@ class ChatToolRuntimeFactory {
     required String inputMessageId,
     required MemoryScope memoryScope,
     required PermissionMode mode,
+    ConversationMode conversationMode = ConversationMode.agent,
     required bool supportsTools,
     required bool supportsImages,
     required Set<String> mcpServerIds,
@@ -502,6 +531,10 @@ class ChatToolRuntimeFactory {
     String? projectId,
     EffectiveContextPolicy? effectivePolicy,
     bool generativeUiEnabled = true,
+    int? contextWindow,
+    ToolDiscoveryStrategy? discoveryStrategyOverride,
+    ToolPromotionContext promotion = const ToolPromotionContext(),
+    bool allowTaskRecovery = true,
   }) async {
     final webSettings = supportsTools ? web?.read() : null;
     final generationTools = supportsTools
@@ -541,11 +574,131 @@ class ChatToolRuntimeFactory {
     final hasAnyMcpPrompts = activeMcpEntries.any(
       (entry) => entry.capabilities.prompts || entry.prompts.isNotEmpty,
     );
-    final useProxy = shouldUseMcpProxy(
-      settings.readMcpToolExposureMode(),
-      activeMcpEntries,
+    final allDirectMcpSnapshots = _dedupDirectMcpSnapshots(activeMcpEntries);
+    final activeMcpToolCount = activeMcpEntries.fold<int>(
+      0,
+      (sum, entry) => sum + entry.tools.length,
     );
-    final proxyPreviewRuntime = useProxy
+
+    final baseCatalogTools = <Tool>[
+      if (supportsTools)
+        ...await _agentTools(
+          assistantId: assistantId,
+          scope: memoryScope,
+          inputMessageId: inputMessageId,
+          conversationId: conversationId,
+          projectId: projectId,
+          effectivePolicy: effectivePolicy,
+          generativeUiEnabled: generativeUiEnabled,
+        ),
+      if (supportsTools) ..._channelTools(channels, workspace: workspace),
+      ...generationTools,
+      if (webSettings != null) ...buildWebTools(web!, webSettings),
+      for (final tool in builtIns.tools)
+        if (tool is ShellTool)
+          ShellTool(workspace: workspace)
+        else if (tool is WorkspaceSearchTool)
+          WorkspaceSearchTool(findFiles: tool.findFiles, workspace: workspace)
+        else
+          tool,
+      ?skill,
+      if (hasAnyMcpResources) McpResourceTool(null),
+      if (hasAnyMcpPrompts) McpPromptTool(null),
+    ];
+    var hasActiveConversationTasks = false;
+    final taskController = tasks?.call();
+    if (taskController != null && conversationId != null) {
+      final List<CommandTask> knownTasks;
+      if (allowTaskRecovery) {
+        await taskController.initialize();
+        knownTasks = taskController.tasks;
+      } else {
+        knownTasks = await taskController.peekTasksReadOnly();
+      }
+      hasActiveConversationTasks = knownTasks.any(
+        (task) =>
+            task.conversationId == conversationId &&
+            (task.status.active ||
+                task.completionDelivery == TaskCompletionDelivery.pending),
+      );
+    }
+    bool shouldExcludeTool(String name) =>
+        (_environmentTools.contains(name) &&
+            !workspaceToolAvailable(name, workspace)) ||
+        (_taskTools.contains(name) &&
+            workspace?.executable != true &&
+            !hasActiveConversationTasks) ||
+        (!supportsImages &&
+            (_visualImageTools.contains(name) ||
+                virtualDisplayTools.contains(name)));
+
+    final preEnabled = supportsTools
+        ? {
+            for (final tool in baseCatalogTools) tool.name,
+            for (final snapshot in allDirectMcpSnapshots) snapshot.name,
+          }
+        : <String>{};
+    preEnabled.removeWhere(shouldExcludeTool);
+    final delegateTool =
+        _includeExtensionManagement &&
+            supportsTools &&
+            requests != null &&
+            profiles != null &&
+            keys != null &&
+            buildProvider != null
+        ? DelegateTaskTool(runner: null, parentEnabledTools: preEnabled)
+        : null;
+
+    final candidateBuiltIns = <Tool>[
+      for (final tool in [...baseCatalogTools, ?delegateTool])
+        if (supportsTools && !shouldExcludeTool(tool.name)) tool,
+    ];
+    final totalFullSchemaBytes = supportsTools
+        ? ToolDiscoveryLayers.estimateDefinitionsSchemaBytes([
+            for (final tool in candidateBuiltIns) tool.snapshot,
+            ...allDirectMcpSnapshots,
+          ])
+        : 0;
+    final configuredStrategy =
+        discoveryStrategyOverride ?? settings.readToolDiscoveryStrategy();
+    final effectiveStrategy = supportsTools
+        ? ToolDiscoveryLayers.resolveEffectiveStrategy(
+            configured: configuredStrategy,
+            contextWindowTokens: contextWindow,
+            totalToolCount: candidateBuiltIns.length + activeMcpToolCount,
+            totalSchemaBytes: totalFullSchemaBytes,
+            activeMcpToolCount: activeMcpToolCount,
+          )
+        : ToolDiscoveryStrategy.direct;
+    final useHybrid =
+        supportsTools && effectiveStrategy == ToolDiscoveryStrategy.hybrid;
+    final useMcpProxy =
+        supportsTools &&
+        activeMcpToolCount > 0 &&
+        switch (configuredStrategy) {
+          ToolDiscoveryStrategy.direct => false,
+          ToolDiscoveryStrategy.mcpProxyOnly ||
+          ToolDiscoveryStrategy.hybrid => true,
+          ToolDiscoveryStrategy.auto =>
+            activeMcpToolCount > mcpAutoProxyThreshold,
+        };
+    final effectivePromotion = ToolPromotionContext(
+      hasActiveOrPendingTasks:
+          promotion.hasActiveOrPendingTasks || hasActiveConversationTasks,
+      hasActiveBrowserSession: promotion.hasActiveBrowserSession,
+      hasActiveVirtualDisplay: promotion.hasActiveVirtualDisplay,
+      memoryManagementCue: promotion.memoryManagementCue,
+    );
+    final partition = ToolDiscoveryLayers.partitionBuiltIns(
+      authorizedBuiltInNames: {for (final tool in candidateBuiltIns) tool.name},
+      conversationMode: conversationMode,
+      effectiveStrategy: effectiveStrategy,
+      promotion: effectivePromotion,
+    );
+    final needsUnifiedSearch =
+        useHybrid && (partition.deferredNames.isNotEmpty || useMcpProxy);
+
+    final proxyPreviewRuntime = useMcpProxy
         ? McpRunRuntime(
             run: AgentRun(
               id: 'preview',
@@ -573,77 +726,48 @@ class ChatToolRuntimeFactory {
             initialEntries: activeMcpEntries,
           )
         : null;
-    final directMcpSnapshots = useProxy
+    final directMcpSnapshots = useMcpProxy
         ? const <ToolSnapshot>[]
-        : _dedupDirectMcpSnapshots(activeMcpEntries);
-    final baseCatalogTools = <Tool>[
-      if (supportsTools)
-        ...await _agentTools(
-          assistantId: assistantId,
-          scope: memoryScope,
-          inputMessageId: inputMessageId,
-          conversationId: conversationId,
-          projectId: projectId,
-          effectivePolicy: effectivePolicy,
-          generativeUiEnabled: generativeUiEnabled,
+        : allDirectMcpSnapshots;
+    final discoveryTools = <Tool>[
+      if (needsUnifiedSearch)
+        ToolSearchTool(
+          loadAuthorizedBuiltIns: () => [
+            for (final tool in candidateBuiltIns)
+              if (partition.allDeferredEligibleNames.contains(tool.name)) tool,
+          ],
+          loadExposedBuiltInNames: () => partition.exposedNames,
+          loadMcpRuntime: () => proxyPreviewRuntime,
+          isMcpProxied: () => useMcpProxy,
         ),
-      if (supportsTools) ..._channelTools(channels, workspace: workspace),
-      ...generationTools,
-      if (webSettings != null) ...buildWebTools(web!, webSettings),
-      for (final tool in builtIns.tools)
-        if (tool is ShellTool)
-          ShellTool(workspace: workspace)
-        else if (tool is WorkspaceSearchTool)
-          WorkspaceSearchTool(findFiles: tool.findFiles, workspace: workspace)
-        else
-          tool,
-      ?skill,
-      if (proxyPreviewRuntime != null) ...[
+      if (proxyPreviewRuntime != null && !needsUnifiedSearch)
         McpSearchTool(proxyPreviewRuntime),
-        McpCallTool(proxyPreviewRuntime),
-      ],
-      if (hasAnyMcpResources) McpResourceTool(null),
-      if (hasAnyMcpPrompts) McpPromptTool(null),
+      if (proxyPreviewRuntime != null) McpCallTool(proxyPreviewRuntime),
     ];
-    final preEnabled = supportsTools
-        ? {
-            for (final tool in baseCatalogTools) tool.name,
-            for (final snapshot in directMcpSnapshots) snapshot.name,
-          }
-        : <String>{};
-    preEnabled.removeWhere(
-      (name) =>
-          (_environmentTools.contains(name) &&
-              !workspaceToolAvailable(name, workspace)) ||
-          (!supportsImages &&
-              (name == 'capture_screen' || virtualDisplayTools.contains(name))),
-    );
-    final delegateTool =
-        _includeExtensionManagement &&
-            supportsTools &&
-            requests != null &&
-            profiles != null &&
-            keys != null &&
-            buildProvider != null
-        ? DelegateTaskTool(runner: null, parentEnabledTools: preEnabled)
-        : null;
-    final registry = ToolRegistry([...baseCatalogTools, ?delegateTool]);
+
+    final registry = ToolRegistry([
+      ...baseCatalogTools,
+      ?delegateTool,
+      ...discoveryTools,
+    ]);
     final enabled = supportsTools
         ? {for (final tool in registry.tools) tool.name}
         : <String>{};
-    enabled.removeWhere(
-      (name) =>
-          (_environmentTools.contains(name) &&
-              !workspaceToolAvailable(name, workspace)) ||
-          (!supportsImages &&
-              (name == 'capture_screen' || virtualDisplayTools.contains(name))),
-    );
+    enabled.removeWhere(shouldExcludeTool);
     final snapshots = <ToolSnapshot>[
       for (final tool in registry.tools)
         if (enabled.contains(tool.name)) tool.snapshot,
       ...directMcpSnapshots,
     ];
     final fixedEnabled = {for (final snapshot in snapshots) snapshot.name};
+    final capabilityIndexPrompt = supportsTools
+        ? ToolDiscoveryLayers.buildCompactCapabilityIndex(
+            deferredBuiltInNames: partition.deferredNames,
+            activeMcpEntries: activeMcpEntries,
+            usesUnifiedToolSearch: needsUnifiedSearch,
+            usesMcpProxy: useMcpProxy,
+          )
+        : null;
     return ChatToolCatalog(
       permissionRules: settings.readToolPermissionRules(),
       webSearch: webSettings,
@@ -660,6 +784,9 @@ class ChatToolRuntimeFactory {
             }
           : const {},
       mcpServers: [for (final entry in activeMcpEntries) entry.profile],
+      effectiveStrategy: effectiveStrategy,
+      deferredTools: partition.deferredNames,
+      capabilityIndexPrompt: capabilityIndexPrompt,
     );
   }
 
@@ -677,6 +804,7 @@ class ChatToolRuntimeFactory {
     FutureOr<PermissionMode> Function()? currentPermissionMode,
     void Function(Tool tool, Map<String, dynamic> arguments, String toolCallId)?
     onToolExecuting,
+    void Function(MemoryMutationEvent event)? onMemoryMutated,
     bool manageRunLifecycle = true,
   }) async {
     final config = run.configuration;
@@ -692,9 +820,12 @@ class ChatToolRuntimeFactory {
       generationRevisions.keys.toSet(),
     );
 
-    final useProxyInitially = config.enabledTools.contains(
-      McpSearchTool.toolName,
+    final usesUnifiedSearchInitially = config.enabledTools.contains(
+      ToolSearchTool.toolName,
     );
+    final useProxyInitially =
+        config.enabledTools.contains(McpSearchTool.toolName) ||
+        config.enabledTools.contains(McpCallTool.toolName);
     McpRunRuntime? mcp;
     if (config.mcpServers.isNotEmpty) {
       final mcpRepo = await loadMcpServers();
@@ -768,7 +899,10 @@ class ChatToolRuntimeFactory {
       return live;
     }
 
-    Future<ToolPolicy> resolveCurrentPolicy(Tool tool) async {
+    Future<ToolPolicy> resolveCurrentPolicy(
+      Tool tool,
+      Map<String, dynamic> arguments,
+    ) async {
       if (tool is WebSearchTool &&
               !tool.repository.allowed(tool.settings, fetch: false) ||
           tool is WebFetchTool &&
@@ -795,6 +929,15 @@ class ChatToolRuntimeFactory {
       if (tool is ReadConversationTool &&
           await tool.currentPolicy() == ToolPolicy.deny) {
         return ToolPolicy.deny;
+      }
+      if (tool is McpCallTool) {
+        final activeMcp = runtime.mcp;
+        if (activeMcp == null) return ToolPolicy.deny;
+        final resolved = tool.resolveTarget(arguments);
+        if (resolved == null) return ToolPolicy.allow;
+        final (_, snapshot) = resolved;
+        await activeMcp.checkAvailable(snapshot);
+        return activeMcp.currentPolicy(snapshot);
       }
       if (tool.source.kind != ToolSourceKind.mcp) {
         return ToolPolicy.allow;
@@ -847,6 +990,7 @@ class ChatToolRuntimeFactory {
           generativeUiEnabled: config.generativeUiEnabled,
           requestMcpSecrets: requestMcpSecrets,
           onExtensionsMutated: markDirty,
+          onMemoryMutated: onMemoryMutated,
         ),
       if (subagentRunner != null)
         DelegateTaskTool(
@@ -898,10 +1042,33 @@ class ChatToolRuntimeFactory {
         ),
     ];
 
+    final toolSearchTool = usesUnifiedSearchInitially
+        ? ToolSearchTool(
+            loadAuthorizedBuiltIns: () {
+              final current = runtime.run.configuration;
+              return [
+                for (final tool in runtime.baseTools)
+                  if (current.enabledTools.contains(tool.name) &&
+                      current.deferredTools.contains(tool.name))
+                    tool,
+              ];
+            },
+            loadExposedBuiltInNames: () =>
+                runtime.run.configuration.exposedTools,
+            loadMcpRuntime: () => runtime.mcp,
+            isMcpProxied: () => runtime.run.configuration.enabledTools.contains(
+              McpCallTool.toolName,
+            ),
+            onActivateBuiltIns: (names) =>
+                runtime.activateDeferredBuiltIns(names),
+          )
+        : null;
+
     final registry = ToolRegistry([
       ...baseTools,
+      ?toolSearchTool,
       if (mcp != null && useProxyInitially) ...[
-        McpSearchTool(mcp),
+        if (!usesUnifiedSearchInitially) McpSearchTool(mcp),
         McpCallTool(mcp),
       ] else if (mcp != null)
         ...mcp.tools(),
@@ -1001,6 +1168,7 @@ class ChatToolRuntimeFactory {
       registry: registry,
       executor: executor,
       baseTools: baseTools,
+      toolSearchTool: toolSearchTool,
       factory: this,
       mcp: mcp,
       processDriver: processDriver,
@@ -1012,47 +1180,82 @@ class ChatToolRuntimeFactory {
   }
 }
 
-/// 每次驱动独立持有连接、停止监听及执行器；支持同轮热刷新 Skill 与 MCP 扩展。
+/// 每次驱动独立持有连接、停止监听及执行器；支持同轮热刷新 Skill、MCP 扩展与按需激活低频内置工具。
 class ChatToolRuntime {
   ChatToolRuntime({
     required this.run,
     required this.registry,
     required this.executor,
     List<Tool> baseTools = const [],
+    this._toolSearchTool,
     this._factory,
     this.mcp,
     this.processDriver,
     this.workspaces,
     this.tasks,
     this.subagentRunner,
-  }) : _baseTools = List.unmodifiable(baseTools);
+  }) : _baseTools = List.unmodifiable(baseTools),
+       _activatedDeferredTools = Set<String>.of(
+         run.configuration.activatedDeferredTools,
+       );
 
   AgentRun run;
   ToolRegistry registry;
   final ToolExecutor executor;
   final List<Tool> _baseTools;
+  final ToolSearchTool? _toolSearchTool;
   final ChatToolRuntimeFactory? _factory;
   McpRunRuntime? mcp;
   final ProcessDriver? processDriver;
   final WorkspaceRepository? workspaces;
   final CommandTaskController? tasks;
   final SubAgentRunner? subagentRunner;
+  final Set<String> _activatedDeferredTools;
   StreamSubscription<String>? _processStops;
   bool _extensionsDirty = false;
+
+  List<Tool> get baseTools => _baseTools;
 
   void markExtensionsDirty() {
     _extensionsDirty = true;
   }
 
-  /// 若本轮执行过 `manage_skill` / `manage_mcp`，在下一步模型请求前热刷新工具集与 Skill 目录。
+  /// 将 `tool_search` 命中的已授权低频内置工具加入本运行激活集；绝不激活未授权工具。
+  void activateDeferredBuiltIns(Set<String> names) {
+    final config = run.configuration;
+    var changed = false;
+    for (final name in names) {
+      if (config.enabledTools.contains(name) &&
+          config.deferredTools.contains(name) &&
+          _activatedDeferredTools.add(name)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      _extensionsDirty = true;
+    }
+  }
+
+  /// 若本轮执行过 `manage_skill` / `manage_mcp`，或 MCP 服务端推送了 `list_changed`，
+  /// 在下一步模型请求前热刷新工具集与 Skill 目录。
   Future<AgentRun?> refreshExtensionsIfNeeded(
     AgentRun currentRun,
-    PermissionMode mode,
-  ) async {
+    PermissionMode mode, {
+    RunCancellation? cancellation,
+  }) async {
     final factory = _factory;
-    if (!_extensionsDirty ||
-        factory == null ||
-        !currentRun.configuration.supportsTools) {
+    if (factory == null || !currentRun.configuration.supportsTools) {
+      return null;
+    }
+    if (mcp?.hasCatalogChanged == true) {
+      final refreshedCatalog = await mcp!.refreshStaleCatalogs(
+        cancellation ?? RunCancellation(),
+      );
+      if (refreshedCatalog) {
+        _extensionsDirty = true;
+      }
+    }
+    if (!_extensionsDirty) {
       return null;
     }
     _extensionsDirty = false;
@@ -1105,18 +1308,52 @@ class ChatToolRuntime {
       await mcp!.reload(const []);
     }
 
-    final useProxy = shouldUseMcpProxy(
-      factory.settings.readMcpToolExposureMode(),
-      activeMcpEntries,
+    final usesHybrid =
+        currentRun.configuration.toolDiscoveryStrategy ==
+            ToolDiscoveryStrategy.hybrid ||
+        _toolSearchTool != null;
+    final activeMcpToolCount = activeMcpEntries.fold<int>(
+      0,
+      (sum, entry) => sum + entry.tools.length,
     );
+    final configuredStrategy = factory.settings.readToolDiscoveryStrategy();
+    final useProxy =
+        activeMcpToolCount > 0 &&
+        switch (configuredStrategy) {
+          ToolDiscoveryStrategy.direct => false,
+          ToolDiscoveryStrategy.mcpProxyOnly ||
+          ToolDiscoveryStrategy.hybrid => true,
+          ToolDiscoveryStrategy.auto =>
+            activeMcpToolCount > mcpAutoProxyThreshold,
+        };
     final skillTool = factory._skillTool(
       skillSnapshots,
       assistantId,
       currentRun.configuration.workspace,
     );
+    final activeToolSearch = usesHybrid
+        ? (_toolSearchTool ??
+              ToolSearchTool(
+                loadAuthorizedBuiltIns: () {
+                  final current = run.configuration;
+                  return [
+                    for (final tool in _baseTools)
+                      if (current.enabledTools.contains(tool.name) &&
+                          current.deferredTools.contains(tool.name))
+                        tool,
+                  ];
+                },
+                loadExposedBuiltInNames: () => run.configuration.exposedTools,
+                loadMcpRuntime: () => mcp,
+                isMcpProxied: () => run.configuration.enabledTools.contains(
+                  McpCallTool.toolName,
+                ),
+                onActivateBuiltIns: activateDeferredBuiltIns,
+              ))
+        : null;
     final dynamicMcpTools = <Tool>[
       if (activeMcpEntries.isNotEmpty && useProxy) ...[
-        McpSearchTool(mcp!),
+        if (activeToolSearch == null) McpSearchTool(mcp!),
         McpCallTool(mcp!),
       ] else if (activeMcpEntries.isNotEmpty)
         ...mcp!.tools(),
@@ -1130,6 +1367,7 @@ class ChatToolRuntime {
     };
     final nextEnabled = {
       ...baseEnabled,
+      if (activeToolSearch != null) activeToolSearch.name,
       if (skillTool != null) skillTool.name,
       for (final tool in dynamicMcpTools) tool.name,
     };
@@ -1145,6 +1383,7 @@ class ChatToolRuntime {
     ];
     final nextRegistry = ToolRegistry([
       ...effectiveBaseTools,
+      ?activeToolSearch,
       ...dynamicMcpTools,
       ?skillTool,
     ]);
@@ -1160,6 +1399,19 @@ class ChatToolRuntime {
               ? ToolPolicy.ask
               : ToolPolicy.allow,
     };
+    final nextActivated = Set<String>.unmodifiable({
+      ...currentRun.configuration.activatedDeferredTools,
+      ..._activatedDeferredTools,
+    });
+    final remainingDeferred = currentRun.configuration.deferredTools.difference(
+      nextActivated,
+    );
+    final nextCapabilityIndex = ToolDiscoveryLayers.buildCompactCapabilityIndex(
+      deferredBuiltInNames: remainingDeferred,
+      activeMcpEntries: activeMcpEntries,
+      usesUnifiedToolSearch: activeToolSearch != null,
+      usesMcpProxy: useProxy,
+    );
 
     registry = nextRegistry;
     executor.updateRegistry(nextRegistry);
@@ -1169,6 +1421,9 @@ class ChatToolRuntime {
         mcpServers: [for (final entry in activeMcpEntries) entry.profile],
         toolSnapshots: nextSnapshots,
         enabledTools: nextEnabled,
+        activatedDeferredTools: nextActivated,
+        capabilityIndexPrompt: nextCapabilityIndex,
+        clearCapabilityIndexPrompt: nextCapabilityIndex == null,
         toolPolicies: nextPolicies,
       ),
     );
@@ -1177,7 +1432,7 @@ class ChatToolRuntime {
     return updated;
   }
 
-  Future<String?> taskContext() async {
+  Future<String?> taskContext({bool includeEmpty = false}) async {
     final controller = tasks;
     if (controller == null ||
         !run.configuration.enabledTools.contains('task_list')) {
@@ -1187,6 +1442,7 @@ class ChatToolRuntime {
     final owned = controller.tasks
         .where((task) => task.conversationId == run.conversationId)
         .toList();
+    if (owned.isEmpty && !includeEmpty) return null;
     final visible = [
       ...owned.where((task) => task.status.active),
       ...owned.where((task) => !task.status.active).take(10),
@@ -1200,11 +1456,11 @@ class ChatToolRuntime {
   }
 
   List<ToolDefinition> get definitions => run.configuration.supportsTools
-      ? registry.definitionsFor(
-          run.configuration.enabledTools,
+      ? (registry.definitionsFor(
+          run.configuration.exposedTools,
           run.configuration.toolPolicies,
           includeDenied: true,
-        )
+        )..sort((a, b) => a.name.compareTo(b.name)))
       : const [];
 
   void listenStops(void Function() stop) {

@@ -243,12 +243,12 @@ void main() {
         expect(ftsHits.map((h) => h.entry.id), contains(legacyGlobal.id));
         expect(ftsHits.first.matchedByFts, isTrue);
 
-        // 验证新表存在、生成式 UI 表保留且 user_version = 24。
+        // 验证新表存在、生成式 UI 表保留且 user_version 与当前 schemaVersion 一致。
         final versionRow = await db
             .customSelect('PRAGMA user_version')
             .getSingle();
         expect(versionRow.read<int>('user_version'), db.schemaVersion);
-        expect(db.schemaVersion, 24);
+        expect(db.schemaVersion, greaterThanOrEqualTo(24));
         expect(aPrivate.generativeUiEnabled, isTrue);
 
         await db.close();
@@ -474,7 +474,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          24,
+          db.schemaVersion,
         );
         expect(
           await db.customSelect('PRAGMA foreign_key_check').get(),

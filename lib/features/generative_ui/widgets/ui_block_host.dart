@@ -10,7 +10,9 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../chat/chat_markdown.dart';
 import '../engine/ui_branch_topology.dart';
+import '../engine/ui_fallback_synthesizer.dart';
 import '../engine/ui_parser.dart';
 import '../engine/ui_validator.dart';
 import '../models/ui_action.dart';
@@ -51,6 +53,7 @@ class UiBlockHost extends StatefulWidget {
     this.onSendToolFeedback,
     this.onJumpToBlock,
     this.onViewToolCall,
+    this.onRegenerate,
     super.key,
   });
 
@@ -74,6 +77,7 @@ class UiBlockHost extends StatefulWidget {
   final void Function(UiEventPart event)? onSendToolFeedback;
   final void Function(String targetBlockId)? onJumpToBlock;
   final void Function(String toolCallId)? onViewToolCall;
+  final VoidCallback? onRegenerate;
 
   @override
   State<UiBlockHost> createState() => _UiBlockHostState();
@@ -190,16 +194,18 @@ class _UiBlockHostState extends State<UiBlockHost> {
     final versions = widget.topologyEntry?.versionChain ?? const [];
 
     final reduced = AppMotion.reduce(context);
+    final allNodesFailed = !isStreaming && _allTopLevelNodesFailed(doc);
     late final Widget content;
-    // 1. 生成中途取消或失败：仅保留单行痕迹（规范 04）
+    // 1. 生成中途取消或失败：优先展示已提取的正文，否则克制单行兜底
     if (status == GeneratedUiStatus.cancelled ||
         status == GeneratedUiStatus.incomplete) {
       content = _buildIncompleteTrace(context, doc, status, versions);
     } else if (!isStreaming &&
         (doc.hasFatalError ||
+            allNodesFailed ||
             status == GeneratedUiStatus.invalid ||
             status == GeneratedUiStatus.unsupportedVersion)) {
-      // 2. 致命语法错误或版本不兼容：赭色降级卡 + fallback 文本 + 查看描述
+      // 2. 致命错误、版本不兼容或全部组件均失败：三级柔和降级链
       content = _buildFatalFallbackCard(context, doc, versions);
     } else if (!isStreaming &&
         widget.topologyEntry?.supersededByRevision != null) {
@@ -845,67 +851,43 @@ class _UiBlockHostState extends State<UiBlockHost> {
     );
   }
 
+  static bool _allTopLevelNodesFailed(UiDocument doc) {
+    if (doc.children.isEmpty) return false;
+    var effectiveCount = 0;
+    var failedCount = 0;
+    for (final child in doc.children) {
+      if (child.type == 'Else') continue;
+      effectiveCount++;
+      if (child.nodeError != null) {
+        failedCount++;
+      } else if (child.children.isNotEmpty &&
+          child.children.every((c) => c.nodeError != null)) {
+        failedCount++;
+      }
+    }
+    return effectiveCount > 0 && failedCount == effectiveCount;
+  }
+
   Widget _buildFatalFallbackCard(
     BuildContext context,
     UiDocument doc,
     List<UiVersionEntry> versions,
   ) {
-    final qy = context.qy;
-    final title = doc.unsupportedVersion ? '此界面版本高于当前应用支持' : '界面描述无法渲染';
-    final detail = doc.fallback.trim().isNotEmpty
-        ? doc.fallback.trim()
-        : (doc.fatalError ?? '格式错误');
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: qy.errBg,
-        borderRadius: AppRadius.panelAll,
-        border: Border.all(color: qy.errBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              QiaoyueIcon(QiaoyueIcons.warning, size: 16, color: qy.err),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 18 / 13,
-                    fontWeight: FontWeight.w600,
-                    color: qy.err,
-                  ),
-                ),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: qy.err,
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => showUiSourceSheet(
-                  context,
-                  doc: doc,
-                  versions: versions,
-                  initialTab: 'diagnostics',
-                ),
-                child: const Text('查看描述'),
-              ),
-            ],
-          ),
-          if (detail.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail,
-              style: TextStyle(fontSize: 13, height: 19 / 13, color: qy.ink3),
-            ),
-          ],
-        ],
-      ),
+    final extracted = UiFallbackSynthesizer.extractReadableMarkdown(doc);
+    if (extracted.trim().isNotEmpty) {
+      return _buildReadableFallbackCard(
+        context,
+        doc: doc,
+        markdown: extracted,
+        footerHint: doc.unsupportedVersion ? '此界面版本高于当前支持' : '内容未完整渲染',
+        versions: versions,
+      );
+    }
+    return _buildMinimalUnavailableBar(
+      context,
+      doc: doc,
+      label: doc.unsupportedVersion ? '此界面版本高于当前应用支持' : '该交互内容未能完整生成',
+      versions: versions,
     );
   }
 
@@ -915,8 +897,121 @@ class _UiBlockHostState extends State<UiBlockHost> {
     GeneratedUiStatus status,
     List<UiVersionEntry> versions,
   ) {
+    final extracted = UiFallbackSynthesizer.extractReadableMarkdown(doc);
+    if (extracted.trim().isNotEmpty) {
+      return _buildReadableFallbackCard(
+        context,
+        doc: doc,
+        markdown: extracted,
+        footerHint: status == GeneratedUiStatus.cancelled
+            ? '界面构建已停止'
+            : '内容未完整渲染',
+        versions: versions,
+      );
+    }
+    return _buildMinimalUnavailableBar(
+      context,
+      doc: doc,
+      label: status == GeneratedUiStatus.cancelled
+          ? '该交互内容生成已停止'
+          : '该交互内容未能完整生成',
+      versions: versions,
+    );
+  }
+
+  Widget _buildReadableFallbackCard(
+    BuildContext context, {
+    required UiDocument doc,
+    required String markdown,
+    required String footerHint,
+    required List<UiVersionEntry> versions,
+  }) {
     final qy = context.qy;
-    final label = status == GeneratedUiStatus.cancelled ? '界面构建已停止' : '界面构建未完成';
+    return Container(
+      decoration: BoxDecoration(
+        color: qy.surface,
+        borderRadius: AppRadius.panelAll,
+        border: Border.all(color: qy.line),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ChatMarkdown(text: markdown, textColor: qy.ink),
+          const SizedBox(height: 10),
+          const QiaoyueDashedDivider(),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  footerHint,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 16 / 11,
+                    color: qy.ink2,
+                  ),
+                ),
+              ),
+              if (widget.onRegenerate != null) ...[
+                GestureDetector(
+                  onTap: widget.onRegenerate,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      '重新生成',
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 16 / 11,
+                        fontWeight: FontWeight.w600,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              GestureDetector(
+                onTap: () => showUiSourceSheet(
+                  context,
+                  doc: doc,
+                  versions: versions,
+                  initialTab: 'diagnostics',
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    '查看描述',
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 16 / 11,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMinimalUnavailableBar(
+    BuildContext context, {
+    required UiDocument doc,
+    required String label,
+    required List<UiVersionEntry> versions,
+  }) {
+    final qy = context.qy;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -934,16 +1029,38 @@ class _UiBlockHostState extends State<UiBlockHost> {
               style: TextStyle(fontSize: 12, height: 17 / 12, color: qy.ink2),
             ),
           ),
+          if (widget.onRegenerate != null) ...[
+            GestureDetector(
+              onTap: widget.onRegenerate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text(
+                  '重新生成',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 17 / 12,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           GestureDetector(
-            onTap: () =>
-                showUiSourceSheet(context, doc: doc, versions: versions),
+            onTap: () => showUiSourceSheet(
+              context,
+              doc: doc,
+              versions: versions,
+              initialTab: 'diagnostics',
+            ),
             child: Text(
-              '查看描述',
+              '查看原始描述',
               style: TextStyle(
                 fontSize: 12,
                 height: 17 / 12,
                 fontWeight: FontWeight.w600,
-                color: qy.ink,
+                color: qy.ink2,
               ),
             ),
           ),

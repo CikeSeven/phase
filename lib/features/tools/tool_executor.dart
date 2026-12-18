@@ -1,6 +1,7 @@
 import '../workspace/workspace_file_access.dart';
 
 import 'dart:async';
+import 'dart:convert';
 
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
@@ -39,6 +40,8 @@ class ToolExecutionRequest {
     this.recordId,
     this.originUiTitle,
     this.forceSingleUseConfirmation = false,
+    this.remainingContextBudgetBytes,
+    this.isRemoteSshWorkspace = false,
   });
 
   final String runId;
@@ -70,6 +73,12 @@ class ToolExecutionRequest {
 
   /// 强制经由用户单次确认执行（不得被 fullAccess 自动放行，也不得复用或签发本轮授权）。
   final bool forceSingleUseConfirmation;
+
+  /// 当前子轮剩余可用上下文预算（字节）；供工具目录按预算裁剪超大 Schema。
+  final int? remainingContextBudgetBytes;
+
+  /// 当前工作区是否为远程 SSH 环境（用于将 `shell` 取消标记为外部结果不明）。
+  final bool isRemoteSshWorkspace;
 }
 
 /// 等待用户确认的请求：界面据此展示确认面板。
@@ -140,8 +149,9 @@ class ToolExecutor {
     this.confirmationTimeout = ToolCallRepository.confirmationTimeout,
   });
 
-  /// 动态来源的最新撤权检查；只能收紧固定快照。
-  final Future<ToolPolicy> Function(Tool tool)? currentPolicy;
+  /// 动态来源的最新撤权检查；只能收紧固定快照。传入调用参数以支持 `mcp_call` 等代理工具复核底层目标。
+  final Future<ToolPolicy> Function(Tool tool, Map<String, dynamic> arguments)?
+  currentPolicy;
 
   /// 动态会话权限模式读取器（可选）；用于确认后复检期间感知模式收紧。
   final FutureOr<PermissionMode> Function()? currentMode;
@@ -534,6 +544,7 @@ class ToolExecutor {
       fileAccess: request.fileAccess,
       confirmed: grant != null,
       permissionGrant: grant,
+      remainingContextBudgetBytes: request.remainingContextBudgetBytes,
       checkPermission: () async {
         cancellation.throwIfCancelled();
         final (latest, revision) = await _permissionFor(
@@ -562,12 +573,14 @@ class ToolExecutor {
 
     ToolOutcome outcome;
     var acceptingProgress = true;
+    var dispatchedToTool = false;
     try {
       try {
         cancellation.throwIfCancelled();
         onExecuting?.call(tool, arguments, record.id);
         cancellation.throwIfCancelled();
         await context.checkPermission?.call();
+        dispatchedToTool = true;
         outcome = await tool.execute(
           arguments,
           context,
@@ -584,6 +597,8 @@ class ToolExecutor {
         acceptingProgress = false;
       }
     } on ToolCancelled {
+      outcome = const ToolOutcome.cancelled('操作已取消');
+    } on CancelledFailure {
       outcome = const ToolOutcome.cancelled('操作已取消');
     } on StorageFailure {
       await _markStorageFailure(record.id);
@@ -603,13 +618,28 @@ class ToolExecutor {
       );
     }
 
+    final uncertainCancelled =
+        outcome.cancelled &&
+        dispatchedToTool &&
+        ToolCallRecord.isIrreversibleExternalTool(
+          tool.name,
+          arguments,
+          source: tool.source,
+          isRemoteSshWorkspace: request.isRemoteSshWorkspace,
+        );
+
+    final uncertainCancelText = _formatUncertainCancelledResult(
+      outcome.content,
+    );
+
     final ToolCallRecord updated;
     try {
       updated = switch (outcome) {
         ToolOutcome(cancelled: true) => await toolCalls.markCancelled(
           record.id,
-          result: outcome.content,
+          result: uncertainCancelled ? uncertainCancelText : outcome.content,
           artifacts: outcome.artifacts,
+          errorCode: uncertainCancelled ? 'cancelled_uncertain' : null,
         ),
         ToolOutcome(ok: true) => await toolCalls.markSucceeded(
           record.id,
@@ -628,6 +658,32 @@ class ToolExecutor {
       rethrow;
     }
     return ToolExecutionResult(record: updated, outcome: outcome);
+  }
+
+  static const _uncertainCancelNotice = '操作已发出但结果不明，未自动撤销；继续前须先查证状态。';
+
+  /// 取消不可逆外部工具时，若原输出为 JSON 对象则结构化写入不确定性字段，
+  /// 避免破坏调用方与展示层的 JSON 解析。
+  static String _formatUncertainCancelledResult(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '操作已取消') {
+      return _uncertainCancelNotice;
+    }
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) {
+          return jsonEncode({
+            ...decoded,
+            'executionCertainty': 'uncertain',
+            'uncertainOutcomeNote': _uncertainCancelNotice,
+          });
+        }
+      } on FormatException {
+        // 非合法 JSON 时回落到文本拼接。
+      }
+    }
+    return '$raw；$_uncertainCancelNotice';
   }
 
   Future<PermissionMode> _resolvePermissionMode() async {
@@ -664,7 +720,7 @@ class ToolExecutor {
       decision = latest;
     }
     if (decision.policy != ToolPolicy.deny) {
-      final livePolicy = await currentPolicy?.call(tool);
+      final livePolicy = await currentPolicy?.call(tool, arguments);
       // 来源检查可能等待数据库或连接状态；规则和当前模式读取放在这些异步等待之后。
       latestRules = currentRules?.call() ?? permissionRules;
       mode = await _resolvePermissionMode();

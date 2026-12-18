@@ -7,6 +7,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
+import 'ui_node_renderer.dart';
 
 /// 容器级响应断点（规范 01：按宿主容器宽度而非屏幕宽度判定）。
 enum UiBreakpoint { compact, regular, expanded }
@@ -85,6 +86,10 @@ class UiLayoutNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildLayout(context));
+  }
+
+  Widget _buildLayout(BuildContext context) {
     final qy = context.qy;
     final gap = _resolveGap(node.literalNum('gap'));
     final visibleChildren = _expandVisible(node.children);
@@ -279,40 +284,11 @@ class UiLayoutNodeWidget extends StatelessWidget {
   }
 
   List<UiNode> _expandVisible(List<UiNode> nodes) {
-    final out = <UiNode>[];
-    for (var i = 0; i < nodes.length; i++) {
-      final n = nodes[i];
-      if (n.type == 'If') {
-        final ok = controller.evalBool(
-          n.attr('test') ?? n.attr('when') ?? n.attr('condition'),
-          extra: extraScope,
-        );
-        final nestedThen = <UiNode>[];
-        UiNode? nestedElse;
-        for (final c in n.children) {
-          if (c.type == 'Else') {
-            nestedElse = c;
-          } else {
-            nestedThen.add(c);
-          }
-        }
-        UiNode? siblingElse;
-        if (i + 1 < nodes.length && nodes[i + 1].type == 'Else') {
-          siblingElse = nodes[++i];
-        }
-        final branch = ok
-            ? nestedThen
-            : (nestedElse?.children ??
-                  siblingElse?.children ??
-                  const <UiNode>[]);
-        out.addAll(_expandVisible(branch));
-      } else if (n.type == 'Else') {
-        continue;
-      } else {
-        out.add(n);
-      }
-    }
-    return out;
+    return UiNodeRenderer.expandChildren(
+      nodes,
+      controller,
+      extraScope: extraScope,
+    );
   }
 
   List<Widget> _withVerticalGap(

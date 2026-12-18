@@ -56,7 +56,7 @@ void main() {
       },
     );
 
-    test('system 角色消息并入顶层 system 字段', () async {
+    test('消息流中的 system 通知留在 messages 原位以守住顶层 system 缓存断点', () async {
       final payload = await buildAnthropicPayload(
         request(
           systemPrompt: '主提示',
@@ -72,11 +72,17 @@ void main() {
       expect(payload['system'], [
         {
           'type': 'text',
-          'text': '主提示\n\n补充规则',
+          'text': '主提示',
           'cache_control': {'type': 'ephemeral'},
         },
       ]);
-      expect((payload['messages'] as List), hasLength(1));
+      final messages = payload['messages'] as List;
+      expect(messages, hasLength(1));
+      expect(messages.single['role'], 'user');
+      expect(
+        (messages.single['content'] as List).map((b) => b['text']).toList(),
+        ['补充规则', '你好'],
+      );
     });
 
     test('推理等级映射 thinking.budget_tokens（low 到 max）', () async {

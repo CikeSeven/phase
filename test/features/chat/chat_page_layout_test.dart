@@ -40,6 +40,9 @@ import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/conversation.dart';
+import 'package:phase/data/models/conversation_branch.dart';
+import 'package:phase/data/models/conversation_mode.dart';
+import 'package:phase/features/chat/branch_lineage.dart';
 import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/conversation_search_result.dart';
 import 'package:phase/data/models/model_selection.dart' as model;
@@ -275,6 +278,23 @@ class _MemoryConversations implements ConversationRepository {
     required String title,
   }) async => true;
 
+  @override
+  Future<void> setConversationMode(String id, ConversationMode mode) async {
+    final idx = items.indexWhere((c) => c.id == id);
+    if (idx >= 0) {
+      items[idx] = items[idx].copyWith(conversationMode: mode);
+      _notify();
+    }
+  }
+
+  @override
+  Future<List<ConversationBranch>> listBranches(String conversationId) async =>
+      const [];
+
+  @override
+  Future<BranchLineage> getBranchLineage(String conversationId) async =>
+      BranchLineage.empty;
+
   final items = <Conversation>[];
   final messages = <String, List<ChatMessage>>{};
   final _changes = StreamController<void>.broadcast(sync: true);
@@ -357,6 +377,7 @@ class _MemoryConversations implements ConversationRepository {
   Future<Conversation> createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode conversationMode = ConversationMode.chat,
     String? assistantId,
     model.ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -369,6 +390,7 @@ class _MemoryConversations implements ConversationRepository {
       id: 'created-$createCalls',
       title: title,
       permissions: permissions,
+      conversationMode: conversationMode,
       assistantId: assistantId,
       modelSelectionOverride: modelSelectionOverride,
       isTemporary: isTemporary,

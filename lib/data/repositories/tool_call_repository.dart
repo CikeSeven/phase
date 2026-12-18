@@ -316,12 +316,14 @@ class ToolCallRepository {
     String id, {
     String? result,
     List<String>? artifacts,
+    String? errorCode,
   }) {
     return _apply(id, '记录取消失败', (record) {
       return record.copyWith(
         status: ToolCallStatus.cancelled,
         result: result ?? '本次调用已取消，未继续执行。',
         artifacts: artifacts ?? record.artifacts,
+        errorCode: errorCode ?? record.errorCode,
         finishedAt: DateTime.now(),
       );
     });

@@ -42,6 +42,31 @@ abstract final class UiHistoryProjector {
     return jsonEncode(payload);
   }
 
+  /// 将单个 [WritingBlockPart] 投影为模型可读文本（近期保留原稿，更早投影为精简摘要 + `sourceRef`）。
+  static String projectWritingBlock(
+    WritingBlockPart part, {
+    required bool keepFullSource,
+  }) {
+    if (keepFullSource &&
+        part.status == WritingBlockStatus.ready &&
+        part.content.trim().isNotEmpty) {
+      return part.rawSource.isNotEmpty ? part.rawSource : part.content;
+    }
+
+    final clean = part.content.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final excerpt = clean.length > 160 ? '${clean.substring(0, 160)}…' : clean;
+    final payload = <String, Object?>{
+      'type': 'writing_block',
+      'id': part.draftId,
+      if (part.revision > 1) 'revision': part.revision,
+      'kind': part.kind,
+      if (part.title.trim().isNotEmpty) 'title': part.title.trim(),
+      if (excerpt.isNotEmpty) 'excerpt': excerpt,
+      'sourceRef': part.blockId,
+    };
+    return jsonEncode(payload);
+  }
+
   /// 将用户侧 [UiEventPart] 投影为模型清晰可辨的结构化文本。
   static String projectUserEvent(UiEventPart part) {
     switch (part.kind) {

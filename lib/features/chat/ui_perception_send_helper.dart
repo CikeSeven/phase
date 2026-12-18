@@ -40,7 +40,15 @@ List<UiEventPart> freezeUiPerceptionEventsForSend(
     uiPerceptionControllerProvider(conversationId).notifier,
   );
   final persistedStates =
-      ref.read(conversationUiStatesProvider(conversationId)).value ?? const {};
+      ref
+          .read(
+            conversationUiStatesProvider(
+              conversationId,
+              branchScopeKey: thread.activeBranchId,
+            ),
+          )
+          .value ??
+      const {};
   final uiStates = notifier.mergeStateRecords(persistedStates);
   final topology = UiBranchTopology.build(
     branchMessages: thread.branch,

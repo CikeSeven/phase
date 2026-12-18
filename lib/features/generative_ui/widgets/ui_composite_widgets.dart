@@ -12,6 +12,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_layout_widgets.dart';
+import 'ui_node_renderer.dart';
 
 /// 复合控件渲染器：`Accordion`/`Collapsible`、`Tabs`、`Carousel`、
 /// `DatePicker`/`DateRangePicker`、`Tooltip`、`Popover`。
@@ -33,6 +34,10 @@ class UiCompositeNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildComposite(context));
+  }
+
+  Widget _buildComposite(BuildContext context) {
     switch (node.type) {
       case 'Accordion' || 'Collapsible':
         return _buildAccordion(context);

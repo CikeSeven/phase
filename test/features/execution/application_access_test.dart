@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/chat_request.dart';
+import 'package:phase/data/models/conversation_mode.dart';
 import 'package:phase/data/models/execution_scope.dart';
 import 'package:phase/data/models/permission_mode.dart';
 import 'package:phase/data/models/tool_policy.dart';
@@ -87,6 +88,8 @@ void main() {
       toolTurn(callId: 'apps', toolName: 'list_apps', arguments: '{}'),
       textTurn('已获取'),
     ]);
+    // list_apps 精简说明仅在 Agent 模式运行时上下文装配，Chat 模式按去噪策略省略。
+    await h.controller().setConversationMode(ConversationMode.agent);
     await h.controller().send('获取应用列表');
     expect(driver.deviceTasks, [false]);
     expect(

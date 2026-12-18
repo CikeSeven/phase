@@ -12,6 +12,7 @@ import '../../data/datasources/local/settings_storage.dart';
 import '../../data/models/agent_run.dart';
 import '../../data/models/assistant.dart';
 import '../../data/models/attachment.dart';
+import '../../data/models/behavior_template_config.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/models/message_part.dart';
@@ -19,6 +20,9 @@ import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
 import '../../data/models/personalization.dart';
 import '../../data/models/conversation.dart';
+import '../../data/models/conversation_branch.dart';
+import '../../data/models/conversation_mode.dart';
+import '../../data/models/writing_block.dart';
 import '../../data/models/command_task.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../../data/models/storage_mount.dart';
@@ -27,16 +31,19 @@ import '../../data/repositories/agent_run_repository.dart';
 import '../../data/repositories/assistant_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
+import '../../data/repositories/queued_message_repository.dart';
 import '../../providers/provider_factory.dart';
 import '../browser/browser_driver.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../execution/execution_controller.dart';
 import '../memory/dreaming/dreaming_scheduler.dart';
+import '../settings/default_conversation_mode_controller.dart';
 import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
 import '../tasks/command_task_controller.dart';
+import '../writing_block/writing_block_session.dart';
 import 'active_conversation.dart';
 import 'chat_jump_target.dart';
 import 'chat_message_queue.dart';
@@ -44,9 +51,12 @@ import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_retry_message.dart';
 import 'chat_state.dart';
+import 'context/awareness/context_orchestrator.dart';
 import 'context/context_configuration.dart';
+import 'context/request_debug_store.dart';
 import 'conversation_providers.dart';
 import 'conversation_status.dart';
+import 'in_flight_interjection.dart';
 import 'message_branch_tree.dart';
 import 'model_selection.dart';
 import 'runtime/chat_run_driver.dart';
@@ -72,6 +82,7 @@ part 'chat_controller.g.dart';
     ModelSelection,
     currentAssistant,
     ActiveConversation,
+    DefaultConversationModeController,
     DefaultPermissionModeController,
     settingsStorage,
     secureKeyStorage,
@@ -94,8 +105,11 @@ class ChatController extends _$ChatController {
   final Set<String> _deletingConversations = {};
   int _viewRevision = 0;
   bool _taskContinuationsInitialized = false;
+  bool _persistedQueuesInitialized = false;
   final _completionTimers = <String, Timer>{};
   final _queueDrainTimers = <String, Timer>{};
+  final _queuePersistChains = <String, Future<void>>{};
+  final _inFlightQueuedIds = <String, Set<String>>{};
   final _messageQueues = ChatMessageQueueStore();
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
@@ -127,6 +141,30 @@ class ChatController extends _$ChatController {
       }
     });
     return const ChatState();
+  }
+
+  /// 切换会话级 Chat / Agent 对话模式；返回当前是否处于运行中（运行中不热改当前快照，从下次回复生效）。
+  Future<bool> setConversationMode(ConversationMode mode) async {
+    final active = ref.read(activeConversationProvider);
+    final conversationId = active.conversationId;
+    if (conversationId == null) {
+      if ((state.activeConversationId == null && state.isGenerating) ||
+          _operations.any((operation) => operation.conversationId == null)) {
+        throw const OperationFailure('正在创建会话，请稍后再切换对话模式');
+      }
+      ref.read(activeConversationProvider.notifier).draftConversationMode(mode);
+      return false;
+    }
+    if (_deletingConversations.contains(conversationId)) {
+      throw const OperationFailure('会话正在删除，请稍候');
+    }
+    final runningNow = _busyFor(conversationId);
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    await repository.setConversationMode(conversationId, mode);
+    if (ref.mounted) {
+      ref.invalidate(conversationThreadProvider(conversationId));
+    }
+    return runningNow;
   }
 
   Future<void> setPermissionMode(PermissionMode mode) async {
@@ -194,6 +232,9 @@ class ChatController extends _$ChatController {
     final repository = await ref.read(conversationRepositoryProvider.future);
     await repository.setWorkingDirectory(active.conversationId!, normalized);
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -225,6 +266,9 @@ class ChatController extends _$ChatController {
       isTemporary: isTemporary,
     );
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -241,6 +285,9 @@ class ChatController extends _$ChatController {
     final repository = await ref.read(conversationRepositoryProvider.future);
     await repository.setSessionContextPolicy(active.conversationId!, policy);
     if (ref.mounted) {
+      ref
+          .read(requestDebugStoreProvider.notifier)
+          .onPermissionOrPrivacyRevoked(conversationId: active.conversationId!);
       ref.invalidate(conversationThreadProvider(active.conversationId!));
     }
   }
@@ -413,6 +460,8 @@ class ChatController extends _$ChatController {
     MemoryScope memoryScope = MemoryScope.disabled,
     AssistantContextPolicy? contextPolicy,
     bool generativeUiEnabled = true,
+    AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
+    bool writingBlockEnabled = true,
   }) {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -434,6 +483,11 @@ class ChatController extends _$ChatController {
         memoryScope: memoryScope,
         contextPolicy: contextPolicy,
         generativeUiEnabled: generativeUiEnabled,
+        behaviorTemplateConfig:
+            behaviorTemplateConfig?.hasAnyCustomization == true
+            ? behaviorTemplateConfig
+            : null,
+        writingBlockEnabled: writingBlockEnabled,
         createdAt: DateTime.now(),
       );
       await repository.save(assistant);
@@ -463,6 +517,9 @@ class ChatController extends _$ChatController {
     AssistantContextPolicy? contextPolicy,
     bool clearContextPolicy = false,
     bool? generativeUiEnabled,
+    AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
+    bool clearBehaviorTemplateConfig = false,
+    bool? writingBlockEnabled,
   }) {
     return _guardAssistant('保存助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -471,6 +528,10 @@ class ChatController extends _$ChatController {
         throw const UnknownFailure('助手已不存在');
       }
       final normalizedStyle = styleOverride?.trim();
+      final normalizedTemplates =
+          behaviorTemplateConfig?.hasAnyCustomization == true
+          ? behaviorTemplateConfig
+          : null;
       final updated = existing.copyWith(
         name: name.trim(),
         avatar: avatar?.trim().isEmpty == true ? null : avatar?.trim(),
@@ -493,6 +554,12 @@ class ChatController extends _$ChatController {
         contextPolicy: contextPolicy,
         clearContextPolicy: clearContextPolicy,
         generativeUiEnabled: generativeUiEnabled,
+        behaviorTemplateConfig: normalizedTemplates,
+        clearBehaviorTemplateConfig:
+            clearBehaviorTemplateConfig ||
+            (behaviorTemplateConfig != null &&
+                !behaviorTemplateConfig.hasAnyCustomization),
+        writingBlockEnabled: writingBlockEnabled,
       );
       await repository.save(updated);
       ref.invalidate(modelSelectionProvider);
@@ -820,6 +887,15 @@ class ChatController extends _$ChatController {
         existing?.conversation.permissions ??
         active.draftPermissions ??
         PermissionSelection(mode: defaultMode);
+    final defaultConversationMode = ref.read(
+      defaultConversationModeControllerProvider,
+    );
+    final conversationMode =
+        existing?.conversation.conversationMode ??
+        active.draftConversationMode ??
+        (active.projectId != null
+            ? ConversationMode.agent
+            : defaultConversationMode);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
     if (conversationId == null) {
       final modelSelectionOverride = active.draftModelSelection;
@@ -827,6 +903,7 @@ class ChatController extends _$ChatController {
       final conversation = active.projectId == null
           ? await repository.createConversation(
               permissions: permissions,
+              conversationMode: conversationMode,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
               isTemporary: active.draftTemporary,
@@ -836,6 +913,7 @@ class ChatController extends _$ChatController {
           : await repository.createProjectConversation(
               active.projectId!,
               permissions: permissions,
+              conversationMode: conversationMode,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
               isTemporary: active.draftTemporary,
@@ -913,23 +991,24 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: permissions.mode,
+      conversationMode: conversationMode,
       panelCancellation: panelCancellation,
       onPanelAccepted: onPanelAccepted,
     );
   }
 
-  /// 从最近一条用户消息重新生成整轮回答。
+  /// 从指定消息（[targetMessageId]）对应的原始用户消息，或当前分支最近一条用户消息重新生成整轮回答。
   ///
   /// 原运行的所有回答、思考、调用与结果退出当前分支，保留在历史消息树；
   /// 新运行不继承这些内容，也不重放旧调用，工具仍由模型重新提出并授权。
-  Future<void> regenerate() async {
+  Future<void> regenerate({String? targetMessageId}) async {
     _checkPermissionSave();
     final conversationId = ref.read(activeConversationProvider).conversationId;
     if (conversationId == null || _busyFor(conversationId)) return;
     final operation = _beginOperation(conversationId);
     try {
       await ref.read(runRecoveryControllerProvider.notifier).initialize();
-      await _regenerate(operation);
+      await _regenerate(operation, targetMessageId: targetMessageId);
     } finally {
       _releaseOperation(operation);
     }
@@ -1103,7 +1182,10 @@ class ChatController extends _$ChatController {
     );
   }
 
-  Future<void> _regenerate(ChatOperation operation) async {
+  Future<void> _regenerate(
+    ChatOperation operation, {
+    String? targetMessageId,
+  }) async {
     final revision = _viewRevision;
     final conversationId = operation.conversationId;
     if (conversationId == null) return;
@@ -1114,9 +1196,20 @@ class ChatController extends _$ChatController {
     if (thread == null || thread.branch.isEmpty) return;
     final permissions = thread.conversation.permissions;
 
-    // 找到最近一条用户消息：它就是本轮要重新回答的输入。
+    // 指定消息时按该消息定位对应原始用户输入；否则取当前分支最近一条用户消息。
+    var searchEnd = thread.branch.length - 1;
+    if (targetMessageId != null) {
+      final targetIndex = thread.branch.indexWhere(
+        (message) => message.id == targetMessageId,
+      );
+      if (targetIndex < 0) {
+        throw const OperationFailure('目标消息不在当前分支中，无法重新生成');
+      }
+      searchEnd = targetIndex;
+    }
     final index = thread.branch.lastIndexWhere(
       (message) => message.role == ChatRole.user,
+      searchEnd,
     );
     if (index < 0) return;
     final userMessage = thread.branch[index];
@@ -1341,6 +1434,7 @@ class ChatController extends _$ChatController {
     required ChatModelSelection selection,
     required Assistant? assistant,
     required PermissionMode mode,
+    ConversationMode? conversationMode,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
     Future<bool> Function(AgentRun run)? beforeDrive,
@@ -1353,6 +1447,7 @@ class ChatController extends _$ChatController {
       selection: selection,
       assistant: assistant,
       mode: mode,
+      conversationMode: conversationMode,
       operation: operation,
       checkCurrent: () {
         if (!ref.mounted || operation.isCancelled) {
@@ -1440,6 +1535,9 @@ class ChatController extends _$ChatController {
     final contexts = await ref.read(chatContextCoordinatorProvider.future);
     final execution = ref.read(executionControllerProvider.notifier);
     final recovery = ref.read(runRecoveryControllerProvider.notifier);
+    final queuedMessages = await ref.read(
+      queuedMessageRepositoryProvider.future,
+    );
     if (!ref.mounted) throw const CancelledFailure('启动运行前已退出');
     final driver = ChatRunDriver(
       run: run,
@@ -1470,10 +1568,37 @@ class ChatController extends _$ChatController {
         if (!ref.mounted) return const [];
         final drained = _messageQueues.drainPendingSteers(run.conversationId);
         if (drained.isNotEmpty) {
-          _syncMessageQueue(run.conversationId);
+          // 将在途插话登记进保护集合，防止并发队列同步提前删库；保留至消费事务提交或失败回退。
+          (_inFlightQueuedIds[run.conversationId] ??= <String>{}).addAll(
+            drained.map((e) => e.id),
+          );
+          _syncMessageQueue(run.conversationId, persist: false);
         }
         return drained;
       },
+      onSteersSettled: (consumed, failed) {
+        final inFlight = _inFlightQueuedIds[run.conversationId];
+        if (inFlight != null) {
+          for (final item in consumed) {
+            inFlight.remove(item.id);
+          }
+          for (final item in failed) {
+            inFlight.remove(item.id);
+          }
+          if (inFlight.isEmpty) _inFlightQueuedIds.remove(run.conversationId);
+        }
+        if (failed.isNotEmpty && ref.mounted) {
+          for (final item in failed.reversed) {
+            _messageQueues.restore(
+              item.copyWith(kind: QueuedMessageKind.queue),
+              index: 0,
+            );
+          }
+          _messageQueues.pauseAfterInterruption(run.conversationId);
+          _syncMessageQueue(run.conversationId);
+        }
+      },
+      queuedMessages: queuedMessages,
     );
     _drivers[operation] = driver;
     try {
@@ -1482,9 +1607,62 @@ class ChatController extends _$ChatController {
         panelCancellation: panelCancellation,
         onPanelAccepted: onPanelAccepted,
       );
+      await _reconcilePendingWritingDraft(repository, run);
       _scheduleConversationTitle(run: run, selection: selection, runs: runs);
     } finally {
       if (identical(_drivers[operation], driver)) _drivers.remove(operation);
+    }
+  }
+
+  /// 按当前实际完成的 [run] 从已落库用户消息恢复冻结快照并逐条对账，
+  /// 避免尚未发出的排队润色与当前运行串台，同时支持多条排队与应用重启恢复。
+  Future<void> _reconcilePendingWritingDraft(
+    ConversationRepository repository,
+    AgentRun run,
+  ) async {
+    if (!ref.mounted) return;
+    final thread = await repository.getThread(run.conversationId);
+    if (thread == null || thread.branch.isEmpty) return;
+    final session = ref.read(writingBlockSessionControllerProvider.notifier);
+    final reconciledUserIds = <String>{};
+    for (var i = thread.branch.length - 1; i >= 0; i--) {
+      final msg = thread.branch[i];
+      if (msg.role != ChatRole.assistant ||
+          msg.runId != run.id ||
+          msg.status != MessageStatus.completed) {
+        continue;
+      }
+      final readyDrafts = [
+        for (final part in msg.parts)
+          if (part is WritingBlockPart &&
+              part.status == WritingBlockStatus.ready &&
+              part.content.trim().isNotEmpty)
+            part,
+      ];
+      if (readyDrafts.isEmpty) continue;
+      // 查找直接触发这条助手回复的用户消息（含 Steer 插入的新用户消息或本轮初始输入）。
+      ChatMessage? triggerUser;
+      for (var j = i - 1; j >= 0; j--) {
+        if (thread.branch[j].role == ChatRole.user) {
+          triggerUser = thread.branch[j];
+          break;
+        }
+      }
+      if (triggerUser == null || !reconciledUserIds.add(triggerUser.id)) {
+        continue;
+      }
+      final snapshot = WritingBlockSessionController.extractSnapshotFromMessage(
+        triggerUser,
+      );
+      if (snapshot == null) continue;
+      for (final part in readyDrafts) {
+        await session.reconcileIncomingDraft(
+          conversationId: run.conversationId,
+          incomingPart: part,
+          snapshotOverride: snapshot,
+          targetBranchIdOverride: msg.branchId,
+        );
+      }
     }
   }
 
@@ -1626,11 +1804,30 @@ class ChatController extends _$ChatController {
     }
   }
 
+  /// 应用启动时恢复持久化的待发送队列：全部遗留条目强制 `paused = true`，绝不静默发包。
+  Future<void> initializePersistedQueues() async {
+    if (_persistedQueuesInitialized) return;
+    _persistedQueuesInitialized = true;
+    try {
+      final repo = await ref.read(queuedMessageRepositoryProvider.future);
+      final restored = await repo.loadAllForRestartRecovery();
+      if (!ref.mounted || restored.isEmpty) return;
+      _messageQueues.restorePersistedQueues(restored);
+      for (final conversationId in restored.keys) {
+        _syncMessageQueue(conversationId, persist: false);
+      }
+    } on Object {
+      AppLogger.warning('恢复持久化待发送队列失败');
+    }
+  }
+
   /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
   QueuedChatMessage? enqueueMessage({
     required String conversationId,
+    String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
+    FrozenWritingDraftSnapshot? frozenDraftSnapshot,
   }) {
     if (text.trim().isEmpty && attachments.isEmpty) return null;
     if (_deletingConversations.contains(conversationId)) {
@@ -1639,9 +1836,11 @@ class ChatController extends _$ChatController {
     final item = QueuedChatMessage(
       id: generateId(),
       conversationId: conversationId,
+      branchId: branchId,
       text: text,
       attachments: attachments,
       createdAt: DateTime.now(),
+      frozenDraftSnapshot: frozenDraftSnapshot,
     );
     _messageQueues.enqueue(item);
     _syncMessageQueue(conversationId);
@@ -1651,29 +1850,57 @@ class ChatController extends _$ChatController {
     return item;
   }
 
-  /// 生成中立即引导发送：运行中软打断流/跳过后续工具并注入；若此时刚好空闲则直接发送。
+  /// 生成中立即引导发送：
+  /// - 极短纯暂停/取消指令由本地确定性路由直接暂停或取消（D15，零额外模型分类请求）；
+  /// - 带业务上下文的消息软打断流/跳过后续工具并注入运行上下文；若此时刚好空闲则直接发送。
   Future<void> steerMessage({
     required String conversationId,
+    String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
+    FrozenWritingDraftSnapshot? frozenDraftSnapshot,
   }) async {
     if (text.trim().isEmpty && attachments.isEmpty) return;
     if (_deletingConversations.contains(conversationId)) {
       throw const OperationFailure('会话正在删除，请稍候');
     }
     if (_busyFor(conversationId)) {
-      final item = QueuedChatMessage(
-        id: generateId(),
-        conversationId: conversationId,
-        text: text,
-        attachments: attachments,
-        createdAt: DateTime.now(),
-        kind: QueuedMessageKind.steering,
+      final intent = InFlightInterjectionRouter.classify(
+        text,
+        hasAttachments: attachments.isNotEmpty,
       );
-      _messageQueues.enqueueSteer(item);
-      _syncMessageQueue(conversationId);
-      _notifyDriverSteer(conversationId);
-      return;
+      switch (intent) {
+        case InterjectionIntent.pause:
+          stopConversation(conversationId);
+          return;
+        case InterjectionIntent.cancel:
+          await _cancelActiveTaskWithNotice(conversationId);
+          return;
+        case InterjectionIntent.queue:
+          enqueueMessage(
+            conversationId: conversationId,
+            branchId: branchId,
+            text: text,
+            attachments: attachments,
+            frozenDraftSnapshot: frozenDraftSnapshot,
+          );
+          return;
+        case InterjectionIntent.steer:
+          final item = QueuedChatMessage(
+            id: generateId(),
+            conversationId: conversationId,
+            branchId: branchId,
+            text: text,
+            attachments: attachments,
+            createdAt: DateTime.now(),
+            kind: QueuedMessageKind.steering,
+            frozenDraftSnapshot: frozenDraftSnapshot,
+          );
+          _messageQueues.enqueueSteer(item);
+          _syncMessageQueue(conversationId);
+          _notifyDriverSteer(conversationId);
+          return;
+      }
     }
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId);
@@ -1681,7 +1908,44 @@ class ChatController extends _$ChatController {
       conversationId: conversationId,
       text: text,
       attachments: attachments,
+      uiEvents: frozenDraftSnapshot == null
+          ? const []
+          : [
+              WritingBlockSessionController.buildSnapshotEventPart(
+                frozenDraftSnapshot,
+              ),
+            ],
     );
+  }
+
+  Future<void> _cancelActiveTaskWithNotice(String conversationId) async {
+    final operation = _conversationOperations[conversationId];
+    stopConversation(conversationId);
+    await operation?.whenSettled;
+    if (!ref.mounted || _deletingConversations.contains(conversationId)) return;
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (thread == null || !ref.mounted) return;
+      await repository.appendMessage(
+        ChatMessage(
+          id: generateId(),
+          conversationId: conversationId,
+          parentId: thread.currentMessageId,
+          role: ChatRole.system,
+          status: MessageStatus.completed,
+          parts: [
+            RuntimeContextPart(
+              section: 'task_cancellation',
+              text: InFlightInterjectionRouter.buildCancellationNotice(),
+            ),
+          ],
+          createdAt: DateTime.now(),
+        ),
+      );
+    } on Object {
+      AppLogger.warning('写入显式取消任务标记失败');
+    }
   }
 
   /// 将排队中的指定消息直接引导发送出去（运行中插队引导；空闲/暂停态立即发送）。
@@ -1691,6 +1955,18 @@ class ChatController extends _$ChatController {
   ) async {
     if (_deletingConversations.contains(conversationId)) {
       throw const OperationFailure('会话正在删除，请稍候');
+    }
+    final queueState = _messageQueues.stateFor(conversationId);
+    final candidate = [
+      ...queueState.queuedMessages,
+      ...queueState.pendingSteers,
+    ].where((e) => e.id == messageId).firstOrNull;
+    if (candidate == null) return;
+    // 提升为引导发送或直接消费前先核对当前持久分支，禁止将其他分支的暂停条目打断并误投到当前分支。
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    final thread = await repository.getThread(conversationId);
+    if (thread != null && thread.activeBranchId != candidate.branchId) {
+      throw const OperationFailure('该排队消息属于其他分支，请先切回对应分支后再引导发送');
     }
     if (_busyFor(conversationId)) {
       final promoted = _messageQueues.promoteQueuedToSteer(
@@ -1704,22 +1980,62 @@ class ChatController extends _$ChatController {
     }
     final removed = _messageQueues.remove(conversationId, messageId);
     if (removed == null) return;
+    (_inFlightQueuedIds[conversationId] ??= <String>{}).add(removed.message.id);
     _messageQueues.resume(conversationId);
-    _syncMessageQueue(conversationId);
+    _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
+    var alreadyConsumed = false;
     try {
       await _sendForConversation(
         conversationId: conversationId,
         text: removed.message.text,
         attachments: removed.message.attachments,
+        uiEvents: removed.message.frozenDraftSnapshot == null
+            ? const []
+            : [
+                WritingBlockSessionController.buildSnapshotEventPart(
+                  removed.message.frozenDraftSnapshot!,
+                ),
+              ],
+        queuedForAtomicConsume: removed.message,
         onAccepted: () => accepted = true,
+        onAlreadyConsumed: () {
+          accepted = true;
+          alreadyConsumed = true;
+        },
       );
+      if (alreadyConsumed && ref.mounted) {
+        _syncMessageQueue(conversationId);
+        if (_canAutoDrainQueue(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        }
+      } else if (!accepted && ref.mounted) {
+        _messageQueues.restore(removed.message, index: removed.index);
+        if (_busyFor(conversationId)) {
+          final promoted = _messageQueues.promoteQueuedToSteer(
+            conversationId,
+            removed.message.id,
+          );
+          _syncMessageQueue(conversationId);
+          if (promoted != null || removed.message.isSteering) {
+            _notifyDriverSteer(conversationId);
+          }
+        } else {
+          _syncMessageQueue(conversationId);
+        }
+      }
     } catch (_) {
       if (!accepted && ref.mounted) {
         _messageQueues.restore(removed.message, index: removed.index);
         _syncMessageQueue(conversationId);
       }
       rethrow;
+    } finally {
+      final inFlight = _inFlightQueuedIds[conversationId];
+      inFlight?.remove(removed.message.id);
+      if (inFlight != null && inFlight.isEmpty) {
+        _inFlightQueuedIds.remove(conversationId);
+      }
     }
   }
 
@@ -1746,7 +2062,7 @@ class ChatController extends _$ChatController {
     }
   }
 
-  /// 解除暂停状态并继续逐条发送待发队列中的消息。
+  /// 解除暂停状态并继续逐条发送待发队列中的消息（出队与落库仍严格校验消息所属持久分支）。
   void resumeMessageQueue(String conversationId) {
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId);
@@ -1755,7 +2071,7 @@ class ChatController extends _$ChatController {
     }
   }
 
-  void _syncMessageQueue(String conversationId) {
+  void _syncMessageQueue(String conversationId, {bool persist = true}) {
     if (!ref.mounted) return;
     final queue = _messageQueues.stateFor(conversationId);
     state = state.updateConversation(
@@ -1767,6 +2083,48 @@ class ChatController extends _$ChatController {
         queue.isEmpty) {
       state = state.removeConversation(conversationId);
     }
+    if (persist) {
+      _persistMessageQueue(conversationId, queue);
+    }
+  }
+
+  void _persistMessageQueue(
+    String conversationId,
+    ConversationMessageQueueState snapshot,
+  ) {
+    final previous =
+        _queuePersistChains[conversationId] ?? Future<void>.value();
+    final next = previous
+        .catchError((Object _) {})
+        .then((_) async {
+          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+            return;
+          }
+          final repo = await ref.read(queuedMessageRepositoryProvider.future);
+          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+            return;
+          }
+          final preserveIds = Set<String>.of(
+            _inFlightQueuedIds[conversationId] ?? const {},
+          );
+          if (snapshot.isEmpty) {
+            await repo.deleteConversation(
+              conversationId,
+              preserveIds: preserveIds,
+            );
+          } else {
+            await repo.syncConversation(
+              conversationId,
+              snapshot,
+              preserveIds: preserveIds,
+            );
+          }
+        })
+        .catchError((Object _) {
+          AppLogger.warning('持久化待发送队列失败');
+        });
+    _queuePersistChains[conversationId] = next;
+    unawaited(next);
   }
 
   void _notifyDriverSteer(String conversationId) {
@@ -1797,29 +2155,92 @@ class ChatController extends _$ChatController {
         state.savingPermissionMode) {
       return;
     }
-    QueuedChatMessage? next;
-    final steers = _messageQueues.stateFor(conversationId).pendingSteers;
-    if (steers.isNotEmpty) {
-      next = _messageQueues.remove(conversationId, steers.first.id)?.message;
+    final queueState = _messageQueues.stateFor(conversationId);
+    final QueuedChatMessage? candidate;
+    final bool fromSteers;
+    if (queueState.pendingSteers.isNotEmpty) {
+      candidate = queueState.pendingSteers.first;
+      fromSteers = true;
     } else if (_isAwaitingOrHasPendingTask(conversationId)) {
       _scheduleTaskReply(conversationId);
       return;
+    } else if (!queueState.paused && queueState.queuedMessages.isNotEmpty) {
+      candidate = queueState.queuedMessages.first;
+      fromSteers = false;
     } else {
-      next = _messageQueues.takeNextQueued(conversationId);
+      _scheduleTaskReply(conversationId);
+      return;
     }
+    // 出队前先校验目标持久分支，避免在异步读取分支期间移除队首并造成并发丢失。
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (!ref.mounted ||
+          _busyFor(conversationId) ||
+          _deletingConversations.contains(conversationId) ||
+          state.savingPermissionMode) {
+        return;
+      }
+      if (thread != null && thread.activeBranchId != candidate.branchId) {
+        _messageQueues.pauseAfterInterruption(conversationId);
+        _syncMessageQueue(conversationId);
+        return;
+      }
+    } on Object {
+      // 读取分支异常时交由后续发送流程兜底处理。
+      if (!ref.mounted ||
+          _busyFor(conversationId) ||
+          _deletingConversations.contains(conversationId) ||
+          state.savingPermissionMode) {
+        return;
+      }
+    }
+    final next = fromSteers
+        ? _messageQueues.remove(conversationId, candidate.id)?.message
+        : _messageQueues.takeNextQueued(conversationId);
     if (next == null) {
       _scheduleTaskReply(conversationId);
       return;
     }
-    _syncMessageQueue(conversationId);
+    (_inFlightQueuedIds[conversationId] ??= <String>{}).add(next.id);
+    _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
+    var alreadyConsumed = false;
     try {
       await _sendForConversation(
         conversationId: conversationId,
         text: next.text,
         attachments: next.attachments,
+        uiEvents: next.frozenDraftSnapshot == null
+            ? const []
+            : [
+                WritingBlockSessionController.buildSnapshotEventPart(
+                  next.frozenDraftSnapshot!,
+                ),
+              ],
+        queuedForAtomicConsume: next,
         onAccepted: () => accepted = true,
+        onAlreadyConsumed: () {
+          accepted = true;
+          alreadyConsumed = true;
+        },
       );
+      if (alreadyConsumed && ref.mounted) {
+        _syncMessageQueue(conversationId);
+        if (_canAutoDrainQueue(conversationId)) {
+          _scheduleQueueDrain(conversationId);
+        }
+      } else if (!accepted && ref.mounted) {
+        _messageQueues.restore(next, index: 0);
+        if (_busyFor(conversationId)) {
+          if (next.isSteering) {
+            _notifyDriverSteer(conversationId);
+          }
+        } else {
+          _messageQueues.pauseAfterInterruption(conversationId);
+        }
+        _syncMessageQueue(conversationId);
+      }
     } on Object {
       if (!accepted && ref.mounted) {
         _messageQueues.restore(next, index: 0);
@@ -1827,6 +2248,12 @@ class ChatController extends _$ChatController {
         _syncMessageQueue(conversationId);
       }
       AppLogger.warning('待发送队列出队发送失败，已暂停自动出队');
+    } finally {
+      final inFlight = _inFlightQueuedIds[conversationId];
+      inFlight?.remove(next.id);
+      if (inFlight != null && inFlight.isEmpty) {
+        _inFlightQueuedIds.remove(conversationId);
+      }
     }
   }
 
@@ -1835,7 +2262,10 @@ class ChatController extends _$ChatController {
     required String conversationId,
     required String text,
     List<Attachment> attachments = const [],
+    List<UiEventPart> uiEvents = const [],
+    QueuedChatMessage? queuedForAtomicConsume,
     void Function()? onAccepted,
+    void Function()? onAlreadyConsumed,
   }) async {
     _checkPermissionSave();
     final trimmed = text.trim();
@@ -1891,26 +2321,46 @@ class ChatController extends _$ChatController {
         (session) => session.copyWith(attachments: attachmentIndex),
       );
       final parentId = thread.currentMessageId;
-      final userMessage = ChatMessage(
-        id: generateId(),
-        conversationId: conversationId,
-        parentId: parentId,
-        role: ChatRole.user,
-        status: MessageStatus.completed,
-        parts: [
-          for (final attachment in claimed)
-            if (attachment.isImage)
-              ImagePart(attachmentId: attachment.id)
-            else
-              DocumentPart(attachmentId: attachment.id),
-          if (trimmed.isNotEmpty) TextPart(text: trimmed),
-        ],
-        createdAt: DateTime.now(),
-      );
-      await repository.appendMessage(
-        userMessage,
-        updateTitle: parentId == null,
-      );
+      final parts = <MessagePart>[
+        for (final attachment in claimed)
+          if (attachment.isImage)
+            ImagePart(attachmentId: attachment.id)
+          else
+            DocumentPart(attachmentId: attachment.id),
+        if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        ...uiEvents,
+      ];
+      final ChatMessage userMessage;
+      if (queuedForAtomicConsume != null) {
+        final queuedRepo = await ref.read(
+          queuedMessageRepositoryProvider.future,
+        );
+        final consumed = await queuedRepo.consumeAndPersistMessageTx(
+          queued: queuedForAtomicConsume,
+          parentId: parentId,
+          parts: parts,
+        );
+        if (!consumed.inserted) {
+          operation.markOperationCompleted();
+          onAlreadyConsumed?.call();
+          return;
+        }
+        userMessage = consumed.message;
+      } else {
+        userMessage = ChatMessage(
+          id: generateId(),
+          conversationId: conversationId,
+          parentId: parentId,
+          role: ChatRole.user,
+          status: MessageStatus.completed,
+          parts: parts,
+          createdAt: DateTime.now(),
+        );
+        await repository.appendMessage(
+          userMessage,
+          updateTitle: parentId == null,
+        );
+      }
       _claimOperation(operation, conversationId);
       onAccepted?.call();
       await _startRun(
@@ -1921,6 +2371,7 @@ class ChatController extends _$ChatController {
         selection: selection,
         assistant: assistant,
         mode: thread.conversation.permissions.mode,
+        conversationMode: thread.conversation.conversationMode,
       );
     } finally {
       _releaseOperation(operation);
@@ -2024,7 +2475,11 @@ class ChatController extends _$ChatController {
             .stopConversation(conversationId);
       }
       await repository.deleteConversation(conversationId);
+      await (await ref.read(queuedMessageRepositoryProvider.future))
+          .deleteConversation(conversationId);
       _queueDrainTimers.remove(conversationId)?.cancel();
+      _queuePersistChains.remove(conversationId);
+      _inFlightQueuedIds.remove(conversationId);
       _messageQueues.clearConversation(conversationId);
       _tailAnswerToolCallIds.remove(conversationId);
       _tailRefreshInFlight.remove(conversationId);
@@ -2036,6 +2491,12 @@ class ChatController extends _$ChatController {
       );
       unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (ref.mounted) {
+        ref
+            .read(requestDebugStoreProvider.notifier)
+            .onDataDeleted(conversationId);
+        ref
+            .read(contextDiagnosticsStoreProvider.notifier)
+            .clear(conversationId);
         ref
             .read(workbenchControllerProvider.notifier)
             .releaseOwner(conversationId);

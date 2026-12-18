@@ -33,10 +33,37 @@ import 'awareness/context_orchestrator.dart';
 import 'awareness/context_sources.dart';
 import 'awareness/ui_perception_port.dart';
 import 'compaction_coordinator.dart';
+import 'context_budget_governance.dart';
 import 'context_builder.dart';
 import 'context_configuration.dart';
+import 'context_meter.dart';
 import 'history_resolver.dart';
+import 'prompt_assembly.dart';
+import 'run_dynamic_context_session.dart';
 import 'tool_history_authorization.dart';
+
+/// 真正只读的下一轮上下文预览结果（零模型调用、零记忆写入、零写 DB、零触发压缩）。
+class NextTurnContextPreview {
+  const NextTurnContextPreview({
+    required this.conversationId,
+    required this.assembledPrompt,
+    required this.moduleOrder,
+    required this.breakdown,
+    required this.personalizationDiagnostics,
+    this.measurement,
+    this.contextBuild,
+    this.budgetWarning,
+  });
+
+  final String conversationId;
+  final AssembledSystemPrompt? assembledPrompt;
+  final List<String> moduleOrder;
+  final ContextTokenBreakdown breakdown;
+  final ContextAssemblyDiagnostics? personalizationDiagnostics;
+  final ContextMeasurement? measurement;
+  final ContextBuild? contextBuild;
+  final String? budgetWarning;
+}
 
 /// 上下文接线不持有页面状态，也不另建计量、摘要或历史事实来源。
 class ChatContextCoordinator {
@@ -83,6 +110,7 @@ class ChatContextCoordinator {
   Future<
     ({
       String systemPrompt,
+      AssembledSystemPrompt? assembledPrompt,
       List<ResolvedMessage> messages,
       ContextAssemblyDiagnostics? diagnostics,
       EffectiveContextPolicy? policy,
@@ -99,6 +127,8 @@ class ChatContextCoordinator {
     String? modelId,
     Set<String> protectedIds = const {},
     bool recordDiagnostics = true,
+    RunDynamicContextSession? dynamicSession,
+    bool forceRefreshSnapshot = false,
   }) async {
     final fallbackPrompt = contextSystemPrompt(configuration);
     final memoriesRepo = memories;
@@ -119,6 +149,7 @@ class ChatContextCoordinator {
             );
       return (
         systemPrompt: fallbackPrompt,
+        assembledPrompt: null,
         messages: sanitized,
         diagnostics: null,
         policy: frozenOnly,
@@ -154,19 +185,25 @@ class ChatContextCoordinator {
         ? frozen.intersect(livePolicy)
         : livePolicy;
 
-    // 权限在运行中途收紧时立即重建稳定前缀，剥离不再授权的指令与偏好；未收紧则保持原稳定前缀利于缓存命中。
+    // 权限在运行中途收紧、或旧快照仍夹带用户全局个性化段时才重建稳定前缀；
+    // 临时会话或本来就不含用户段的冻结运行快照不再每轮从 DB 重读覆写，保证快照稳定与前缀缓存命中。
     final tightened =
         frozen != null && livePolicy.isTightenedComparedTo(frozen);
+    final needsStripUserSections =
+        !effectivePolicy.userInstructionsEnabled &&
+        containsUserPersonalizationSections(configuration.systemPrompt);
     final sanitizedFallback = stripUserPersonalizationSections(
       configuration.systemPrompt,
     );
-    final stablePrompt = (tightened || !effectivePolicy.userInstructionsEnabled)
-        ? buildStablePersonalizationPrefix(
-            assistant: assistant,
-            globalSettings: globalSettings,
-            policy: effectivePolicy,
-            fallbackSystemPrompt: sanitizedFallback,
-          )
+    final assembledPrompt = PromptAssembler.assemble(
+      conversationMode: configuration.conversationMode,
+      assistant: assistant,
+      globalSettings: globalSettings,
+      policy: effectivePolicy,
+      fallbackSystemPrompt: sanitizedFallback,
+    );
+    final stablePrompt = (tightened || needsStripUserSections)
+        ? assembledPrompt.text
         : fallbackPrompt;
 
     // 权限撤销或收紧时在请求投影前过滤旧的记忆与跨会话工具回执，保持 tool_call/tool_result 配对完整。
@@ -254,6 +291,38 @@ class ChatContextCoordinator {
           );
     }
     final availableRemaining = effectiveInputWindow - baseEstimate;
+    final activeSummaryId = activeMatch?.summary.id;
+    final isTemporary = conv?.isTemporary ?? false;
+
+    // 同轮多步工具循环内优先复用冻结的 personalization_snapshot，
+    // 仅在授权变更、压缩重建或剩余预算不足时重新装配；记忆写操作则以尾部 memory_delta 增量声明。
+    if (!forceRefreshSnapshot &&
+        dynamicSession != null &&
+        dynamicSession.canReuse(
+          authorizationFingerprint: effectivePolicy.authorizationFingerprint,
+          isTemporarySession: isTemporary,
+          activeSummaryId: activeSummaryId,
+          availableRemainingTokens: availableRemaining,
+        )) {
+      final delta = dynamicSession.buildMemoryDeltaMessage();
+      final reusedDiagnostics = dynamicSession.frozenDiagnostics;
+      if (recordDiagnostics && reusedDiagnostics != null) {
+        onDiagnostics?.call(conversationId, reusedDiagnostics);
+      }
+      return (
+        systemPrompt: dynamicSession.frozenStableSystemPrompt ?? stablePrompt,
+        assembledPrompt:
+            dynamicSession.frozenAssembledPrompt ?? assembledPrompt,
+        messages: attachDynamicContextSnapshot(
+          authorizedMessages,
+          dynamicSession.frozenDynamicMessage,
+          anchorUserMessageId: dynamicSession.anchorUserMessageId,
+          trailingDeltaMessage: delta,
+        ),
+        diagnostics: reusedDiagnostics,
+        policy: effectivePolicy,
+      );
+    }
 
     final currentInput = _latestUserInputText(
       authorizedMessages,
@@ -284,17 +353,39 @@ class ChatContextCoordinator {
       projectName: project?.name,
       workspace: configuration.workspace,
       recentMessages: thread?.branch ?? const [],
+      conversationMode: configuration.conversationMode,
+      precomputedStablePrompt: stablePrompt,
       fallbackSystemPrompt: stablePrompt,
     );
+
+    final anchorUserMessageId = authorizedMessages
+        .where((m) => m.role == ChatRole.user && !m.isDynamicContext)
+        .lastOrNull
+        ?.sourceMessageId;
+    if (dynamicSession != null && recordDiagnostics) {
+      dynamicSession.freeze(
+        dynamicMessage: snapshot.dynamicMessage,
+        diagnostics: snapshot.diagnostics,
+        assembledPrompt: assembledPrompt,
+        stableSystemPrompt: stablePrompt,
+        authorizationFingerprint: effectivePolicy.authorizationFingerprint,
+        isTemporarySession: isTemporary,
+        activeSummaryId: activeSummaryId,
+        anchorUserMessageId: anchorUserMessageId,
+        snapshotTokens: snapshot.diagnostics.budget.usedTokens,
+      );
+    }
 
     if (recordDiagnostics) {
       onDiagnostics?.call(conversationId, snapshot.diagnostics);
     }
     return (
       systemPrompt: stablePrompt,
+      assembledPrompt: assembledPrompt,
       messages: attachDynamicContextSnapshot(
         authorizedMessages,
         snapshot.dynamicMessage,
+        anchorUserMessageId: anchorUserMessageId,
       ),
       diagnostics: snapshot.diagnostics,
       policy: effectivePolicy,
@@ -524,6 +615,9 @@ class ChatContextCoordinator {
       configuration: configuration,
       protectedIds: protectedIds,
       authorizationFingerprint: assembled.policy?.authorizationFingerprint,
+      isTemporarySession: thread.conversation.isTemporary,
+      assembledPrompt: assembled.assembledPrompt,
+      personalizationDiagnostics: assembled.diagnostics,
       reloadMessages: () async {
         final latest = await conversations.getThread(thread.conversation.id);
         if (latest == null) return const [];
@@ -590,6 +684,7 @@ class ChatContextCoordinator {
     RunCancellation cancellation,
     AiProvider provider, {
     required bool measureOnly,
+    bool allowInvalidBudget = false,
     SummaryModelTarget? summaryTarget,
     String? summaryUnavailableNotice,
   }) => CompactionCoordinator(summaries: summaries, requests: requests).build(
@@ -610,6 +705,9 @@ class ChatContextCoordinator {
     policy: prepared.configuration.contextPolicy,
     force: !measureOnly,
     measureOnly: measureOnly,
+    allowInvalidBudget: allowInvalidBudget,
+    isTemporarySession: prepared.isTemporarySession,
+    assembledPrompt: prepared.assembledPrompt,
     summaryTarget: summaryTarget,
     summaryUnavailableNotice: summaryUnavailableNotice,
   );
@@ -625,6 +723,77 @@ class ChatContextCoordinator {
         cancellation,
         provider,
         measureOnly: true,
+      );
+    } finally {
+      closeAiProvider(provider);
+    }
+  }
+
+  /// 显式只读的下一轮预览接口：与真实 `buildForRun` 共享 100% 装配逻辑，但保证
+  /// 零模型调用、零记忆写入、零写 DB、零写 `ContextDiagnosticsStore`、零触发压缩，
+  /// 并在 `inputBudget <= 0` 时返回非致命 `budgetWarning` 而不抛异常。
+  Future<NextTurnContextPreview> previewNextTurn(
+    PreparedContext prepared,
+    RunCancellation cancellation,
+  ) async {
+    final provider = buildProvider(prepared.profile, '');
+    try {
+      final built = await _preparedBuild(
+        prepared,
+        cancellation,
+        provider,
+        measureOnly: true,
+        allowInvalidBudget: true,
+      );
+      final measurement = built.measurement;
+      String? budgetWarning;
+      if (measurement != null) {
+        if (measurement.inputBudget <= 0 ||
+            measurement.outputReserveTokens <= 0) {
+          budgetWarning =
+              '当前模型窗口配置异常：窗口 ${measurement.windowTokens}，输出预留 '
+              '${measurement.outputReserveTokens}，协议余量 ${measurement.marginTokens}。';
+        } else if (measurement.estimatedInputTokens > measurement.inputBudget) {
+          budgetWarning =
+              '预计输入（${measurement.estimatedInputTokens}）已超过可用输入预算'
+              '（${measurement.inputBudget}），发送时将自动触发降级或压缩。';
+        }
+      }
+      final breakdown =
+          measurement?.breakdown ??
+          ContextBudgetGovernance.analyze(
+            request: prepared.request,
+            assembledPrompt: prepared.assembledPrompt,
+            outputReserveTokens:
+                measurement?.outputReserveTokens ??
+                prepared.configuration.modelSelection.maxOutputTokens ??
+                prepared.configuration.catalogMaxOutputTokens ??
+                ModelCatalog.localDefaultOutputReserve,
+            marginTokens: prepared.configuration.contextPolicy.margin,
+          );
+      final moduleOrder = <String>[
+        if (prepared.assembledPrompt != null)
+          for (final t in prepared.assembledPrompt!.traces)
+            if (t.status == PromptModuleStatus.active) t.label,
+        if (prepared.request.tools.isNotEmpty)
+          'tools (${prepared.request.tools.length})',
+        if (prepared.request.messages.any((m) => m.isRuntimeContext))
+          'runtime_context',
+        if (prepared.request.messages.any((m) => m.isDynamicContext))
+          'personalization_snapshot',
+        'history (${prepared.request.messages.where((m) => !m.isRuntimeContext && !m.isDynamicContext).length})',
+      ];
+      return NextTurnContextPreview(
+        conversationId: prepared.conversationId,
+        assembledPrompt: prepared.assembledPrompt,
+        moduleOrder: List.unmodifiable(moduleOrder),
+        breakdown: breakdown,
+        personalizationDiagnostics: prepared.personalizationDiagnostics,
+        measurement: measurement,
+        contextBuild: built.withPersonalizationDiagnostics(
+          prepared.personalizationDiagnostics,
+        ),
+        budgetWarning: budgetWarning,
       );
     } finally {
       closeAiProvider(provider);
@@ -688,6 +857,7 @@ class ChatContextCoordinator {
                   policy: prepared.configuration.contextPolicy,
                   force: false,
                   measureOnly: true,
+                  isTemporarySession: prepared.isTemporarySession,
                 );
             return rebuilt.withPersonalizationDiagnostics(
               rebuilt.personalizationDiagnostics,
@@ -714,6 +884,7 @@ class ChatContextCoordinator {
     required RunCancellation cancellation,
     bool force = false,
     bool measureOnly = false,
+    RunDynamicContextSession? dynamicSession,
     void Function(bool)? onSummarizing,
   }) async {
     final config = run.configuration;
@@ -736,6 +907,7 @@ class ChatContextCoordinator {
       modelId: selection.model,
       protectedIds: protectedIds,
       recordDiagnostics: !measureOnly,
+      dynamicSession: dynamicSession,
     );
     ChatRequest buildRunRequest(
       String systemPrompt,
@@ -768,6 +940,7 @@ class ChatContextCoordinator {
             branchHeadId: thread!.currentMessageId!,
             profile: selection.profile,
             provider: provider,
+            isTemporarySession: thread.conversation.isTemporary,
             request: buildRunRequest(
               assembled.systemPrompt,
               assembled.messages,
@@ -798,7 +971,9 @@ class ChatContextCoordinator {
                 profile: selection.profile,
                 modelId: selection.model,
                 protectedIds: protectedIds,
-                recordDiagnostics: false,
+                recordDiagnostics: !measureOnly,
+                dynamicSession: dynamicSession,
+                forceRefreshSnapshot: true,
               )).messages;
             },
             contextWindow: config.contextWindow,
@@ -807,6 +982,7 @@ class ChatContextCoordinator {
             policy: config.contextPolicy,
             force: force,
             measureOnly: measureOnly,
+            assembledPrompt: assembled.assembledPrompt,
             summaryTarget: summary.target,
             summaryUnavailableNotice: summary.unavailableNotice,
             onSummarizing: onSummarizing,
@@ -846,6 +1022,8 @@ class ChatContextCoordinator {
             modelId: selection.model,
             protectedIds: protectedIds,
             recordDiagnostics: true,
+            dynamicSession: dynamicSession,
+            forceRefreshSnapshot: true,
           );
           final rebuilt =
               await CompactionCoordinator(
@@ -875,6 +1053,9 @@ class ChatContextCoordinator {
                 policy: config.contextPolicy,
                 force: false,
                 measureOnly: true,
+                isTemporarySession:
+                    (latestThread ?? thread).conversation.isTemporary,
+                assembledPrompt: refreshed.assembledPrompt,
               );
           final measurement = rebuilt.measurement;
           if (measurement != null &&
@@ -906,6 +1087,7 @@ class ChatContextCoordinator {
     required Map<String, Attachment> attachments,
     required RunCancellation cancellation,
     required ChatRunObserver observe,
+    RunDynamicContextSession? dynamicSession,
   }) async {
     if (cancellation.isCancelled) return;
     AiProvider? tempProvider;
@@ -930,6 +1112,7 @@ class ChatContextCoordinator {
         attachments: attachments,
         cancellation: cancellation,
         measureOnly: true,
+        dynamicSession: dynamicSession,
       );
       if (!cancellation.isCancelled) {
         observe(ChatContextMeasured(run.id, run.conversationId, context));

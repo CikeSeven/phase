@@ -1,3 +1,4 @@
+import 'conversation_mode.dart';
 import 'model_selection.dart';
 import 'permission_mode.dart';
 import 'personalization.dart';
@@ -23,6 +24,7 @@ class Conversation {
     this.isTemporary = false,
     this.sessionContextPolicy,
     this.permissions = const PermissionSelection(),
+    this.conversationMode = ConversationMode.chat,
   });
 
   final String id;
@@ -51,6 +53,7 @@ class Conversation {
   final SessionContextPolicy? sessionContextPolicy;
 
   final PermissionSelection permissions;
+  final ConversationMode conversationMode;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -66,6 +69,7 @@ class Conversation {
     SessionContextPolicy? sessionContextPolicy,
     bool clearSessionContextPolicy = false,
     PermissionSelection? permissions,
+    ConversationMode? conversationMode,
     DateTime? updatedAt,
   }) {
     return Conversation(
@@ -86,6 +90,7 @@ class Conversation {
           ? null
           : (sessionContextPolicy ?? this.sessionContextPolicy),
       permissions: permissions ?? this.permissions,
+      conversationMode: conversationMode ?? this.conversationMode,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

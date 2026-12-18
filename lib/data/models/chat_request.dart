@@ -1,3 +1,4 @@
+import '../../providers/request_dispatch_observer.dart';
 import 'attachment.dart';
 import 'chat_message.dart';
 import 'reasoning_effort.dart';
@@ -105,6 +106,7 @@ class ResolvedToolResult extends ResolvedPart {
     this.recordId,
     this.status,
     this.closed = true,
+    this.isUncertainOutcome = false,
   });
 
   final String callId;
@@ -113,6 +115,9 @@ class ResolvedToolResult extends ResolvedPart {
   final String? recordId;
   final String? status;
   final bool closed;
+
+  /// 工具调用在不可逆外部动作派发后被取消或中断，结果状态不明确（用于压缩证据归入 `unknownOutcome`）。
+  final bool isUncertainOutcome;
 
   /// Tool-produced images; persisted attachments remain the source of truth.
   final List<Attachment> images;
@@ -143,10 +148,14 @@ class ChatRequest {
     this.extraBody,
     this.preparedPayload,
     this.cacheScope,
+    this.onDispatch,
   });
 
   /// 仅驻留内存的本地作用域；协议层不得将原始标识发送给服务商。
   final String? cacheScope;
+
+  /// 仅驻留内存的发包边界观测器（供调试面板采集最终网络体，不序列化）。
+  final RequestDispatchObserver? onDispatch;
   final String modelId;
   final List<ResolvedMessage> messages;
   final String systemPrompt;
@@ -168,6 +177,7 @@ class ChatRequest {
   ChatRequest copyWith({
     List<ResolvedMessage>? messages,
     Map<String, dynamic>? preparedPayload,
+    RequestDispatchObserver? onDispatch,
   }) => ChatRequest(
     modelId: modelId,
     messages: messages ?? this.messages,
@@ -178,8 +188,10 @@ class ChatRequest {
     topP: topP,
     maxOutputTokens: maxOutputTokens,
     extraBody: extraBody,
-    preparedPayload: preparedPayload,
+    preparedPayload:
+        preparedPayload ?? (messages != null ? null : this.preparedPayload),
     cacheScope: cacheScope,
+    onDispatch: onDispatch ?? this.onDispatch,
   );
 }
 

@@ -76,6 +76,7 @@ class ToolPresentation {
     'read_ui_spec' => QiaoyueIcons.widget,
     'manage_skill' => QiaoyueIcons.skill,
     'manage_mcp' => QiaoyueIcons.mcp,
+    'tool_search' => QiaoyueIcons.toolSearch,
     'mcp_search' => QiaoyueIcons.mcpSearch,
     'mcp_call' => QiaoyueIcons.mcpCall,
     'mcp_resource' => QiaoyueIcons.database,
@@ -149,6 +150,7 @@ class ToolPresentation {
     'read_ui_spec' => '读取界面规范',
     'manage_skill' => '管理 Skill',
     'manage_mcp' => '管理 MCP',
+    'tool_search' => '发现工具',
     'mcp_search' => '搜索 MCP 工具',
     'mcp_call' => '调用 MCP 工具',
     'mcp_resource' => 'MCP 资源',
@@ -487,7 +489,26 @@ class ToolPresentation {
       'connectTimeoutSeconds': '连接超时（秒）',
       'callTimeoutSeconds': '调用超时（秒）',
     },
-    'mcp_search': {'query': '搜索词', 'server': '服务', 'limit': '条数上限'},
+    'tool_search': {
+      'query': '搜索词',
+      'category': '检索范围',
+      'tool': '工具名称',
+      'server': '服务',
+      'limit': '条数上限',
+      'offset': '起始位置',
+      'includeSchema': '包含参数定义',
+      'propertyPath': '参数属性路径',
+      'activate': '激活原生调用',
+    },
+    'mcp_search': {
+      'query': '搜索词',
+      'tool': '工具名称',
+      'server': '服务',
+      'limit': '条数上限',
+      'offset': '起始位置',
+      'includeSchema': '包含参数定义',
+      'propertyPath': '参数属性路径',
+    },
     'mcp_call': {'server': '服务', 'tool': '工具', 'arguments': '参数'},
     'delegate_task': {
       'profile': '子代理档案',
@@ -621,6 +642,9 @@ class ToolPresentation {
       return presentToolOutput(record, result);
     }
     if (record.errorCode == 'storageError') return storageFailureMessage;
+    if (record.hasUncertainOutcome) {
+      return '操作已发出但结果不明，未自动撤销；继续前须先查证状态。';
+    }
     return switch (record.status) {
       ToolCallStatus.prepared => '参数已就绪，等待执行',
       ToolCallStatus.awaitingConfirmation => '等待你确认这次动作',

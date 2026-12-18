@@ -453,12 +453,12 @@ class _ToolCardState extends State<ToolCard>
             : elapsed.inMilliseconds / Duration.millisecondsPerSecond;
         return '${sec.toStringAsFixed(1)} 秒';
       case ToolCallStatus.failed:
-        return '已失败';
+        return record.hasUncertainOutcome ? '结果不明' : '已失败';
       case ToolCallStatus.rejected:
         if (record.decision == ToolDecision.expired) return '超时未确认';
         return '已拒绝';
       case ToolCallStatus.cancelled:
-        return '已取消';
+        return record.hasUncertainOutcome ? '结果不明' : '已取消';
       case ToolCallStatus.succeeded:
         if (record.toolName == 'write_file' || record.toolName == 'edit_file') {
           if (_diffAdded > 0 || _diffRemoved > 0) {
@@ -1361,7 +1361,7 @@ class _ToolCardState extends State<ToolCard>
         extraArtifacts: artifacts,
       );
     }
-    if (record.toolName == 'mcp_search') {
+    if (record.toolName == 'mcp_search' || record.toolName == 'tool_search') {
       return wrapWithExtras(
         ToolMcpSearchPanel(
           record: record,

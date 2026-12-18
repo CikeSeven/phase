@@ -1582,6 +1582,31 @@ class $AssistantsTable extends Assistants
     ),
     defaultValue: const Constant(true),
   );
+  static const VerificationMeta _behaviorTemplateConfigJsonMeta =
+      const VerificationMeta('behaviorTemplateConfigJson');
+  @override
+  late final GeneratedColumn<String> behaviorTemplateConfigJson =
+      GeneratedColumn<String>(
+        'behavior_template_config_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _writingBlockEnabledMeta =
+      const VerificationMeta('writingBlockEnabled');
+  @override
+  late final GeneratedColumn<bool> writingBlockEnabled = GeneratedColumn<bool>(
+    'writing_block_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("writing_block_enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1609,6 +1634,8 @@ class $AssistantsTable extends Assistants
     contextPolicyJson,
     skillIdsJson,
     generativeUiEnabled,
+    behaviorTemplateConfigJson,
+    writingBlockEnabled,
     createdAt,
   ];
   @override
@@ -1732,6 +1759,24 @@ class $AssistantsTable extends Assistants
         ),
       );
     }
+    if (data.containsKey('behavior_template_config_json')) {
+      context.handle(
+        _behaviorTemplateConfigJsonMeta,
+        behaviorTemplateConfigJson.isAcceptableOrUnknown(
+          data['behavior_template_config_json']!,
+          _behaviorTemplateConfigJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('writing_block_enabled')) {
+      context.handle(
+        _writingBlockEnabledMeta,
+        writingBlockEnabled.isAcceptableOrUnknown(
+          data['writing_block_enabled']!,
+          _writingBlockEnabledMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -1805,6 +1850,14 @@ class $AssistantsTable extends Assistants
         DriftSqlType.bool,
         data['${effectivePrefix}generative_ui_enabled'],
       )!,
+      behaviorTemplateConfigJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}behavior_template_config_json'],
+      ),
+      writingBlockEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}writing_block_enabled'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -1839,6 +1892,12 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   final String? contextPolicyJson;
   final String skillIdsJson;
   final bool generativeUiEnabled;
+
+  /// 助手级三槽位行为模板配置（AssistantBehaviorTemplateConfig JSON）；为空时继承内置模板。
+  final String? behaviorTemplateConfigJson;
+
+  /// 助手级可编辑文案块开关；默认开启，Chat / Agent 均支持。
+  final bool writingBlockEnabled;
   final DateTime createdAt;
   const AssistantRow({
     required this.id,
@@ -1855,6 +1914,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     this.contextPolicyJson,
     required this.skillIdsJson,
     required this.generativeUiEnabled,
+    this.behaviorTemplateConfigJson,
+    required this.writingBlockEnabled,
     required this.createdAt,
   });
   @override
@@ -1882,6 +1943,12 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     }
     map['skill_ids_json'] = Variable<String>(skillIdsJson);
     map['generative_ui_enabled'] = Variable<bool>(generativeUiEnabled);
+    if (!nullToAbsent || behaviorTemplateConfigJson != null) {
+      map['behavior_template_config_json'] = Variable<String>(
+        behaviorTemplateConfigJson,
+      );
+    }
+    map['writing_block_enabled'] = Variable<bool>(writingBlockEnabled);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -1910,6 +1977,11 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           : Value(contextPolicyJson),
       skillIdsJson: Value(skillIdsJson),
       generativeUiEnabled: Value(generativeUiEnabled),
+      behaviorTemplateConfigJson:
+          behaviorTemplateConfigJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(behaviorTemplateConfigJson),
+      writingBlockEnabled: Value(writingBlockEnabled),
       createdAt: Value(createdAt),
     );
   }
@@ -1940,6 +2012,12 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       generativeUiEnabled: serializer.fromJson<bool>(
         json['generativeUiEnabled'],
       ),
+      behaviorTemplateConfigJson: serializer.fromJson<String?>(
+        json['behaviorTemplateConfigJson'],
+      ),
+      writingBlockEnabled: serializer.fromJson<bool>(
+        json['writingBlockEnabled'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -1961,6 +2039,10 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       'contextPolicyJson': serializer.toJson<String?>(contextPolicyJson),
       'skillIdsJson': serializer.toJson<String>(skillIdsJson),
       'generativeUiEnabled': serializer.toJson<bool>(generativeUiEnabled),
+      'behaviorTemplateConfigJson': serializer.toJson<String?>(
+        behaviorTemplateConfigJson,
+      ),
+      'writingBlockEnabled': serializer.toJson<bool>(writingBlockEnabled),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -1980,6 +2062,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     Value<String?> contextPolicyJson = const Value.absent(),
     String? skillIdsJson,
     bool? generativeUiEnabled,
+    Value<String?> behaviorTemplateConfigJson = const Value.absent(),
+    bool? writingBlockEnabled,
     DateTime? createdAt,
   }) => AssistantRow(
     id: id ?? this.id,
@@ -2002,6 +2086,10 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
         : this.contextPolicyJson,
     skillIdsJson: skillIdsJson ?? this.skillIdsJson,
     generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
+    behaviorTemplateConfigJson: behaviorTemplateConfigJson.present
+        ? behaviorTemplateConfigJson.value
+        : this.behaviorTemplateConfigJson,
+    writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
     createdAt: createdAt ?? this.createdAt,
   );
   AssistantRow copyWithCompanion(AssistantsCompanion data) {
@@ -2036,6 +2124,12 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       generativeUiEnabled: data.generativeUiEnabled.present
           ? data.generativeUiEnabled.value
           : this.generativeUiEnabled,
+      behaviorTemplateConfigJson: data.behaviorTemplateConfigJson.present
+          ? data.behaviorTemplateConfigJson.value
+          : this.behaviorTemplateConfigJson,
+      writingBlockEnabled: data.writingBlockEnabled.present
+          ? data.writingBlockEnabled.value
+          : this.writingBlockEnabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -2057,6 +2151,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
           ..write('generativeUiEnabled: $generativeUiEnabled, ')
+          ..write('behaviorTemplateConfigJson: $behaviorTemplateConfigJson, ')
+          ..write('writingBlockEnabled: $writingBlockEnabled, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -2078,6 +2174,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     contextPolicyJson,
     skillIdsJson,
     generativeUiEnabled,
+    behaviorTemplateConfigJson,
+    writingBlockEnabled,
     createdAt,
   );
   @override
@@ -2098,6 +2196,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           other.contextPolicyJson == this.contextPolicyJson &&
           other.skillIdsJson == this.skillIdsJson &&
           other.generativeUiEnabled == this.generativeUiEnabled &&
+          other.behaviorTemplateConfigJson == this.behaviorTemplateConfigJson &&
+          other.writingBlockEnabled == this.writingBlockEnabled &&
           other.createdAt == this.createdAt);
 }
 
@@ -2116,6 +2216,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   final Value<String?> contextPolicyJson;
   final Value<String> skillIdsJson;
   final Value<bool> generativeUiEnabled;
+  final Value<String?> behaviorTemplateConfigJson;
+  final Value<bool> writingBlockEnabled;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const AssistantsCompanion({
@@ -2133,6 +2235,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
     this.generativeUiEnabled = const Value.absent(),
+    this.behaviorTemplateConfigJson = const Value.absent(),
+    this.writingBlockEnabled = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -2151,6 +2255,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
     this.generativeUiEnabled = const Value.absent(),
+    this.behaviorTemplateConfigJson = const Value.absent(),
+    this.writingBlockEnabled = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -2171,6 +2277,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Expression<String>? contextPolicyJson,
     Expression<String>? skillIdsJson,
     Expression<bool>? generativeUiEnabled,
+    Expression<String>? behaviorTemplateConfigJson,
+    Expression<bool>? writingBlockEnabled,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -2191,6 +2299,10 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
       if (skillIdsJson != null) 'skill_ids_json': skillIdsJson,
       if (generativeUiEnabled != null)
         'generative_ui_enabled': generativeUiEnabled,
+      if (behaviorTemplateConfigJson != null)
+        'behavior_template_config_json': behaviorTemplateConfigJson,
+      if (writingBlockEnabled != null)
+        'writing_block_enabled': writingBlockEnabled,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -2211,6 +2323,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Value<String?>? contextPolicyJson,
     Value<String>? skillIdsJson,
     Value<bool>? generativeUiEnabled,
+    Value<String?>? behaviorTemplateConfigJson,
+    Value<bool>? writingBlockEnabled,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -2229,6 +2343,9 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
       contextPolicyJson: contextPolicyJson ?? this.contextPolicyJson,
       skillIdsJson: skillIdsJson ?? this.skillIdsJson,
       generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
+      behaviorTemplateConfigJson:
+          behaviorTemplateConfigJson ?? this.behaviorTemplateConfigJson,
+      writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -2281,6 +2398,14 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     if (generativeUiEnabled.present) {
       map['generative_ui_enabled'] = Variable<bool>(generativeUiEnabled.value);
     }
+    if (behaviorTemplateConfigJson.present) {
+      map['behavior_template_config_json'] = Variable<String>(
+        behaviorTemplateConfigJson.value,
+      );
+    }
+    if (writingBlockEnabled.present) {
+      map['writing_block_enabled'] = Variable<bool>(writingBlockEnabled.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2307,6 +2432,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
           ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
           ..write('generativeUiEnabled: $generativeUiEnabled, ')
+          ..write('behaviorTemplateConfigJson: $behaviorTemplateConfigJson, ')
+          ..write('writingBlockEnabled: $writingBlockEnabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -4071,6 +4198,19 @@ class $ConversationsTable extends Conversations
     requiredDuringInsert: false,
     defaultValue: Constant(PermissionMode.basic.name),
   ).withConverter<PermissionMode>($ConversationsTable.$converterpermissionMode);
+  @override
+  late final GeneratedColumnWithTypeConverter<ConversationMode, String>
+  conversationMode =
+      GeneratedColumn<String>(
+        'conversation_mode',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: Constant(ConversationMode.agent.name),
+      ).withConverter<ConversationMode>(
+        $ConversationsTable.$converterconversationMode,
+      );
   static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
   @override
   late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
@@ -4143,6 +4283,7 @@ class $ConversationsTable extends Conversations
     currentMessageId,
     selectionJson,
     permissionMode,
+    conversationMode,
     pinned,
     isTemporary,
     sessionContextPolicyJson,
@@ -4312,6 +4453,12 @@ class $ConversationsTable extends Conversations
           data['${effectivePrefix}permission_mode'],
         )!,
       ),
+      conversationMode: $ConversationsTable.$converterconversationMode.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}conversation_mode'],
+        )!,
+      ),
       pinned: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}pinned'],
@@ -4344,6 +4491,10 @@ class $ConversationsTable extends Conversations
   $converterpermissionMode = const EnumNameConverter<PermissionMode>(
     PermissionMode.values,
   );
+  static JsonTypeConverter2<ConversationMode, String, String>
+  $converterconversationMode = const EnumNameConverter<ConversationMode>(
+    ConversationMode.values,
+  );
 }
 
 class ConversationRow extends DataClass implements Insertable<ConversationRow> {
@@ -4360,6 +4511,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   /// ModelSelection 的 JSON；为空时用助手默认值。
   final String? selectionJson;
   final PermissionMode permissionMode;
+
+  /// 对话模式（chat / agent）；表级默认 agent 供历史旧会话迁移保兼容，新会话由应用层显式写入。
+  final ConversationMode conversationMode;
   final bool pinned;
 
   /// 临时会话标记：默认不读写个性化记忆与跨会话历史，不进入自动整理。
@@ -4379,6 +4533,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     this.currentMessageId,
     this.selectionJson,
     required this.permissionMode,
+    required this.conversationMode,
     required this.pinned,
     required this.isTemporary,
     this.sessionContextPolicyJson,
@@ -4411,6 +4566,11 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     {
       map['permission_mode'] = Variable<String>(
         $ConversationsTable.$converterpermissionMode.toSql(permissionMode),
+      );
+    }
+    {
+      map['conversation_mode'] = Variable<String>(
+        $ConversationsTable.$converterconversationMode.toSql(conversationMode),
       );
     }
     map['pinned'] = Variable<bool>(pinned);
@@ -4448,6 +4608,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ? const Value.absent()
           : Value(selectionJson),
       permissionMode: Value(permissionMode),
+      conversationMode: Value(conversationMode),
       pinned: Value(pinned),
       isTemporary: Value(isTemporary),
       sessionContextPolicyJson: sessionContextPolicyJson == null && nullToAbsent
@@ -4475,6 +4636,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       permissionMode: $ConversationsTable.$converterpermissionMode.fromJson(
         serializer.fromJson<String>(json['permissionMode']),
       ),
+      conversationMode: $ConversationsTable.$converterconversationMode.fromJson(
+        serializer.fromJson<String>(json['conversationMode']),
+      ),
       pinned: serializer.fromJson<bool>(json['pinned']),
       isTemporary: serializer.fromJson<bool>(json['isTemporary']),
       sessionContextPolicyJson: serializer.fromJson<String?>(
@@ -4499,6 +4663,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       'permissionMode': serializer.toJson<String>(
         $ConversationsTable.$converterpermissionMode.toJson(permissionMode),
       ),
+      'conversationMode': serializer.toJson<String>(
+        $ConversationsTable.$converterconversationMode.toJson(conversationMode),
+      ),
       'pinned': serializer.toJson<bool>(pinned),
       'isTemporary': serializer.toJson<bool>(isTemporary),
       'sessionContextPolicyJson': serializer.toJson<String?>(
@@ -4519,6 +4686,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     Value<String?> currentMessageId = const Value.absent(),
     Value<String?> selectionJson = const Value.absent(),
     PermissionMode? permissionMode,
+    ConversationMode? conversationMode,
     bool? pinned,
     bool? isTemporary,
     Value<String?> sessionContextPolicyJson = const Value.absent(),
@@ -4540,6 +4708,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         ? selectionJson.value
         : this.selectionJson,
     permissionMode: permissionMode ?? this.permissionMode,
+    conversationMode: conversationMode ?? this.conversationMode,
     pinned: pinned ?? this.pinned,
     isTemporary: isTemporary ?? this.isTemporary,
     sessionContextPolicyJson: sessionContextPolicyJson.present
@@ -4571,6 +4740,9 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       permissionMode: data.permissionMode.present
           ? data.permissionMode.value
           : this.permissionMode,
+      conversationMode: data.conversationMode.present
+          ? data.conversationMode.value
+          : this.conversationMode,
       pinned: data.pinned.present ? data.pinned.value : this.pinned,
       isTemporary: data.isTemporary.present
           ? data.isTemporary.value
@@ -4595,6 +4767,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ..write('currentMessageId: $currentMessageId, ')
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
+          ..write('conversationMode: $conversationMode, ')
           ..write('pinned: $pinned, ')
           ..write('isTemporary: $isTemporary, ')
           ..write('sessionContextPolicyJson: $sessionContextPolicyJson, ')
@@ -4615,6 +4788,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     currentMessageId,
     selectionJson,
     permissionMode,
+    conversationMode,
     pinned,
     isTemporary,
     sessionContextPolicyJson,
@@ -4634,6 +4808,7 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           other.currentMessageId == this.currentMessageId &&
           other.selectionJson == this.selectionJson &&
           other.permissionMode == this.permissionMode &&
+          other.conversationMode == this.conversationMode &&
           other.pinned == this.pinned &&
           other.isTemporary == this.isTemporary &&
           other.sessionContextPolicyJson == this.sessionContextPolicyJson &&
@@ -4651,6 +4826,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String?> currentMessageId;
   final Value<String?> selectionJson;
   final Value<PermissionMode> permissionMode;
+  final Value<ConversationMode> conversationMode;
   final Value<bool> pinned;
   final Value<bool> isTemporary;
   final Value<String?> sessionContextPolicyJson;
@@ -4667,6 +4843,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.currentMessageId = const Value.absent(),
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
+    this.conversationMode = const Value.absent(),
     this.pinned = const Value.absent(),
     this.isTemporary = const Value.absent(),
     this.sessionContextPolicyJson = const Value.absent(),
@@ -4684,6 +4861,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.currentMessageId = const Value.absent(),
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
+    this.conversationMode = const Value.absent(),
     this.pinned = const Value.absent(),
     this.isTemporary = const Value.absent(),
     this.sessionContextPolicyJson = const Value.absent(),
@@ -4704,6 +4882,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Expression<String>? currentMessageId,
     Expression<String>? selectionJson,
     Expression<String>? permissionMode,
+    Expression<String>? conversationMode,
     Expression<bool>? pinned,
     Expression<bool>? isTemporary,
     Expression<String>? sessionContextPolicyJson,
@@ -4721,6 +4900,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       if (currentMessageId != null) 'current_message_id': currentMessageId,
       if (selectionJson != null) 'selection_json': selectionJson,
       if (permissionMode != null) 'permission_mode': permissionMode,
+      if (conversationMode != null) 'conversation_mode': conversationMode,
       if (pinned != null) 'pinned': pinned,
       if (isTemporary != null) 'is_temporary': isTemporary,
       if (sessionContextPolicyJson != null)
@@ -4741,6 +4921,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Value<String?>? currentMessageId,
     Value<String?>? selectionJson,
     Value<PermissionMode>? permissionMode,
+    Value<ConversationMode>? conversationMode,
     Value<bool>? pinned,
     Value<bool>? isTemporary,
     Value<String?>? sessionContextPolicyJson,
@@ -4758,6 +4939,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       currentMessageId: currentMessageId ?? this.currentMessageId,
       selectionJson: selectionJson ?? this.selectionJson,
       permissionMode: permissionMode ?? this.permissionMode,
+      conversationMode: conversationMode ?? this.conversationMode,
       pinned: pinned ?? this.pinned,
       isTemporary: isTemporary ?? this.isTemporary,
       sessionContextPolicyJson:
@@ -4802,6 +4984,13 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
         ),
       );
     }
+    if (conversationMode.present) {
+      map['conversation_mode'] = Variable<String>(
+        $ConversationsTable.$converterconversationMode.toSql(
+          conversationMode.value,
+        ),
+      );
+    }
     if (pinned.present) {
       map['pinned'] = Variable<bool>(pinned.value);
     }
@@ -4837,6 +5026,7 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
           ..write('currentMessageId: $currentMessageId, ')
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
+          ..write('conversationMode: $conversationMode, ')
           ..write('pinned: $pinned, ')
           ..write('isTemporary: $isTemporary, ')
           ..write('sessionContextPolicyJson: $sessionContextPolicyJson, ')
@@ -4887,6 +5077,18 @@ class $MessagesTable extends Messages
     true,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
+  );
+  static const VerificationMeta _branchIdMeta = const VerificationMeta(
+    'branchId',
+  );
+  @override
+  late final GeneratedColumn<String> branchId = GeneratedColumn<String>(
+    'branch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
   );
   static const VerificationMeta _runIdMeta = const VerificationMeta('runId');
   @override
@@ -4964,6 +5166,7 @@ class $MessagesTable extends Messages
     id,
     conversationId,
     parentId,
+    branchId,
     runId,
     role,
     status,
@@ -5004,6 +5207,12 @@ class $MessagesTable extends Messages
       context.handle(
         _parentIdMeta,
         parentId.isAcceptableOrUnknown(data['parent_id']!, _parentIdMeta),
+      );
+    }
+    if (data.containsKey('branch_id')) {
+      context.handle(
+        _branchIdMeta,
+        branchId.isAcceptableOrUnknown(data['branch_id']!, _branchIdMeta),
       );
     }
     if (data.containsKey('run_id')) {
@@ -5062,6 +5271,10 @@ class $MessagesTable extends Messages
         DriftSqlType.string,
         data['${effectivePrefix}parent_id'],
       ),
+      branchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}branch_id'],
+      )!,
       runId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}run_id'],
@@ -5114,6 +5327,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
 
   /// 消息树父指针；null 表示本会话第一条消息。
   final String? parentId;
+
+  /// 持久化分支身份标识；根分支恒为 ''，仅产生兄弟分叉时为新分支分配持久 UUID。
+  final String branchId;
   final String? runId;
   final ChatRole role;
   final MessageStatus status;
@@ -5125,6 +5341,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     required this.id,
     required this.conversationId,
     this.parentId,
+    required this.branchId,
     this.runId,
     required this.role,
     required this.status,
@@ -5141,6 +5358,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     if (!nullToAbsent || parentId != null) {
       map['parent_id'] = Variable<String>(parentId);
     }
+    map['branch_id'] = Variable<String>(branchId);
     if (!nullToAbsent || runId != null) {
       map['run_id'] = Variable<String>(runId);
     }
@@ -5170,6 +5388,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       parentId: parentId == null && nullToAbsent
           ? const Value.absent()
           : Value(parentId),
+      branchId: Value(branchId),
       runId: runId == null && nullToAbsent
           ? const Value.absent()
           : Value(runId),
@@ -5195,6 +5414,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       id: serializer.fromJson<String>(json['id']),
       conversationId: serializer.fromJson<String>(json['conversationId']),
       parentId: serializer.fromJson<String?>(json['parentId']),
+      branchId: serializer.fromJson<String>(json['branchId']),
       runId: serializer.fromJson<String?>(json['runId']),
       role: $MessagesTable.$converterrole.fromJson(
         serializer.fromJson<String>(json['role']),
@@ -5215,6 +5435,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'id': serializer.toJson<String>(id),
       'conversationId': serializer.toJson<String>(conversationId),
       'parentId': serializer.toJson<String?>(parentId),
+      'branchId': serializer.toJson<String>(branchId),
       'runId': serializer.toJson<String?>(runId),
       'role': serializer.toJson<String>(
         $MessagesTable.$converterrole.toJson(role),
@@ -5233,6 +5454,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     String? id,
     String? conversationId,
     Value<String?> parentId = const Value.absent(),
+    String? branchId,
     Value<String?> runId = const Value.absent(),
     ChatRole? role,
     MessageStatus? status,
@@ -5244,6 +5466,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
     parentId: parentId.present ? parentId.value : this.parentId,
+    branchId: branchId ?? this.branchId,
     runId: runId.present ? runId.value : this.runId,
     role: role ?? this.role,
     status: status ?? this.status,
@@ -5261,6 +5484,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ? data.conversationId.value
           : this.conversationId,
       parentId: data.parentId.present ? data.parentId.value : this.parentId,
+      branchId: data.branchId.present ? data.branchId.value : this.branchId,
       runId: data.runId.present ? data.runId.value : this.runId,
       role: data.role.present ? data.role.value : this.role,
       status: data.status.present ? data.status.value : this.status,
@@ -5281,6 +5505,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
           ..write('parentId: $parentId, ')
+          ..write('branchId: $branchId, ')
           ..write('runId: $runId, ')
           ..write('role: $role, ')
           ..write('status: $status, ')
@@ -5297,6 +5522,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     id,
     conversationId,
     parentId,
+    branchId,
     runId,
     role,
     status,
@@ -5312,6 +5538,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.id == this.id &&
           other.conversationId == this.conversationId &&
           other.parentId == this.parentId &&
+          other.branchId == this.branchId &&
           other.runId == this.runId &&
           other.role == this.role &&
           other.status == this.status &&
@@ -5325,6 +5552,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String> id;
   final Value<String> conversationId;
   final Value<String?> parentId;
+  final Value<String> branchId;
   final Value<String?> runId;
   final Value<ChatRole> role;
   final Value<MessageStatus> status;
@@ -5337,6 +5565,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
     this.parentId = const Value.absent(),
+    this.branchId = const Value.absent(),
     this.runId = const Value.absent(),
     this.role = const Value.absent(),
     this.status = const Value.absent(),
@@ -5350,6 +5579,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     required String id,
     required String conversationId,
     this.parentId = const Value.absent(),
+    this.branchId = const Value.absent(),
     this.runId = const Value.absent(),
     required ChatRole role,
     required MessageStatus status,
@@ -5367,6 +5597,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? id,
     Expression<String>? conversationId,
     Expression<String>? parentId,
+    Expression<String>? branchId,
     Expression<String>? runId,
     Expression<String>? role,
     Expression<String>? status,
@@ -5380,6 +5611,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (id != null) 'id': id,
       if (conversationId != null) 'conversation_id': conversationId,
       if (parentId != null) 'parent_id': parentId,
+      if (branchId != null) 'branch_id': branchId,
       if (runId != null) 'run_id': runId,
       if (role != null) 'role': role,
       if (status != null) 'status': status,
@@ -5396,6 +5628,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String>? id,
     Value<String>? conversationId,
     Value<String?>? parentId,
+    Value<String>? branchId,
     Value<String?>? runId,
     Value<ChatRole>? role,
     Value<MessageStatus>? status,
@@ -5409,6 +5642,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       id: id ?? this.id,
       conversationId: conversationId ?? this.conversationId,
       parentId: parentId ?? this.parentId,
+      branchId: branchId ?? this.branchId,
       runId: runId ?? this.runId,
       role: role ?? this.role,
       status: status ?? this.status,
@@ -5431,6 +5665,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     }
     if (parentId.present) {
       map['parent_id'] = Variable<String>(parentId.value);
+    }
+    if (branchId.present) {
+      map['branch_id'] = Variable<String>(branchId.value);
     }
     if (runId.present) {
       map['run_id'] = Variable<String>(runId.value);
@@ -5469,6 +5706,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('id: $id, ')
           ..write('conversationId: $conversationId, ')
           ..write('parentId: $parentId, ')
+          ..write('branchId: $branchId, ')
           ..write('runId: $runId, ')
           ..write('role: $role, ')
           ..write('status: $status, ')
@@ -19709,6 +19947,1909 @@ class GeneratedUiStatesCompanion extends UpdateCompanion<GeneratedUiStateRow> {
   }
 }
 
+class $ConversationBranchesTable extends ConversationBranches
+    with TableInfo<$ConversationBranchesTable, ConversationBranchRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ConversationBranchesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _parentBranchIdMeta = const VerificationMeta(
+    'parentBranchId',
+  );
+  @override
+  late final GeneratedColumn<String> parentBranchId = GeneratedColumn<String>(
+    'parent_branch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _forkAfterMessageIdMeta =
+      const VerificationMeta('forkAfterMessageId');
+  @override
+  late final GeneratedColumn<String> forkAfterMessageId =
+      GeneratedColumn<String>(
+        'fork_after_message_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _rootMessageIdMeta = const VerificationMeta(
+    'rootMessageId',
+  );
+  @override
+  late final GeneratedColumn<String> rootMessageId = GeneratedColumn<String>(
+    'root_message_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    parentBranchId,
+    forkAfterMessageId,
+    rootMessageId,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'conversation_branches';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ConversationBranchRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('parent_branch_id')) {
+      context.handle(
+        _parentBranchIdMeta,
+        parentBranchId.isAcceptableOrUnknown(
+          data['parent_branch_id']!,
+          _parentBranchIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('fork_after_message_id')) {
+      context.handle(
+        _forkAfterMessageIdMeta,
+        forkAfterMessageId.isAcceptableOrUnknown(
+          data['fork_after_message_id']!,
+          _forkAfterMessageIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('root_message_id')) {
+      context.handle(
+        _rootMessageIdMeta,
+        rootMessageId.isAcceptableOrUnknown(
+          data['root_message_id']!,
+          _rootMessageIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ConversationBranchRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ConversationBranchRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      parentBranchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}parent_branch_id'],
+      )!,
+      forkAfterMessageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}fork_after_message_id'],
+      ),
+      rootMessageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}root_message_id'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ConversationBranchesTable createAlias(String alias) {
+    return $ConversationBranchesTable(attachedDatabase, alias);
+  }
+}
+
+class ConversationBranchRow extends DataClass
+    implements Insertable<ConversationBranchRow> {
+  final String id;
+  final String conversationId;
+  final String parentBranchId;
+  final String? forkAfterMessageId;
+  final String? rootMessageId;
+  final DateTime createdAt;
+  const ConversationBranchRow({
+    required this.id,
+    required this.conversationId,
+    required this.parentBranchId,
+    this.forkAfterMessageId,
+    this.rootMessageId,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['parent_branch_id'] = Variable<String>(parentBranchId);
+    if (!nullToAbsent || forkAfterMessageId != null) {
+      map['fork_after_message_id'] = Variable<String>(forkAfterMessageId);
+    }
+    if (!nullToAbsent || rootMessageId != null) {
+      map['root_message_id'] = Variable<String>(rootMessageId);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  ConversationBranchesCompanion toCompanion(bool nullToAbsent) {
+    return ConversationBranchesCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      parentBranchId: Value(parentBranchId),
+      forkAfterMessageId: forkAfterMessageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forkAfterMessageId),
+      rootMessageId: rootMessageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rootMessageId),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ConversationBranchRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ConversationBranchRow(
+      id: serializer.fromJson<String>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      parentBranchId: serializer.fromJson<String>(json['parentBranchId']),
+      forkAfterMessageId: serializer.fromJson<String?>(
+        json['forkAfterMessageId'],
+      ),
+      rootMessageId: serializer.fromJson<String?>(json['rootMessageId']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'parentBranchId': serializer.toJson<String>(parentBranchId),
+      'forkAfterMessageId': serializer.toJson<String?>(forkAfterMessageId),
+      'rootMessageId': serializer.toJson<String?>(rootMessageId),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  ConversationBranchRow copyWith({
+    String? id,
+    String? conversationId,
+    String? parentBranchId,
+    Value<String?> forkAfterMessageId = const Value.absent(),
+    Value<String?> rootMessageId = const Value.absent(),
+    DateTime? createdAt,
+  }) => ConversationBranchRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    parentBranchId: parentBranchId ?? this.parentBranchId,
+    forkAfterMessageId: forkAfterMessageId.present
+        ? forkAfterMessageId.value
+        : this.forkAfterMessageId,
+    rootMessageId: rootMessageId.present
+        ? rootMessageId.value
+        : this.rootMessageId,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ConversationBranchRow copyWithCompanion(ConversationBranchesCompanion data) {
+    return ConversationBranchRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      parentBranchId: data.parentBranchId.present
+          ? data.parentBranchId.value
+          : this.parentBranchId,
+      forkAfterMessageId: data.forkAfterMessageId.present
+          ? data.forkAfterMessageId.value
+          : this.forkAfterMessageId,
+      rootMessageId: data.rootMessageId.present
+          ? data.rootMessageId.value
+          : this.rootMessageId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ConversationBranchRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('parentBranchId: $parentBranchId, ')
+          ..write('forkAfterMessageId: $forkAfterMessageId, ')
+          ..write('rootMessageId: $rootMessageId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    parentBranchId,
+    forkAfterMessageId,
+    rootMessageId,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ConversationBranchRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.parentBranchId == this.parentBranchId &&
+          other.forkAfterMessageId == this.forkAfterMessageId &&
+          other.rootMessageId == this.rootMessageId &&
+          other.createdAt == this.createdAt);
+}
+
+class ConversationBranchesCompanion
+    extends UpdateCompanion<ConversationBranchRow> {
+  final Value<String> id;
+  final Value<String> conversationId;
+  final Value<String> parentBranchId;
+  final Value<String?> forkAfterMessageId;
+  final Value<String?> rootMessageId;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const ConversationBranchesCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.parentBranchId = const Value.absent(),
+    this.forkAfterMessageId = const Value.absent(),
+    this.rootMessageId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ConversationBranchesCompanion.insert({
+    required String id,
+    required String conversationId,
+    this.parentBranchId = const Value.absent(),
+    this.forkAfterMessageId = const Value.absent(),
+    this.rootMessageId = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       createdAt = Value(createdAt);
+  static Insertable<ConversationBranchRow> custom({
+    Expression<String>? id,
+    Expression<String>? conversationId,
+    Expression<String>? parentBranchId,
+    Expression<String>? forkAfterMessageId,
+    Expression<String>? rootMessageId,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (parentBranchId != null) 'parent_branch_id': parentBranchId,
+      if (forkAfterMessageId != null)
+        'fork_after_message_id': forkAfterMessageId,
+      if (rootMessageId != null) 'root_message_id': rootMessageId,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ConversationBranchesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conversationId,
+    Value<String>? parentBranchId,
+    Value<String?>? forkAfterMessageId,
+    Value<String?>? rootMessageId,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ConversationBranchesCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      parentBranchId: parentBranchId ?? this.parentBranchId,
+      forkAfterMessageId: forkAfterMessageId ?? this.forkAfterMessageId,
+      rootMessageId: rootMessageId ?? this.rootMessageId,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (parentBranchId.present) {
+      map['parent_branch_id'] = Variable<String>(parentBranchId.value);
+    }
+    if (forkAfterMessageId.present) {
+      map['fork_after_message_id'] = Variable<String>(forkAfterMessageId.value);
+    }
+    if (rootMessageId.present) {
+      map['root_message_id'] = Variable<String>(rootMessageId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ConversationBranchesCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('parentBranchId: $parentBranchId, ')
+          ..write('forkAfterMessageId: $forkAfterMessageId, ')
+          ..write('rootMessageId: $rootMessageId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $WritingBlockStatesTable extends WritingBlockStates
+    with TableInfo<$WritingBlockStatesTable, WritingBlockStateRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $WritingBlockStatesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES messages (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _branchIdMeta = const VerificationMeta(
+    'branchId',
+  );
+  @override
+  late final GeneratedColumn<String> branchId = GeneratedColumn<String>(
+    'branch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _draftIdMeta = const VerificationMeta(
+    'draftId',
+  );
+  @override
+  late final GeneratedColumn<String> draftId = GeneratedColumn<String>(
+    'draft_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _blockIdMeta = const VerificationMeta(
+    'blockId',
+  );
+  @override
+  late final GeneratedColumn<String> blockId = GeneratedColumn<String>(
+    'block_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _versionsJsonMeta = const VerificationMeta(
+    'versionsJson',
+  );
+  @override
+  late final GeneratedColumn<String> versionsJson = GeneratedColumn<String>(
+    'versions_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _activeVersionIdMeta = const VerificationMeta(
+    'activeVersionId',
+  );
+  @override
+  late final GeneratedColumn<String> activeVersionId = GeneratedColumn<String>(
+    'active_version_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('v1'),
+  );
+  static const VerificationMeta _localDraftTextMeta = const VerificationMeta(
+    'localDraftText',
+  );
+  @override
+  late final GeneratedColumn<String> localDraftText = GeneratedColumn<String>(
+    'local_draft_text',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _localDraftBaseVersionIdMeta =
+      const VerificationMeta('localDraftBaseVersionId');
+  @override
+  late final GeneratedColumn<String> localDraftBaseVersionId =
+      GeneratedColumn<String>(
+        'local_draft_base_version_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _conflictPendingVersionIdMeta =
+      const VerificationMeta('conflictPendingVersionId');
+  @override
+  late final GeneratedColumn<String> conflictPendingVersionId =
+      GeneratedColumn<String>(
+        'conflict_pending_version_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    messageId,
+    branchId,
+    draftId,
+    blockId,
+    versionsJson,
+    activeVersionId,
+    localDraftText,
+    localDraftBaseVersionId,
+    conflictPendingVersionId,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'writing_block_states';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<WritingBlockStateRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('branch_id')) {
+      context.handle(
+        _branchIdMeta,
+        branchId.isAcceptableOrUnknown(data['branch_id']!, _branchIdMeta),
+      );
+    }
+    if (data.containsKey('draft_id')) {
+      context.handle(
+        _draftIdMeta,
+        draftId.isAcceptableOrUnknown(data['draft_id']!, _draftIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_draftIdMeta);
+    }
+    if (data.containsKey('block_id')) {
+      context.handle(
+        _blockIdMeta,
+        blockId.isAcceptableOrUnknown(data['block_id']!, _blockIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_blockIdMeta);
+    }
+    if (data.containsKey('versions_json')) {
+      context.handle(
+        _versionsJsonMeta,
+        versionsJson.isAcceptableOrUnknown(
+          data['versions_json']!,
+          _versionsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('active_version_id')) {
+      context.handle(
+        _activeVersionIdMeta,
+        activeVersionId.isAcceptableOrUnknown(
+          data['active_version_id']!,
+          _activeVersionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('local_draft_text')) {
+      context.handle(
+        _localDraftTextMeta,
+        localDraftText.isAcceptableOrUnknown(
+          data['local_draft_text']!,
+          _localDraftTextMeta,
+        ),
+      );
+    }
+    if (data.containsKey('local_draft_base_version_id')) {
+      context.handle(
+        _localDraftBaseVersionIdMeta,
+        localDraftBaseVersionId.isAcceptableOrUnknown(
+          data['local_draft_base_version_id']!,
+          _localDraftBaseVersionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('conflict_pending_version_id')) {
+      context.handle(
+        _conflictPendingVersionIdMeta,
+        conflictPendingVersionId.isAcceptableOrUnknown(
+          data['conflict_pending_version_id']!,
+          _conflictPendingVersionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  WritingBlockStateRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return WritingBlockStateRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      branchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}branch_id'],
+      )!,
+      draftId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}draft_id'],
+      )!,
+      blockId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}block_id'],
+      )!,
+      versionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}versions_json'],
+      )!,
+      activeVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}active_version_id'],
+      )!,
+      localDraftText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}local_draft_text'],
+      ),
+      localDraftBaseVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}local_draft_base_version_id'],
+      ),
+      conflictPendingVersionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conflict_pending_version_id'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $WritingBlockStatesTable createAlias(String alias) {
+    return $WritingBlockStatesTable(attachedDatabase, alias);
+  }
+}
+
+class WritingBlockStateRow extends DataClass
+    implements Insertable<WritingBlockStateRow> {
+  final String id;
+  final String conversationId;
+  final String messageId;
+  final String branchId;
+  final String draftId;
+  final String blockId;
+  final String versionsJson;
+  final String activeVersionId;
+  final String? localDraftText;
+  final String? localDraftBaseVersionId;
+  final String? conflictPendingVersionId;
+  final DateTime updatedAt;
+  const WritingBlockStateRow({
+    required this.id,
+    required this.conversationId,
+    required this.messageId,
+    required this.branchId,
+    required this.draftId,
+    required this.blockId,
+    required this.versionsJson,
+    required this.activeVersionId,
+    this.localDraftText,
+    this.localDraftBaseVersionId,
+    this.conflictPendingVersionId,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['message_id'] = Variable<String>(messageId);
+    map['branch_id'] = Variable<String>(branchId);
+    map['draft_id'] = Variable<String>(draftId);
+    map['block_id'] = Variable<String>(blockId);
+    map['versions_json'] = Variable<String>(versionsJson);
+    map['active_version_id'] = Variable<String>(activeVersionId);
+    if (!nullToAbsent || localDraftText != null) {
+      map['local_draft_text'] = Variable<String>(localDraftText);
+    }
+    if (!nullToAbsent || localDraftBaseVersionId != null) {
+      map['local_draft_base_version_id'] = Variable<String>(
+        localDraftBaseVersionId,
+      );
+    }
+    if (!nullToAbsent || conflictPendingVersionId != null) {
+      map['conflict_pending_version_id'] = Variable<String>(
+        conflictPendingVersionId,
+      );
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  WritingBlockStatesCompanion toCompanion(bool nullToAbsent) {
+    return WritingBlockStatesCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      messageId: Value(messageId),
+      branchId: Value(branchId),
+      draftId: Value(draftId),
+      blockId: Value(blockId),
+      versionsJson: Value(versionsJson),
+      activeVersionId: Value(activeVersionId),
+      localDraftText: localDraftText == null && nullToAbsent
+          ? const Value.absent()
+          : Value(localDraftText),
+      localDraftBaseVersionId: localDraftBaseVersionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(localDraftBaseVersionId),
+      conflictPendingVersionId: conflictPendingVersionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(conflictPendingVersionId),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory WritingBlockStateRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return WritingBlockStateRow(
+      id: serializer.fromJson<String>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      messageId: serializer.fromJson<String>(json['messageId']),
+      branchId: serializer.fromJson<String>(json['branchId']),
+      draftId: serializer.fromJson<String>(json['draftId']),
+      blockId: serializer.fromJson<String>(json['blockId']),
+      versionsJson: serializer.fromJson<String>(json['versionsJson']),
+      activeVersionId: serializer.fromJson<String>(json['activeVersionId']),
+      localDraftText: serializer.fromJson<String?>(json['localDraftText']),
+      localDraftBaseVersionId: serializer.fromJson<String?>(
+        json['localDraftBaseVersionId'],
+      ),
+      conflictPendingVersionId: serializer.fromJson<String?>(
+        json['conflictPendingVersionId'],
+      ),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'messageId': serializer.toJson<String>(messageId),
+      'branchId': serializer.toJson<String>(branchId),
+      'draftId': serializer.toJson<String>(draftId),
+      'blockId': serializer.toJson<String>(blockId),
+      'versionsJson': serializer.toJson<String>(versionsJson),
+      'activeVersionId': serializer.toJson<String>(activeVersionId),
+      'localDraftText': serializer.toJson<String?>(localDraftText),
+      'localDraftBaseVersionId': serializer.toJson<String?>(
+        localDraftBaseVersionId,
+      ),
+      'conflictPendingVersionId': serializer.toJson<String?>(
+        conflictPendingVersionId,
+      ),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  WritingBlockStateRow copyWith({
+    String? id,
+    String? conversationId,
+    String? messageId,
+    String? branchId,
+    String? draftId,
+    String? blockId,
+    String? versionsJson,
+    String? activeVersionId,
+    Value<String?> localDraftText = const Value.absent(),
+    Value<String?> localDraftBaseVersionId = const Value.absent(),
+    Value<String?> conflictPendingVersionId = const Value.absent(),
+    DateTime? updatedAt,
+  }) => WritingBlockStateRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    messageId: messageId ?? this.messageId,
+    branchId: branchId ?? this.branchId,
+    draftId: draftId ?? this.draftId,
+    blockId: blockId ?? this.blockId,
+    versionsJson: versionsJson ?? this.versionsJson,
+    activeVersionId: activeVersionId ?? this.activeVersionId,
+    localDraftText: localDraftText.present
+        ? localDraftText.value
+        : this.localDraftText,
+    localDraftBaseVersionId: localDraftBaseVersionId.present
+        ? localDraftBaseVersionId.value
+        : this.localDraftBaseVersionId,
+    conflictPendingVersionId: conflictPendingVersionId.present
+        ? conflictPendingVersionId.value
+        : this.conflictPendingVersionId,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  WritingBlockStateRow copyWithCompanion(WritingBlockStatesCompanion data) {
+    return WritingBlockStateRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      branchId: data.branchId.present ? data.branchId.value : this.branchId,
+      draftId: data.draftId.present ? data.draftId.value : this.draftId,
+      blockId: data.blockId.present ? data.blockId.value : this.blockId,
+      versionsJson: data.versionsJson.present
+          ? data.versionsJson.value
+          : this.versionsJson,
+      activeVersionId: data.activeVersionId.present
+          ? data.activeVersionId.value
+          : this.activeVersionId,
+      localDraftText: data.localDraftText.present
+          ? data.localDraftText.value
+          : this.localDraftText,
+      localDraftBaseVersionId: data.localDraftBaseVersionId.present
+          ? data.localDraftBaseVersionId.value
+          : this.localDraftBaseVersionId,
+      conflictPendingVersionId: data.conflictPendingVersionId.present
+          ? data.conflictPendingVersionId.value
+          : this.conflictPendingVersionId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WritingBlockStateRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('branchId: $branchId, ')
+          ..write('draftId: $draftId, ')
+          ..write('blockId: $blockId, ')
+          ..write('versionsJson: $versionsJson, ')
+          ..write('activeVersionId: $activeVersionId, ')
+          ..write('localDraftText: $localDraftText, ')
+          ..write('localDraftBaseVersionId: $localDraftBaseVersionId, ')
+          ..write('conflictPendingVersionId: $conflictPendingVersionId, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    messageId,
+    branchId,
+    draftId,
+    blockId,
+    versionsJson,
+    activeVersionId,
+    localDraftText,
+    localDraftBaseVersionId,
+    conflictPendingVersionId,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is WritingBlockStateRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.messageId == this.messageId &&
+          other.branchId == this.branchId &&
+          other.draftId == this.draftId &&
+          other.blockId == this.blockId &&
+          other.versionsJson == this.versionsJson &&
+          other.activeVersionId == this.activeVersionId &&
+          other.localDraftText == this.localDraftText &&
+          other.localDraftBaseVersionId == this.localDraftBaseVersionId &&
+          other.conflictPendingVersionId == this.conflictPendingVersionId &&
+          other.updatedAt == this.updatedAt);
+}
+
+class WritingBlockStatesCompanion
+    extends UpdateCompanion<WritingBlockStateRow> {
+  final Value<String> id;
+  final Value<String> conversationId;
+  final Value<String> messageId;
+  final Value<String> branchId;
+  final Value<String> draftId;
+  final Value<String> blockId;
+  final Value<String> versionsJson;
+  final Value<String> activeVersionId;
+  final Value<String?> localDraftText;
+  final Value<String?> localDraftBaseVersionId;
+  final Value<String?> conflictPendingVersionId;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const WritingBlockStatesCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.branchId = const Value.absent(),
+    this.draftId = const Value.absent(),
+    this.blockId = const Value.absent(),
+    this.versionsJson = const Value.absent(),
+    this.activeVersionId = const Value.absent(),
+    this.localDraftText = const Value.absent(),
+    this.localDraftBaseVersionId = const Value.absent(),
+    this.conflictPendingVersionId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  WritingBlockStatesCompanion.insert({
+    required String id,
+    required String conversationId,
+    required String messageId,
+    this.branchId = const Value.absent(),
+    required String draftId,
+    required String blockId,
+    this.versionsJson = const Value.absent(),
+    this.activeVersionId = const Value.absent(),
+    this.localDraftText = const Value.absent(),
+    this.localDraftBaseVersionId = const Value.absent(),
+    this.conflictPendingVersionId = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       messageId = Value(messageId),
+       draftId = Value(draftId),
+       blockId = Value(blockId),
+       updatedAt = Value(updatedAt);
+  static Insertable<WritingBlockStateRow> custom({
+    Expression<String>? id,
+    Expression<String>? conversationId,
+    Expression<String>? messageId,
+    Expression<String>? branchId,
+    Expression<String>? draftId,
+    Expression<String>? blockId,
+    Expression<String>? versionsJson,
+    Expression<String>? activeVersionId,
+    Expression<String>? localDraftText,
+    Expression<String>? localDraftBaseVersionId,
+    Expression<String>? conflictPendingVersionId,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (messageId != null) 'message_id': messageId,
+      if (branchId != null) 'branch_id': branchId,
+      if (draftId != null) 'draft_id': draftId,
+      if (blockId != null) 'block_id': blockId,
+      if (versionsJson != null) 'versions_json': versionsJson,
+      if (activeVersionId != null) 'active_version_id': activeVersionId,
+      if (localDraftText != null) 'local_draft_text': localDraftText,
+      if (localDraftBaseVersionId != null)
+        'local_draft_base_version_id': localDraftBaseVersionId,
+      if (conflictPendingVersionId != null)
+        'conflict_pending_version_id': conflictPendingVersionId,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  WritingBlockStatesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conversationId,
+    Value<String>? messageId,
+    Value<String>? branchId,
+    Value<String>? draftId,
+    Value<String>? blockId,
+    Value<String>? versionsJson,
+    Value<String>? activeVersionId,
+    Value<String?>? localDraftText,
+    Value<String?>? localDraftBaseVersionId,
+    Value<String?>? conflictPendingVersionId,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return WritingBlockStatesCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      messageId: messageId ?? this.messageId,
+      branchId: branchId ?? this.branchId,
+      draftId: draftId ?? this.draftId,
+      blockId: blockId ?? this.blockId,
+      versionsJson: versionsJson ?? this.versionsJson,
+      activeVersionId: activeVersionId ?? this.activeVersionId,
+      localDraftText: localDraftText ?? this.localDraftText,
+      localDraftBaseVersionId:
+          localDraftBaseVersionId ?? this.localDraftBaseVersionId,
+      conflictPendingVersionId:
+          conflictPendingVersionId ?? this.conflictPendingVersionId,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (branchId.present) {
+      map['branch_id'] = Variable<String>(branchId.value);
+    }
+    if (draftId.present) {
+      map['draft_id'] = Variable<String>(draftId.value);
+    }
+    if (blockId.present) {
+      map['block_id'] = Variable<String>(blockId.value);
+    }
+    if (versionsJson.present) {
+      map['versions_json'] = Variable<String>(versionsJson.value);
+    }
+    if (activeVersionId.present) {
+      map['active_version_id'] = Variable<String>(activeVersionId.value);
+    }
+    if (localDraftText.present) {
+      map['local_draft_text'] = Variable<String>(localDraftText.value);
+    }
+    if (localDraftBaseVersionId.present) {
+      map['local_draft_base_version_id'] = Variable<String>(
+        localDraftBaseVersionId.value,
+      );
+    }
+    if (conflictPendingVersionId.present) {
+      map['conflict_pending_version_id'] = Variable<String>(
+        conflictPendingVersionId.value,
+      );
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WritingBlockStatesCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('branchId: $branchId, ')
+          ..write('draftId: $draftId, ')
+          ..write('blockId: $blockId, ')
+          ..write('versionsJson: $versionsJson, ')
+          ..write('activeVersionId: $activeVersionId, ')
+          ..write('localDraftText: $localDraftText, ')
+          ..write('localDraftBaseVersionId: $localDraftBaseVersionId, ')
+          ..write('conflictPendingVersionId: $conflictPendingVersionId, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $QueuedChatMessagesTable extends QueuedChatMessages
+    with TableInfo<$QueuedChatMessagesTable, QueuedChatMessageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $QueuedChatMessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _branchIdMeta = const VerificationMeta(
+    'branchId',
+  );
+  @override
+  late final GeneratedColumn<String> branchId = GeneratedColumn<String>(
+    'branch_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attachmentIdsJsonMeta = const VerificationMeta(
+    'attachmentIdsJson',
+  );
+  @override
+  late final GeneratedColumn<String> attachmentIdsJson =
+      GeneratedColumn<String>(
+        'attachment_ids_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
+  static const VerificationMeta _frozenDraftSnapshotJsonMeta =
+      const VerificationMeta('frozenDraftSnapshotJson');
+  @override
+  late final GeneratedColumn<String> frozenDraftSnapshotJson =
+      GeneratedColumn<String>(
+        'frozen_draft_snapshot_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _uiEventJsonMeta = const VerificationMeta(
+    'uiEventJson',
+  );
+  @override
+  late final GeneratedColumn<String> uiEventJson = GeneratedColumn<String>(
+    'ui_event_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _pausedMeta = const VerificationMeta('paused');
+  @override
+  late final GeneratedColumn<bool> paused = GeneratedColumn<bool>(
+    'paused',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("paused" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    branchId,
+    kind,
+    content,
+    attachmentIdsJson,
+    frozenDraftSnapshotJson,
+    uiEventJson,
+    position,
+    paused,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'queued_chat_messages';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<QueuedChatMessageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('branch_id')) {
+      context.handle(
+        _branchIdMeta,
+        branchId.isAcceptableOrUnknown(data['branch_id']!, _branchIdMeta),
+      );
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('attachment_ids_json')) {
+      context.handle(
+        _attachmentIdsJsonMeta,
+        attachmentIdsJson.isAcceptableOrUnknown(
+          data['attachment_ids_json']!,
+          _attachmentIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('frozen_draft_snapshot_json')) {
+      context.handle(
+        _frozenDraftSnapshotJsonMeta,
+        frozenDraftSnapshotJson.isAcceptableOrUnknown(
+          data['frozen_draft_snapshot_json']!,
+          _frozenDraftSnapshotJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ui_event_json')) {
+      context.handle(
+        _uiEventJsonMeta,
+        uiEventJson.isAcceptableOrUnknown(
+          data['ui_event_json']!,
+          _uiEventJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('paused')) {
+      context.handle(
+        _pausedMeta,
+        paused.isAcceptableOrUnknown(data['paused']!, _pausedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  QueuedChatMessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return QueuedChatMessageRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      branchId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}branch_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      attachmentIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attachment_ids_json'],
+      )!,
+      frozenDraftSnapshotJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}frozen_draft_snapshot_json'],
+      ),
+      uiEventJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ui_event_json'],
+      ),
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      paused: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}paused'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $QueuedChatMessagesTable createAlias(String alias) {
+    return $QueuedChatMessagesTable(attachedDatabase, alias);
+  }
+}
+
+class QueuedChatMessageRow extends DataClass
+    implements Insertable<QueuedChatMessageRow> {
+  /// 客户端幂等消息 ID（与最终落库消息协调去重）。
+  final String id;
+  final String conversationId;
+  final String branchId;
+
+  /// `queue` 或 `steering`。
+  final String kind;
+  final String content;
+  final String attachmentIdsJson;
+  final String? frozenDraftSnapshotJson;
+  final String? uiEventJson;
+  final int position;
+  final bool paused;
+  final DateTime createdAt;
+  const QueuedChatMessageRow({
+    required this.id,
+    required this.conversationId,
+    required this.branchId,
+    required this.kind,
+    required this.content,
+    required this.attachmentIdsJson,
+    this.frozenDraftSnapshotJson,
+    this.uiEventJson,
+    required this.position,
+    required this.paused,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['branch_id'] = Variable<String>(branchId);
+    map['kind'] = Variable<String>(kind);
+    map['content'] = Variable<String>(content);
+    map['attachment_ids_json'] = Variable<String>(attachmentIdsJson);
+    if (!nullToAbsent || frozenDraftSnapshotJson != null) {
+      map['frozen_draft_snapshot_json'] = Variable<String>(
+        frozenDraftSnapshotJson,
+      );
+    }
+    if (!nullToAbsent || uiEventJson != null) {
+      map['ui_event_json'] = Variable<String>(uiEventJson);
+    }
+    map['position'] = Variable<int>(position);
+    map['paused'] = Variable<bool>(paused);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  QueuedChatMessagesCompanion toCompanion(bool nullToAbsent) {
+    return QueuedChatMessagesCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      branchId: Value(branchId),
+      kind: Value(kind),
+      content: Value(content),
+      attachmentIdsJson: Value(attachmentIdsJson),
+      frozenDraftSnapshotJson: frozenDraftSnapshotJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(frozenDraftSnapshotJson),
+      uiEventJson: uiEventJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(uiEventJson),
+      position: Value(position),
+      paused: Value(paused),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory QueuedChatMessageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return QueuedChatMessageRow(
+      id: serializer.fromJson<String>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      branchId: serializer.fromJson<String>(json['branchId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      content: serializer.fromJson<String>(json['content']),
+      attachmentIdsJson: serializer.fromJson<String>(json['attachmentIdsJson']),
+      frozenDraftSnapshotJson: serializer.fromJson<String?>(
+        json['frozenDraftSnapshotJson'],
+      ),
+      uiEventJson: serializer.fromJson<String?>(json['uiEventJson']),
+      position: serializer.fromJson<int>(json['position']),
+      paused: serializer.fromJson<bool>(json['paused']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'branchId': serializer.toJson<String>(branchId),
+      'kind': serializer.toJson<String>(kind),
+      'content': serializer.toJson<String>(content),
+      'attachmentIdsJson': serializer.toJson<String>(attachmentIdsJson),
+      'frozenDraftSnapshotJson': serializer.toJson<String?>(
+        frozenDraftSnapshotJson,
+      ),
+      'uiEventJson': serializer.toJson<String?>(uiEventJson),
+      'position': serializer.toJson<int>(position),
+      'paused': serializer.toJson<bool>(paused),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  QueuedChatMessageRow copyWith({
+    String? id,
+    String? conversationId,
+    String? branchId,
+    String? kind,
+    String? content,
+    String? attachmentIdsJson,
+    Value<String?> frozenDraftSnapshotJson = const Value.absent(),
+    Value<String?> uiEventJson = const Value.absent(),
+    int? position,
+    bool? paused,
+    DateTime? createdAt,
+  }) => QueuedChatMessageRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    branchId: branchId ?? this.branchId,
+    kind: kind ?? this.kind,
+    content: content ?? this.content,
+    attachmentIdsJson: attachmentIdsJson ?? this.attachmentIdsJson,
+    frozenDraftSnapshotJson: frozenDraftSnapshotJson.present
+        ? frozenDraftSnapshotJson.value
+        : this.frozenDraftSnapshotJson,
+    uiEventJson: uiEventJson.present ? uiEventJson.value : this.uiEventJson,
+    position: position ?? this.position,
+    paused: paused ?? this.paused,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  QueuedChatMessageRow copyWithCompanion(QueuedChatMessagesCompanion data) {
+    return QueuedChatMessageRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      branchId: data.branchId.present ? data.branchId.value : this.branchId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      content: data.content.present ? data.content.value : this.content,
+      attachmentIdsJson: data.attachmentIdsJson.present
+          ? data.attachmentIdsJson.value
+          : this.attachmentIdsJson,
+      frozenDraftSnapshotJson: data.frozenDraftSnapshotJson.present
+          ? data.frozenDraftSnapshotJson.value
+          : this.frozenDraftSnapshotJson,
+      uiEventJson: data.uiEventJson.present
+          ? data.uiEventJson.value
+          : this.uiEventJson,
+      position: data.position.present ? data.position.value : this.position,
+      paused: data.paused.present ? data.paused.value : this.paused,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QueuedChatMessageRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('branchId: $branchId, ')
+          ..write('kind: $kind, ')
+          ..write('content: $content, ')
+          ..write('attachmentIdsJson: $attachmentIdsJson, ')
+          ..write('frozenDraftSnapshotJson: $frozenDraftSnapshotJson, ')
+          ..write('uiEventJson: $uiEventJson, ')
+          ..write('position: $position, ')
+          ..write('paused: $paused, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    branchId,
+    kind,
+    content,
+    attachmentIdsJson,
+    frozenDraftSnapshotJson,
+    uiEventJson,
+    position,
+    paused,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is QueuedChatMessageRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.branchId == this.branchId &&
+          other.kind == this.kind &&
+          other.content == this.content &&
+          other.attachmentIdsJson == this.attachmentIdsJson &&
+          other.frozenDraftSnapshotJson == this.frozenDraftSnapshotJson &&
+          other.uiEventJson == this.uiEventJson &&
+          other.position == this.position &&
+          other.paused == this.paused &&
+          other.createdAt == this.createdAt);
+}
+
+class QueuedChatMessagesCompanion
+    extends UpdateCompanion<QueuedChatMessageRow> {
+  final Value<String> id;
+  final Value<String> conversationId;
+  final Value<String> branchId;
+  final Value<String> kind;
+  final Value<String> content;
+  final Value<String> attachmentIdsJson;
+  final Value<String?> frozenDraftSnapshotJson;
+  final Value<String?> uiEventJson;
+  final Value<int> position;
+  final Value<bool> paused;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const QueuedChatMessagesCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.branchId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.content = const Value.absent(),
+    this.attachmentIdsJson = const Value.absent(),
+    this.frozenDraftSnapshotJson = const Value.absent(),
+    this.uiEventJson = const Value.absent(),
+    this.position = const Value.absent(),
+    this.paused = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  QueuedChatMessagesCompanion.insert({
+    required String id,
+    required String conversationId,
+    this.branchId = const Value.absent(),
+    required String kind,
+    required String content,
+    this.attachmentIdsJson = const Value.absent(),
+    this.frozenDraftSnapshotJson = const Value.absent(),
+    this.uiEventJson = const Value.absent(),
+    this.position = const Value.absent(),
+    this.paused = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       kind = Value(kind),
+       content = Value(content),
+       createdAt = Value(createdAt);
+  static Insertable<QueuedChatMessageRow> custom({
+    Expression<String>? id,
+    Expression<String>? conversationId,
+    Expression<String>? branchId,
+    Expression<String>? kind,
+    Expression<String>? content,
+    Expression<String>? attachmentIdsJson,
+    Expression<String>? frozenDraftSnapshotJson,
+    Expression<String>? uiEventJson,
+    Expression<int>? position,
+    Expression<bool>? paused,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (branchId != null) 'branch_id': branchId,
+      if (kind != null) 'kind': kind,
+      if (content != null) 'content': content,
+      if (attachmentIdsJson != null) 'attachment_ids_json': attachmentIdsJson,
+      if (frozenDraftSnapshotJson != null)
+        'frozen_draft_snapshot_json': frozenDraftSnapshotJson,
+      if (uiEventJson != null) 'ui_event_json': uiEventJson,
+      if (position != null) 'position': position,
+      if (paused != null) 'paused': paused,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  QueuedChatMessagesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? conversationId,
+    Value<String>? branchId,
+    Value<String>? kind,
+    Value<String>? content,
+    Value<String>? attachmentIdsJson,
+    Value<String?>? frozenDraftSnapshotJson,
+    Value<String?>? uiEventJson,
+    Value<int>? position,
+    Value<bool>? paused,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return QueuedChatMessagesCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      branchId: branchId ?? this.branchId,
+      kind: kind ?? this.kind,
+      content: content ?? this.content,
+      attachmentIdsJson: attachmentIdsJson ?? this.attachmentIdsJson,
+      frozenDraftSnapshotJson:
+          frozenDraftSnapshotJson ?? this.frozenDraftSnapshotJson,
+      uiEventJson: uiEventJson ?? this.uiEventJson,
+      position: position ?? this.position,
+      paused: paused ?? this.paused,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (branchId.present) {
+      map['branch_id'] = Variable<String>(branchId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (attachmentIdsJson.present) {
+      map['attachment_ids_json'] = Variable<String>(attachmentIdsJson.value);
+    }
+    if (frozenDraftSnapshotJson.present) {
+      map['frozen_draft_snapshot_json'] = Variable<String>(
+        frozenDraftSnapshotJson.value,
+      );
+    }
+    if (uiEventJson.present) {
+      map['ui_event_json'] = Variable<String>(uiEventJson.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (paused.present) {
+      map['paused'] = Variable<bool>(paused.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QueuedChatMessagesCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('branchId: $branchId, ')
+          ..write('kind: $kind, ')
+          ..write('content: $content, ')
+          ..write('attachmentIdsJson: $attachmentIdsJson, ')
+          ..write('frozenDraftSnapshotJson: $frozenDraftSnapshotJson, ')
+          ..write('uiEventJson: $uiEventJson, ')
+          ..write('position: $position, ')
+          ..write('paused: $paused, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -19760,6 +21901,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $GeneratedUiStatesTable generatedUiStates =
       $GeneratedUiStatesTable(this);
+  late final $ConversationBranchesTable conversationBranches =
+      $ConversationBranchesTable(this);
+  late final $WritingBlockStatesTable writingBlockStates =
+      $WritingBlockStatesTable(this);
+  late final $QueuedChatMessagesTable queuedChatMessages =
+      $QueuedChatMessagesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -19794,6 +21941,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     sideAskThreads,
     sideAskMessages,
     generatedUiStates,
+    conversationBranches,
+    writingBlockStates,
+    queuedChatMessages,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -19927,6 +22077,34 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('generated_ui_states', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('conversation_branches', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('writing_block_states', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'messages',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('writing_block_states', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('queued_chat_messages', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -20827,6 +23005,8 @@ typedef $$AssistantsTableCreateCompanionBuilder = AssistantsCompanion Function({
   Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
   Value<bool> generativeUiEnabled,
+  Value<String?> behaviorTemplateConfigJson,
+  Value<bool> writingBlockEnabled,
   required DateTime createdAt,
   Value<int> rowid,
 });
@@ -20845,6 +23025,8 @@ typedef $$AssistantsTableUpdateCompanionBuilder = AssistantsCompanion Function({
   Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
   Value<bool> generativeUiEnabled,
+  Value<String?> behaviorTemplateConfigJson,
+  Value<bool> writingBlockEnabled,
   Value<DateTime> createdAt,
   Value<int> rowid,
 });
@@ -20925,6 +23107,16 @@ class $$AssistantsTableFilterComposer
 
   ColumnFilters<bool> get generativeUiEnabled => $composableBuilder(
     column: $table.generativeUiEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get behaviorTemplateConfigJson => $composableBuilder(
+    column: $table.behaviorTemplateConfigJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get writingBlockEnabled => $composableBuilder(
+    column: $table.writingBlockEnabled,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -21013,6 +23205,16 @@ class $$AssistantsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get behaviorTemplateConfigJson => $composableBuilder(
+    column: $table.behaviorTemplateConfigJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get writingBlockEnabled => $composableBuilder(
+    column: $table.writingBlockEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -21086,6 +23288,16 @@ class $$AssistantsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get behaviorTemplateConfigJson => $composableBuilder(
+    column: $table.behaviorTemplateConfigJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get writingBlockEnabled => $composableBuilder(
+    column: $table.writingBlockEnabled,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -21135,6 +23347,9 @@ class $$AssistantsTableTableManager
                 Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
                 Value<bool> generativeUiEnabled = const Value.absent(),
+                Value<String?> behaviorTemplateConfigJson =
+                    const Value.absent(),
+                Value<bool> writingBlockEnabled = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion(
@@ -21152,6 +23367,8 @@ class $$AssistantsTableTableManager
                 contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
                 generativeUiEnabled: generativeUiEnabled,
+                behaviorTemplateConfigJson: behaviorTemplateConfigJson,
+                writingBlockEnabled: writingBlockEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -21171,6 +23388,9 @@ class $$AssistantsTableTableManager
                 Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
                 Value<bool> generativeUiEnabled = const Value.absent(),
+                Value<String?> behaviorTemplateConfigJson =
+                    const Value.absent(),
+                Value<bool> writingBlockEnabled = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion.insert(
@@ -21188,6 +23408,8 @@ class $$AssistantsTableTableManager
                 contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
                 generativeUiEnabled: generativeUiEnabled,
+                behaviorTemplateConfigJson: behaviorTemplateConfigJson,
+                writingBlockEnabled: writingBlockEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -22949,6 +25171,7 @@ typedef $$ConversationsTableCreateCompanionBuilder =
       Value<String?> currentMessageId,
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
+      Value<ConversationMode> conversationMode,
       Value<bool> pinned,
       Value<bool> isTemporary,
       Value<String?> sessionContextPolicyJson,
@@ -22967,6 +25190,7 @@ typedef $$ConversationsTableUpdateCompanionBuilder =
       Value<String?> currentMessageId,
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
+      Value<ConversationMode> conversationMode,
       Value<bool> pinned,
       Value<bool> isTemporary,
       Value<String?> sessionContextPolicyJson,
@@ -23211,6 +25435,79 @@ final class $$ConversationsTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<
+    $ConversationBranchesTable,
+    List<ConversationBranchRow>
+  >
+  _conversationBranchesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.conversationBranches,
+        aliasName: 'conversations__id__conversation_branches__conversation_id',
+      );
+
+  $$ConversationBranchesTableProcessedTableManager
+  get conversationBranchesRefs {
+    final manager = $$ConversationBranchesTableTableManager(
+      $_db,
+      $_db.conversationBranches,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _conversationBranchesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $WritingBlockStatesTable,
+    List<WritingBlockStateRow>
+  >
+  _writingBlockStatesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.writingBlockStates,
+        aliasName: 'conversations__id__writing_block_states__conversation_id',
+      );
+
+  $$WritingBlockStatesTableProcessedTableManager get writingBlockStatesRefs {
+    final manager = $$WritingBlockStatesTableTableManager(
+      $_db,
+      $_db.writingBlockStates,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _writingBlockStatesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $QueuedChatMessagesTable,
+    List<QueuedChatMessageRow>
+  >
+  _queuedChatMessagesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.queuedChatMessages,
+        aliasName: 'conversations__id__queued_chat_messages__conversation_id',
+      );
+
+  $$QueuedChatMessagesTableProcessedTableManager get queuedChatMessagesRefs {
+    final manager = $$QueuedChatMessagesTableTableManager(
+      $_db,
+      $_db.queuedChatMessages,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _queuedChatMessagesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$ConversationsTableFilterComposer
@@ -23255,6 +25552,12 @@ class $$ConversationsTableFilterComposer
   ColumnWithTypeConverterFilters<PermissionMode, PermissionMode, String>
   get permissionMode => $composableBuilder(
     column: $table.permissionMode,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<ConversationMode, ConversationMode, String>
+  get conversationMode => $composableBuilder(
+    column: $table.conversationMode,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
@@ -23582,6 +25885,81 @@ class $$ConversationsTableFilterComposer
     );
     return f(composer);
   }
+
+  Expression<bool> conversationBranchesRefs(
+    Expression<bool> Function($$ConversationBranchesTableFilterComposer f) f,
+  ) {
+    final $$ConversationBranchesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.conversationBranches,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationBranchesTableFilterComposer(
+            $db: $db,
+            $table: $db.conversationBranches,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> writingBlockStatesRefs(
+    Expression<bool> Function($$WritingBlockStatesTableFilterComposer f) f,
+  ) {
+    final $$WritingBlockStatesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.writingBlockStates,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WritingBlockStatesTableFilterComposer(
+            $db: $db,
+            $table: $db.writingBlockStates,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> queuedChatMessagesRefs(
+    Expression<bool> Function($$QueuedChatMessagesTableFilterComposer f) f,
+  ) {
+    final $$QueuedChatMessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.queuedChatMessages,
+      getReferencedColumn: (t) => t.conversationId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$QueuedChatMessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.queuedChatMessages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$ConversationsTableOrderingComposer
@@ -23625,6 +26003,11 @@ class $$ConversationsTableOrderingComposer
 
   ColumnOrderings<String> get permissionMode => $composableBuilder(
     column: $table.permissionMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationMode => $composableBuilder(
+    column: $table.conversationMode,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -23740,6 +26123,12 @@ class $$ConversationsTableAnnotationComposer
         column: $table.permissionMode,
         builder: (column) => column,
       );
+
+  GeneratedColumnWithTypeConverter<ConversationMode, String>
+  get conversationMode => $composableBuilder(
+    column: $table.conversationMode,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<bool> get pinned =>
       $composableBuilder(column: $table.pinned, builder: (column) => column);
@@ -24060,6 +26449,84 @@ class $$ConversationsTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> conversationBranchesRefs<T extends Object>(
+    Expression<T> Function($$ConversationBranchesTableAnnotationComposer a) f,
+  ) {
+    final $$ConversationBranchesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.conversationBranches,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ConversationBranchesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.conversationBranches,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
+  Expression<T> writingBlockStatesRefs<T extends Object>(
+    Expression<T> Function($$WritingBlockStatesTableAnnotationComposer a) f,
+  ) {
+    final $$WritingBlockStatesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.writingBlockStates,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$WritingBlockStatesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.writingBlockStates,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
+  Expression<T> queuedChatMessagesRefs<T extends Object>(
+    Expression<T> Function($$QueuedChatMessagesTableAnnotationComposer a) f,
+  ) {
+    final $$QueuedChatMessagesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.queuedChatMessages,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$QueuedChatMessagesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.queuedChatMessages,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$ConversationsTableTableManager
@@ -24088,6 +26555,9 @@ class $$ConversationsTableTableManager
             bool commandTasksRefs,
             bool sideAskThreadsRefs,
             bool generatedUiStatesRefs,
+            bool conversationBranchesRefs,
+            bool writingBlockStatesRefs,
+            bool queuedChatMessagesRefs,
           })
         > {
   $$ConversationsTableTableManager(_$AppDatabase db, $ConversationsTable table)
@@ -24112,6 +26582,7 @@ class $$ConversationsTableTableManager
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
+                Value<ConversationMode> conversationMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 Value<bool> isTemporary = const Value.absent(),
                 Value<String?> sessionContextPolicyJson = const Value.absent(),
@@ -24128,6 +26599,7 @@ class $$ConversationsTableTableManager
                 currentMessageId: currentMessageId,
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
+                conversationMode: conversationMode,
                 pinned: pinned,
                 isTemporary: isTemporary,
                 sessionContextPolicyJson: sessionContextPolicyJson,
@@ -24146,6 +26618,7 @@ class $$ConversationsTableTableManager
                 Value<String?> currentMessageId = const Value.absent(),
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
+                Value<ConversationMode> conversationMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 Value<bool> isTemporary = const Value.absent(),
                 Value<String?> sessionContextPolicyJson = const Value.absent(),
@@ -24162,6 +26635,7 @@ class $$ConversationsTableTableManager
                 currentMessageId: currentMessageId,
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
+                conversationMode: conversationMode,
                 pinned: pinned,
                 isTemporary: isTemporary,
                 sessionContextPolicyJson: sessionContextPolicyJson,
@@ -24191,6 +26665,9 @@ class $$ConversationsTableTableManager
                 commandTasksRefs = false,
                 sideAskThreadsRefs = false,
                 generatedUiStatesRefs = false,
+                conversationBranchesRefs = false,
+                writingBlockStatesRefs = false,
+                queuedChatMessagesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -24206,6 +26683,9 @@ class $$ConversationsTableTableManager
                     if (commandTasksRefs) db.commandTasks,
                     if (sideAskThreadsRefs) db.sideAskThreads,
                     if (generatedUiStatesRefs) db.generatedUiStates,
+                    if (conversationBranchesRefs) db.conversationBranches,
+                    if (writingBlockStatesRefs) db.writingBlockStates,
+                    if (queuedChatMessagesRefs) db.queuedChatMessages,
                   ],
                   addJoins:
                       <
@@ -24460,6 +26940,69 @@ class $$ConversationsTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (conversationBranchesRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          ConversationBranchRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._conversationBranchesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).conversationBranchesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                      if (writingBlockStatesRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          WritingBlockStateRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._writingBlockStatesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).writingBlockStatesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
+                      if (queuedChatMessagesRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          QueuedChatMessageRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._queuedChatMessagesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).queuedChatMessagesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -24493,12 +27036,16 @@ typedef $$ConversationsTableProcessedTableManager =
         bool commandTasksRefs,
         bool sideAskThreadsRefs,
         bool generatedUiStatesRefs,
+        bool conversationBranchesRefs,
+        bool writingBlockStatesRefs,
+        bool queuedChatMessagesRefs,
       })
     >;
 typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   required String id,
   required String conversationId,
   Value<String?> parentId,
+  Value<String> branchId,
   Value<String?> runId,
   required ChatRole role,
   required MessageStatus status,
@@ -24512,6 +27059,7 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String> id,
   Value<String> conversationId,
   Value<String?> parentId,
+  Value<String> branchId,
   Value<String?> runId,
   Value<ChatRole> role,
   Value<MessageStatus> status,
@@ -24564,6 +27112,30 @@ final class $$MessagesTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<
+    $WritingBlockStatesTable,
+    List<WritingBlockStateRow>
+  >
+  _writingBlockStatesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.writingBlockStates,
+        aliasName: 'messages__id__writing_block_states__message_id',
+      );
+
+  $$WritingBlockStatesTableProcessedTableManager get writingBlockStatesRefs {
+    final manager = $$WritingBlockStatesTableTableManager(
+      $_db,
+      $_db.writingBlockStates,
+    ).filter((f) => f.messageId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _writingBlockStatesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$MessagesTableFilterComposer
@@ -24582,6 +27154,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get parentId => $composableBuilder(
     column: $table.parentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get branchId => $composableBuilder(
+    column: $table.branchId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -24669,6 +27246,31 @@ class $$MessagesTableFilterComposer
     );
     return f(composer);
   }
+
+  Expression<bool> writingBlockStatesRefs(
+    Expression<bool> Function($$WritingBlockStatesTableFilterComposer f) f,
+  ) {
+    final $$WritingBlockStatesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.writingBlockStates,
+      getReferencedColumn: (t) => t.messageId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$WritingBlockStatesTableFilterComposer(
+            $db: $db,
+            $table: $db.writingBlockStates,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MessagesTableOrderingComposer
@@ -24687,6 +27289,11 @@ class $$MessagesTableOrderingComposer
 
   ColumnOrderings<String> get parentId => $composableBuilder(
     column: $table.parentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get branchId => $composableBuilder(
+    column: $table.branchId,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -24764,6 +27371,9 @@ class $$MessagesTableAnnotationComposer
   GeneratedColumn<String> get parentId =>
       $composableBuilder(column: $table.parentId, builder: (column) => column);
 
+  GeneratedColumn<String> get branchId =>
+      $composableBuilder(column: $table.branchId, builder: (column) => column);
+
   GeneratedColumn<String> get runId =>
       $composableBuilder(column: $table.runId, builder: (column) => column);
 
@@ -24837,6 +27447,32 @@ class $$MessagesTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> writingBlockStatesRefs<T extends Object>(
+    Expression<T> Function($$WritingBlockStatesTableAnnotationComposer a) f,
+  ) {
+    final $$WritingBlockStatesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.writingBlockStates,
+          getReferencedColumn: (t) => t.messageId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$WritingBlockStatesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.writingBlockStates,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$MessagesTableTableManager
@@ -24855,6 +27491,7 @@ class $$MessagesTableTableManager
           PrefetchHooks Function({
             bool conversationId,
             bool generatedUiStatesRefs,
+            bool writingBlockStatesRefs,
           })
         > {
   $$MessagesTableTableManager(_$AppDatabase db, $MessagesTable table)
@@ -24873,6 +27510,7 @@ class $$MessagesTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> conversationId = const Value.absent(),
                 Value<String?> parentId = const Value.absent(),
+                Value<String> branchId = const Value.absent(),
                 Value<String?> runId = const Value.absent(),
                 Value<ChatRole> role = const Value.absent(),
                 Value<MessageStatus> status = const Value.absent(),
@@ -24885,6 +27523,7 @@ class $$MessagesTableTableManager
                 id: id,
                 conversationId: conversationId,
                 parentId: parentId,
+                branchId: branchId,
                 runId: runId,
                 role: role,
                 status: status,
@@ -24899,6 +27538,7 @@ class $$MessagesTableTableManager
                 required String id,
                 required String conversationId,
                 Value<String?> parentId = const Value.absent(),
+                Value<String> branchId = const Value.absent(),
                 Value<String?> runId = const Value.absent(),
                 required ChatRole role,
                 required MessageStatus status,
@@ -24911,6 +27551,7 @@ class $$MessagesTableTableManager
                 id: id,
                 conversationId: conversationId,
                 parentId: parentId,
+                branchId: branchId,
                 runId: runId,
                 role: role,
                 status: status,
@@ -24929,11 +27570,16 @@ class $$MessagesTableTableManager
               )
               .toList(),
           prefetchHooksCallback:
-              ({conversationId = false, generatedUiStatesRefs = false}) {
+              ({
+                conversationId = false,
+                generatedUiStatesRefs = false,
+                writingBlockStatesRefs = false,
+              }) {
                 return PrefetchHooks(
                   db: db,
                   explicitlyWatchedTables: [
                     if (generatedUiStatesRefs) db.generatedUiStates,
+                    if (writingBlockStatesRefs) db.writingBlockStates,
                   ],
                   addJoins:
                       <
@@ -24988,6 +27634,27 @@ class $$MessagesTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (writingBlockStatesRefs)
+                        await $_getPrefetchedData<
+                          MessageRow,
+                          $MessagesTable,
+                          WritingBlockStateRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$MessagesTableReferences
+                              ._writingBlockStatesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$MessagesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).writingBlockStatesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.messageId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -25008,7 +27675,11 @@ typedef $$MessagesTableProcessedTableManager =
       $$MessagesTableUpdateCompanionBuilder,
       (MessageRow, $$MessagesTableReferences),
       MessageRow,
-      PrefetchHooks Function({bool conversationId, bool generatedUiStatesRefs})
+      PrefetchHooks Function({
+        bool conversationId,
+        bool generatedUiStatesRefs,
+        bool writingBlockStatesRefs,
+      })
     >;
 typedef $$AttachmentsTableCreateCompanionBuilder = AttachmentChanges Function({
   required String id,
@@ -33810,6 +36481,1378 @@ typedef $$GeneratedUiStatesTableProcessedTableManager =
       GeneratedUiStateRow,
       PrefetchHooks Function({bool conversationId, bool messageId})
     >;
+typedef $$ConversationBranchesTableCreateCompanionBuilder =
+    ConversationBranchesCompanion Function({
+      required String id,
+      required String conversationId,
+      Value<String> parentBranchId,
+      Value<String?> forkAfterMessageId,
+      Value<String?> rootMessageId,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$ConversationBranchesTableUpdateCompanionBuilder =
+    ConversationBranchesCompanion Function({
+      Value<String> id,
+      Value<String> conversationId,
+      Value<String> parentBranchId,
+      Value<String?> forkAfterMessageId,
+      Value<String?> rootMessageId,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$ConversationBranchesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $ConversationBranchesTable,
+          ConversationBranchRow
+        > {
+  $$ConversationBranchesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('conversation_branches__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ConversationBranchesTableFilterComposer
+    extends Composer<_$AppDatabase, $ConversationBranchesTable> {
+  $$ConversationBranchesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get parentBranchId => $composableBuilder(
+    column: $table.parentBranchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forkAfterMessageId => $composableBuilder(
+    column: $table.forkAfterMessageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get rootMessageId => $composableBuilder(
+    column: $table.rootMessageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ConversationBranchesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ConversationBranchesTable> {
+  $$ConversationBranchesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get parentBranchId => $composableBuilder(
+    column: $table.parentBranchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get forkAfterMessageId => $composableBuilder(
+    column: $table.forkAfterMessageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get rootMessageId => $composableBuilder(
+    column: $table.rootMessageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ConversationBranchesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ConversationBranchesTable> {
+  $$ConversationBranchesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get parentBranchId => $composableBuilder(
+    column: $table.parentBranchId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get forkAfterMessageId => $composableBuilder(
+    column: $table.forkAfterMessageId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get rootMessageId => $composableBuilder(
+    column: $table.rootMessageId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ConversationBranchesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ConversationBranchesTable,
+          ConversationBranchRow,
+          $$ConversationBranchesTableFilterComposer,
+          $$ConversationBranchesTableOrderingComposer,
+          $$ConversationBranchesTableAnnotationComposer,
+          $$ConversationBranchesTableCreateCompanionBuilder,
+          $$ConversationBranchesTableUpdateCompanionBuilder,
+          (ConversationBranchRow, $$ConversationBranchesTableReferences),
+          ConversationBranchRow,
+          PrefetchHooks Function({bool conversationId})
+        > {
+  $$ConversationBranchesTableTableManager(
+    _$AppDatabase db,
+    $ConversationBranchesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ConversationBranchesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ConversationBranchesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ConversationBranchesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> parentBranchId = const Value.absent(),
+                Value<String?> forkAfterMessageId = const Value.absent(),
+                Value<String?> rootMessageId = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ConversationBranchesCompanion(
+                id: id,
+                conversationId: conversationId,
+                parentBranchId: parentBranchId,
+                forkAfterMessageId: forkAfterMessageId,
+                rootMessageId: rootMessageId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conversationId,
+                Value<String> parentBranchId = const Value.absent(),
+                Value<String?> forkAfterMessageId = const Value.absent(),
+                Value<String?> rootMessageId = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ConversationBranchesCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                parentBranchId: parentBranchId,
+                forkAfterMessageId: forkAfterMessageId,
+                rootMessageId: rootMessageId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ConversationBranchesTable,
+                    ConversationBranchRow
+                  >(table),
+                  $$ConversationBranchesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({conversationId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (conversationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.conversationId,
+                        referencedTable: $$ConversationBranchesTableReferences
+                            ._conversationIdTable(db),
+                        referencedColumn: $$ConversationBranchesTableReferences
+                            ._conversationIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ConversationBranchesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ConversationBranchesTable,
+      ConversationBranchRow,
+      $$ConversationBranchesTableFilterComposer,
+      $$ConversationBranchesTableOrderingComposer,
+      $$ConversationBranchesTableAnnotationComposer,
+      $$ConversationBranchesTableCreateCompanionBuilder,
+      $$ConversationBranchesTableUpdateCompanionBuilder,
+      (ConversationBranchRow, $$ConversationBranchesTableReferences),
+      ConversationBranchRow,
+      PrefetchHooks Function({bool conversationId})
+    >;
+typedef $$WritingBlockStatesTableCreateCompanionBuilder =
+    WritingBlockStatesCompanion Function({
+      required String id,
+      required String conversationId,
+      required String messageId,
+      Value<String> branchId,
+      required String draftId,
+      required String blockId,
+      Value<String> versionsJson,
+      Value<String> activeVersionId,
+      Value<String?> localDraftText,
+      Value<String?> localDraftBaseVersionId,
+      Value<String?> conflictPendingVersionId,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$WritingBlockStatesTableUpdateCompanionBuilder =
+    WritingBlockStatesCompanion Function({
+      Value<String> id,
+      Value<String> conversationId,
+      Value<String> messageId,
+      Value<String> branchId,
+      Value<String> draftId,
+      Value<String> blockId,
+      Value<String> versionsJson,
+      Value<String> activeVersionId,
+      Value<String?> localDraftText,
+      Value<String?> localDraftBaseVersionId,
+      Value<String?> conflictPendingVersionId,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$WritingBlockStatesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $WritingBlockStatesTable,
+          WritingBlockStateRow
+        > {
+  $$WritingBlockStatesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('writing_block_states__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static $MessagesTable _messageIdTable(_$AppDatabase db) =>
+      db.messages.createAlias('writing_block_states__message_id__messages__id');
+
+  $$MessagesTableProcessedTableManager get messageId {
+    final $_column = $_itemColumn<String>('message_id')!;
+
+    final manager = $$MessagesTableTableManager(
+      $_db,
+      $_db.messages,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_messageIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$WritingBlockStatesTableFilterComposer
+    extends Composer<_$AppDatabase, $WritingBlockStatesTable> {
+  $$WritingBlockStatesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get branchId => $composableBuilder(
+    column: $table.branchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get draftId => $composableBuilder(
+    column: $table.draftId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get blockId => $composableBuilder(
+    column: $table.blockId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get versionsJson => $composableBuilder(
+    column: $table.versionsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get activeVersionId => $composableBuilder(
+    column: $table.activeVersionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get localDraftText => $composableBuilder(
+    column: $table.localDraftText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get localDraftBaseVersionId => $composableBuilder(
+    column: $table.localDraftBaseVersionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conflictPendingVersionId => $composableBuilder(
+    column: $table.conflictPendingVersionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableFilterComposer get messageId {
+    final $$MessagesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableFilterComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$WritingBlockStatesTableOrderingComposer
+    extends Composer<_$AppDatabase, $WritingBlockStatesTable> {
+  $$WritingBlockStatesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get branchId => $composableBuilder(
+    column: $table.branchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get draftId => $composableBuilder(
+    column: $table.draftId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get blockId => $composableBuilder(
+    column: $table.blockId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get versionsJson => $composableBuilder(
+    column: $table.versionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get activeVersionId => $composableBuilder(
+    column: $table.activeVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get localDraftText => $composableBuilder(
+    column: $table.localDraftText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get localDraftBaseVersionId => $composableBuilder(
+    column: $table.localDraftBaseVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conflictPendingVersionId => $composableBuilder(
+    column: $table.conflictPendingVersionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableOrderingComposer get messageId {
+    final $$MessagesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableOrderingComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$WritingBlockStatesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $WritingBlockStatesTable> {
+  $$WritingBlockStatesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get branchId =>
+      $composableBuilder(column: $table.branchId, builder: (column) => column);
+
+  GeneratedColumn<String> get draftId =>
+      $composableBuilder(column: $table.draftId, builder: (column) => column);
+
+  GeneratedColumn<String> get blockId =>
+      $composableBuilder(column: $table.blockId, builder: (column) => column);
+
+  GeneratedColumn<String> get versionsJson => $composableBuilder(
+    column: $table.versionsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get activeVersionId => $composableBuilder(
+    column: $table.activeVersionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get localDraftText => $composableBuilder(
+    column: $table.localDraftText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get localDraftBaseVersionId => $composableBuilder(
+    column: $table.localDraftBaseVersionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get conflictPendingVersionId => $composableBuilder(
+    column: $table.conflictPendingVersionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  $$MessagesTableAnnotationComposer get messageId {
+    final $$MessagesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.messageId,
+      referencedTable: $db.messages,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MessagesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.messages,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$WritingBlockStatesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $WritingBlockStatesTable,
+          WritingBlockStateRow,
+          $$WritingBlockStatesTableFilterComposer,
+          $$WritingBlockStatesTableOrderingComposer,
+          $$WritingBlockStatesTableAnnotationComposer,
+          $$WritingBlockStatesTableCreateCompanionBuilder,
+          $$WritingBlockStatesTableUpdateCompanionBuilder,
+          (WritingBlockStateRow, $$WritingBlockStatesTableReferences),
+          WritingBlockStateRow,
+          PrefetchHooks Function({bool conversationId, bool messageId})
+        > {
+  $$WritingBlockStatesTableTableManager(
+    _$AppDatabase db,
+    $WritingBlockStatesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$WritingBlockStatesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$WritingBlockStatesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$WritingBlockStatesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> messageId = const Value.absent(),
+                Value<String> branchId = const Value.absent(),
+                Value<String> draftId = const Value.absent(),
+                Value<String> blockId = const Value.absent(),
+                Value<String> versionsJson = const Value.absent(),
+                Value<String> activeVersionId = const Value.absent(),
+                Value<String?> localDraftText = const Value.absent(),
+                Value<String?> localDraftBaseVersionId = const Value.absent(),
+                Value<String?> conflictPendingVersionId = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => WritingBlockStatesCompanion(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                branchId: branchId,
+                draftId: draftId,
+                blockId: blockId,
+                versionsJson: versionsJson,
+                activeVersionId: activeVersionId,
+                localDraftText: localDraftText,
+                localDraftBaseVersionId: localDraftBaseVersionId,
+                conflictPendingVersionId: conflictPendingVersionId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conversationId,
+                required String messageId,
+                Value<String> branchId = const Value.absent(),
+                required String draftId,
+                required String blockId,
+                Value<String> versionsJson = const Value.absent(),
+                Value<String> activeVersionId = const Value.absent(),
+                Value<String?> localDraftText = const Value.absent(),
+                Value<String?> localDraftBaseVersionId = const Value.absent(),
+                Value<String?> conflictPendingVersionId = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => WritingBlockStatesCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                branchId: branchId,
+                draftId: draftId,
+                blockId: blockId,
+                versionsJson: versionsJson,
+                activeVersionId: activeVersionId,
+                localDraftText: localDraftText,
+                localDraftBaseVersionId: localDraftBaseVersionId,
+                conflictPendingVersionId: conflictPendingVersionId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$WritingBlockStatesTable, WritingBlockStateRow>(
+                    table,
+                  ),
+                  $$WritingBlockStatesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({conversationId = false, messageId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (conversationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.conversationId,
+                        referencedTable: $$WritingBlockStatesTableReferences
+                            ._conversationIdTable(db),
+                        referencedColumn: $$WritingBlockStatesTableReferences
+                            ._conversationIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+                    if (messageId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.messageId,
+                        referencedTable: $$WritingBlockStatesTableReferences
+                            ._messageIdTable(db),
+                        referencedColumn: $$WritingBlockStatesTableReferences
+                            ._messageIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$WritingBlockStatesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $WritingBlockStatesTable,
+      WritingBlockStateRow,
+      $$WritingBlockStatesTableFilterComposer,
+      $$WritingBlockStatesTableOrderingComposer,
+      $$WritingBlockStatesTableAnnotationComposer,
+      $$WritingBlockStatesTableCreateCompanionBuilder,
+      $$WritingBlockStatesTableUpdateCompanionBuilder,
+      (WritingBlockStateRow, $$WritingBlockStatesTableReferences),
+      WritingBlockStateRow,
+      PrefetchHooks Function({bool conversationId, bool messageId})
+    >;
+typedef $$QueuedChatMessagesTableCreateCompanionBuilder =
+    QueuedChatMessagesCompanion Function({
+      required String id,
+      required String conversationId,
+      Value<String> branchId,
+      required String kind,
+      required String content,
+      Value<String> attachmentIdsJson,
+      Value<String?> frozenDraftSnapshotJson,
+      Value<String?> uiEventJson,
+      Value<int> position,
+      Value<bool> paused,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$QueuedChatMessagesTableUpdateCompanionBuilder =
+    QueuedChatMessagesCompanion Function({
+      Value<String> id,
+      Value<String> conversationId,
+      Value<String> branchId,
+      Value<String> kind,
+      Value<String> content,
+      Value<String> attachmentIdsJson,
+      Value<String?> frozenDraftSnapshotJson,
+      Value<String?> uiEventJson,
+      Value<int> position,
+      Value<bool> paused,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$QueuedChatMessagesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $QueuedChatMessagesTable,
+          QueuedChatMessageRow
+        > {
+  $$QueuedChatMessagesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) => db
+      .conversations
+      .createAlias('queued_chat_messages__conversation_id__conversations__id');
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$QueuedChatMessagesTableFilterComposer
+    extends Composer<_$AppDatabase, $QueuedChatMessagesTable> {
+  $$QueuedChatMessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get branchId => $composableBuilder(
+    column: $table.branchId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get attachmentIdsJson => $composableBuilder(
+    column: $table.attachmentIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get frozenDraftSnapshotJson => $composableBuilder(
+    column: $table.frozenDraftSnapshotJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get uiEventJson => $composableBuilder(
+    column: $table.uiEventJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$QueuedChatMessagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $QueuedChatMessagesTable> {
+  $$QueuedChatMessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get branchId => $composableBuilder(
+    column: $table.branchId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get attachmentIdsJson => $composableBuilder(
+    column: $table.attachmentIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get frozenDraftSnapshotJson => $composableBuilder(
+    column: $table.frozenDraftSnapshotJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get uiEventJson => $composableBuilder(
+    column: $table.uiEventJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$QueuedChatMessagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $QueuedChatMessagesTable> {
+  $$QueuedChatMessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get branchId =>
+      $composableBuilder(column: $table.branchId, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get attachmentIdsJson => $composableBuilder(
+    column: $table.attachmentIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get frozenDraftSnapshotJson => $composableBuilder(
+    column: $table.frozenDraftSnapshotJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get uiEventJson => $composableBuilder(
+    column: $table.uiEventJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<bool> get paused =>
+      $composableBuilder(column: $table.paused, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$QueuedChatMessagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $QueuedChatMessagesTable,
+          QueuedChatMessageRow,
+          $$QueuedChatMessagesTableFilterComposer,
+          $$QueuedChatMessagesTableOrderingComposer,
+          $$QueuedChatMessagesTableAnnotationComposer,
+          $$QueuedChatMessagesTableCreateCompanionBuilder,
+          $$QueuedChatMessagesTableUpdateCompanionBuilder,
+          (QueuedChatMessageRow, $$QueuedChatMessagesTableReferences),
+          QueuedChatMessageRow,
+          PrefetchHooks Function({bool conversationId})
+        > {
+  $$QueuedChatMessagesTableTableManager(
+    _$AppDatabase db,
+    $QueuedChatMessagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$QueuedChatMessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$QueuedChatMessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$QueuedChatMessagesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> branchId = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String> attachmentIdsJson = const Value.absent(),
+                Value<String?> frozenDraftSnapshotJson = const Value.absent(),
+                Value<String?> uiEventJson = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<bool> paused = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => QueuedChatMessagesCompanion(
+                id: id,
+                conversationId: conversationId,
+                branchId: branchId,
+                kind: kind,
+                content: content,
+                attachmentIdsJson: attachmentIdsJson,
+                frozenDraftSnapshotJson: frozenDraftSnapshotJson,
+                uiEventJson: uiEventJson,
+                position: position,
+                paused: paused,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String conversationId,
+                Value<String> branchId = const Value.absent(),
+                required String kind,
+                required String content,
+                Value<String> attachmentIdsJson = const Value.absent(),
+                Value<String?> frozenDraftSnapshotJson = const Value.absent(),
+                Value<String?> uiEventJson = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<bool> paused = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => QueuedChatMessagesCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                branchId: branchId,
+                kind: kind,
+                content: content,
+                attachmentIdsJson: attachmentIdsJson,
+                frozenDraftSnapshotJson: frozenDraftSnapshotJson,
+                uiEventJson: uiEventJson,
+                position: position,
+                paused: paused,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$QueuedChatMessagesTable, QueuedChatMessageRow>(
+                    table,
+                  ),
+                  $$QueuedChatMessagesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({conversationId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (conversationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.conversationId,
+                        referencedTable: $$QueuedChatMessagesTableReferences
+                            ._conversationIdTable(db),
+                        referencedColumn: $$QueuedChatMessagesTableReferences
+                            ._conversationIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$QueuedChatMessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $QueuedChatMessagesTable,
+      QueuedChatMessageRow,
+      $$QueuedChatMessagesTableFilterComposer,
+      $$QueuedChatMessagesTableOrderingComposer,
+      $$QueuedChatMessagesTableAnnotationComposer,
+      $$QueuedChatMessagesTableCreateCompanionBuilder,
+      $$QueuedChatMessagesTableUpdateCompanionBuilder,
+      (QueuedChatMessageRow, $$QueuedChatMessagesTableReferences),
+      QueuedChatMessageRow,
+      PrefetchHooks Function({bool conversationId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -33882,6 +37925,12 @@ class $AppDatabaseManager {
       $$SideAskMessagesTableTableManager(_db, _db.sideAskMessages);
   $$GeneratedUiStatesTableTableManager get generatedUiStates =>
       $$GeneratedUiStatesTableTableManager(_db, _db.generatedUiStates);
+  $$ConversationBranchesTableTableManager get conversationBranches =>
+      $$ConversationBranchesTableTableManager(_db, _db.conversationBranches);
+  $$WritingBlockStatesTableTableManager get writingBlockStates =>
+      $$WritingBlockStatesTableTableManager(_db, _db.writingBlockStates);
+  $$QueuedChatMessagesTableTableManager get queuedChatMessages =>
+      $$QueuedChatMessagesTableTableManager(_db, _db.queuedChatMessages);
 }
 
 // **************************************************************************

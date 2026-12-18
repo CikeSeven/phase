@@ -786,6 +786,7 @@ Future<ContextSummary?> _findValidActiveBranchSummary(
           case ImagePart():
           case DocumentPart():
           case GeneratedUiPart():
+          case WritingBlockPart():
           case UiEventPart():
             // 需要文件系统或 UI 投影器的内容无法在本层复算精确指纹，保守回退至普通消息片段。
             return null;

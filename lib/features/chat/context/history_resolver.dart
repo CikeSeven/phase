@@ -66,6 +66,7 @@ class HistoryResolver {
             ToolCallStatus.awaitingConfirmation,
             ToolCallStatus.executing,
           }.contains(record.status),
+          isUncertainOutcome: record.hasUncertainOutcome,
           callId: callId,
           visualImageTurnId:
               record.source?.kind != ToolSourceKind.mcp &&
@@ -98,11 +99,13 @@ class HistoryResolver {
       }
     }
 
-    // 仅近期 2 条含生成式 UI 的助手消息保留完整源码（便于跨轮次修改），更早历史投影为精简 JSON + sourceRef。
+    // 仅近期 2 条含生成式 UI / 文案块的助手消息保留完整源码，更早历史投影为精简 JSON + sourceRef。
     final uiAssistantIds = [
       for (final message in messages)
         if (message.role == ChatRole.assistant &&
-            message.parts.any((p) => p is GeneratedUiPart))
+            message.parts.any(
+              (p) => p is GeneratedUiPart || p is WritingBlockPart,
+            ))
           message.id,
     ];
     final fullSourceUiMessageIds =
@@ -116,6 +119,36 @@ class HistoryResolver {
               )
               .toSet();
 
+    // 独立进度消息历史投影：仅当前运行与最近 1 个已完成轮次保留完整中间进度文本，
+    // 更早且已产生最终回答的历史轮次折叠冗长进度文本（不破坏工具配对与同源 providerData 回放）。
+    final answeredRunIds = <String>{};
+    final completedAssistantTailIds = <String>{};
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (m.role != ChatRole.assistant) continue;
+      final hasAnswer = m.parts.any(
+        (p) =>
+            p is TextPart &&
+            p.kind == TextPartKind.answer &&
+            p.text.trim().isNotEmpty,
+      );
+      if (hasAnswer && m.runId != null) {
+        answeredRunIds.add(m.runId!);
+      }
+      if (completedAssistantTailIds.length < 2) {
+        completedAssistantTailIds.add(m.id);
+      }
+    }
+    final latestAnsweredRunId = messages.reversed
+        .where(
+          (m) =>
+              m.role == ChatRole.assistant &&
+              m.runId != null &&
+              answeredRunIds.contains(m.runId),
+        )
+        .map((m) => m.runId)
+        .firstOrNull;
+
     final resolved = <ResolvedMessage>[];
     for (final message in messages) {
       // 被中断（停止生成）或出错收场的那一轮：已经产出的正文、已经执行的调用与
@@ -123,6 +156,24 @@ class HistoryResolver {
       // 已经写过、请求已经发过，下一轮可能重做一遍。
       final interrupted =
           message.role == ChatRole.assistant && _isInterrupted(message);
+      var sameModel = message.modelLabel == currentModelId;
+      if (sameModel && message.runId != null) {
+        final source = sourceRuns[message.runId!]?.configuration;
+        sameModel =
+            source != null &&
+            source.connection.profileId == profile.id &&
+            source.connection.protocol == profile.protocol.name &&
+            source.connection.baseUrl == profile.baseUrl &&
+            source.modelSelection.modelId == currentModelId;
+      } else if (message.runId == null) {
+        sameModel = false;
+      }
+      final isOlderCompletedProgressTurn =
+          message.role == ChatRole.assistant &&
+          !completedAssistantTailIds.contains(message.id) &&
+          message.runId != null &&
+          message.runId != latestAnsweredRunId &&
+          answeredRunIds.contains(message.runId);
       final parts = <ResolvedPart>[];
       // 有调用却没有结果的调用：补一条合成结果，而不是把调用删掉
       // （pi transform-messages 规则 5）。删掉会让模型以为自己没调用过，
@@ -130,14 +181,27 @@ class HistoryResolver {
       final missingResults = <ResolvedToolCall, ToolCallRecord>{};
       for (final part in message.parts) {
         switch (part) {
-          case TextPart(:final text):
+          case TextPart(:final text, :final kind):
             if (message.role != ChatRole.tool && text.isNotEmpty) {
-              parts.add(
-                ResolvedText(
-                  text,
-                  providerData: interrupted ? null : part.providerData,
-                ),
-              );
+              final keepProviderReplay =
+                  !interrupted && sameModel && part.providerData != null;
+              if (kind == TextPartKind.progress &&
+                  isOlderCompletedProgressTurn &&
+                  !keepProviderReplay) {
+                // 更早已完成轮次的中间过程播报折叠为单行，避免重复占用上下文
+                final compact = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+                final brief = compact.length > 48
+                    ? '${compact.substring(0, 48)}…'
+                    : compact;
+                parts.add(ResolvedText('[阶段进度：$brief]'));
+              } else {
+                parts.add(
+                  ResolvedText(
+                    text,
+                    providerData: interrupted ? null : part.providerData,
+                  ),
+                );
+              }
             }
           case RuntimeContextPart(:final text):
             if (message.role == ChatRole.system) parts.add(ResolvedText(text));
@@ -191,6 +255,13 @@ class HistoryResolver {
               keepFullSource: fullSourceUiMessageIds.contains(message.id),
             );
             if (projected.isNotEmpty) parts.add(ResolvedText(projected));
+          case WritingBlockPart():
+            if (message.role == ChatRole.tool) break;
+            final projected = UiHistoryProjector.projectWritingBlock(
+              part,
+              keepFullSource: fullSourceUiMessageIds.contains(message.id),
+            );
+            if (projected.isNotEmpty) parts.add(ResolvedText(projected));
           case UiEventPart():
             if (message.role == ChatRole.tool) break;
             final projected = UiHistoryProjector.projectUserEvent(part);
@@ -202,18 +273,6 @@ class HistoryResolver {
         }
       }
       if (parts.isEmpty) continue;
-      var sameModel = message.modelLabel == currentModelId;
-      if (sameModel && message.runId != null) {
-        final source = sourceRuns[message.runId!]?.configuration;
-        sameModel =
-            source != null &&
-            source.connection.profileId == profile.id &&
-            source.connection.protocol == profile.protocol.name &&
-            source.connection.baseUrl == profile.baseUrl &&
-            source.modelSelection.modelId == currentModelId;
-      } else if (message.runId == null) {
-        sameModel = false;
-      }
       resolved.add(
         ResolvedMessage(
           role: message.role,
@@ -244,6 +303,7 @@ class HistoryResolver {
                     ToolCallStatus.awaitingConfirmation,
                     ToolCallStatus.executing,
                   }.contains(entry.value.status),
+                  isUncertainOutcome: entry.value.hasUncertainOutcome,
                   callId: entry.key.callId,
                   artifactIds: entry.value.artifacts,
                   content: toolResultText(entry.value, fallback: _noResultText),

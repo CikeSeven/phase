@@ -9,6 +9,7 @@ import '../../../../data/datasources/local/memory_search_fts.dart';
 import '../../../../data/models/assistant.dart';
 import '../../../../data/models/chat_message.dart';
 import '../../../../data/models/chat_request.dart';
+import '../../../../data/models/conversation_mode.dart';
 import '../../../../data/models/personalization.dart';
 import '../../../../data/models/workspace.dart';
 import '../context_builder.dart';
@@ -45,18 +46,23 @@ class ContextOrchestrator {
     String? projectName,
     WorkspaceSnapshot? workspace,
     List<ChatMessage> recentMessages = const [],
+    ConversationMode conversationMode = ConversationMode.agent,
+    String? precomputedStablePrompt,
     String fallbackSystemPrompt = '',
     DateTime? now,
   }) async {
     final stopwatch = Stopwatch()..start();
     final current = now ?? DateTime.now();
 
-    final stableSystemPrompt = buildStablePersonalizationPrefix(
-      assistant: assistant,
-      globalSettings: globalSettings,
-      policy: policy,
-      fallbackSystemPrompt: fallbackSystemPrompt,
-    );
+    final stableSystemPrompt =
+        precomputedStablePrompt ??
+        buildStablePersonalizationPrefix(
+          assistant: assistant,
+          globalSettings: globalSettings,
+          policy: policy,
+          conversationMode: conversationMode,
+          fallbackSystemPrompt: fallbackSystemPrompt,
+        );
 
     final queryPlan = buildContextQueryPlan(
       currentInput: currentInput,
@@ -409,41 +415,75 @@ class ContextOrchestrator {
   );
 }
 
-/// 将单条临时动态快照插在最新一条用户消息之前（不修改历史消息顺序，不破坏工具配对与四协议约束）。
+/// 将单条临时动态快照插在目标用户消息之前（不修改历史消息顺序，不破坏工具配对与四协议约束）。
+///
+/// 若提供 [anchorUserMessageId]（同轮多步工具循环内锚定的轮初用户消息），则固定保持在该消息之前，
+/// 避免同轮新增 Steer 消息时移动快照位置而击穿前缀缓存；[trailingDeltaMessage] 追加在尾部。
 List<ResolvedMessage> attachDynamicContextSnapshot(
   List<ResolvedMessage> messages,
-  ResolvedMessage? dynamicMessage,
-) {
+  ResolvedMessage? dynamicMessage, {
+  String? anchorUserMessageId,
+  ResolvedMessage? trailingDeltaMessage,
+}) {
   final stripped = [
     for (final m in messages)
       if (!m.isDynamicContext) m,
   ];
-  if (dynamicMessage == null) return stripped;
-  final lastUserIndex = stripped.lastIndexWhere((m) => m.role == ChatRole.user);
-  if (lastUserIndex < 0) {
-    return [...stripped, dynamicMessage];
+  List<ResolvedMessage> attached;
+  if (dynamicMessage == null) {
+    attached = stripped;
+  } else {
+    var insertIndex = -1;
+    if (anchorUserMessageId != null && anchorUserMessageId.isNotEmpty) {
+      insertIndex = stripped.indexWhere(
+        (m) =>
+            m.role == ChatRole.user && m.sourceMessageId == anchorUserMessageId,
+      );
+    }
+    if (insertIndex < 0) {
+      insertIndex = stripped.lastIndexWhere((m) => m.role == ChatRole.user);
+    }
+    attached = insertIndex < 0
+        ? [...stripped, dynamicMessage]
+        : [
+            ...stripped.sublist(0, insertIndex),
+            dynamicMessage,
+            ...stripped.sublist(insertIndex),
+          ];
   }
-  return [
-    ...stripped.sublist(0, lastUserIndex),
-    dynamicMessage,
-    ...stripped.sublist(lastUserIndex),
-  ];
+  if (trailingDeltaMessage != null) {
+    return [...attached, trailingDeltaMessage];
+  }
+  return attached;
 }
 
-/// 按会话缓存最近一次请求的脱敏上下文装配诊断（供「上下文调试」面板展示，不落日志）。
+/// 按会话缓存最近一次请求的脱敏上下文装配诊断（供「上下文调试」面板展示，不落日志，带容量上限）。
 @Riverpod(keepAlive: true)
 class ContextDiagnosticsStore extends _$ContextDiagnosticsStore {
+  static const int maxEntries = 24;
+
   @override
   Map<String, ContextAssemblyDiagnostics> build() => const {};
 
   void record(String conversationId, ContextAssemblyDiagnostics diagnostics) {
-    state = {...state, conversationId: diagnostics};
+    final next = Map<String, ContextAssemblyDiagnostics>.of(state)
+      ..remove(conversationId)
+      ..[conversationId] = diagnostics;
+    while (next.length > maxEntries) {
+      next.remove(next.keys.first);
+    }
+    state = Map.unmodifiable(next);
   }
 
   void clear(String conversationId) {
     if (!state.containsKey(conversationId)) return;
     final next = Map<String, ContextAssemblyDiagnostics>.of(state)
       ..remove(conversationId);
-    state = next;
+    state = Map.unmodifiable(next);
+  }
+
+  void clearAll() {
+    if (state.isEmpty) return;
+    state = const {};
   }
 }

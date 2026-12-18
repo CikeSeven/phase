@@ -13,6 +13,7 @@ import '../ai_provider.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
 import '../provider_headers.dart';
+import '../request_dispatch_observer.dart';
 import '../sse_transport.dart';
 import 'anthropic_decoder.dart';
 
@@ -83,12 +84,23 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
           cacheRetention: _profile.gatewayConfig.anthropicCacheRetention,
         );
     final uri = resolveEndpoint(_profile.baseUrl, 'v1/messages');
+    final headers = _headers;
+    request.onDispatch?.call(
+      DispatchedRequestEvent(
+        protocol: protocol,
+        uri: uri,
+        headers: headers,
+        payload: payload,
+        dispatchedAt: DateTime.now(),
+        cacheScope: request.cacheScope,
+      ),
+    );
     if (_useRustDirect) {
       yield* PhaseNetClient.streamChat(
         protocol: protocol,
         uri: uri,
         payload: payload,
-        headers: _headers,
+        headers: headers,
         proxy: _proxy,
       );
       return;
@@ -97,7 +109,7 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
       dio: _dio,
       uri: uri,
       payload: payload,
-      headers: _headers,
+      headers: headers,
       decode: AnthropicSseDecoder.decode,
     );
   }

@@ -72,11 +72,15 @@ class ToolContext {
     this.confirmed = false,
     this.permissionGrant,
     this.checkPermission,
+    this.remainingContextBudgetBytes,
   });
 
   final bool confirmed;
   final PermissionGrant? permissionGrant;
   final Future<void> Function()? checkPermission;
+
+  /// 当前请求剩余的可用上下文字节预算（供 `mcp_search` / `tool_search` 做超大 Schema 预算保护）。
+  final int? remainingContextBudgetBytes;
   final String conversationId;
   final String runId;
 
@@ -157,6 +161,9 @@ abstract class Tool {
     originalName: name,
     definitionRevision: definitionDigest([name, description, inputSchema]),
   );
+
+  /// 权限授权与修订锁定使用的实际来源身份；代理工具（如 `mcp_call`）可覆写为底层目标工具的 [ToolSource]。
+  ToolSource effectiveSourceFor(Map<String, dynamic> arguments) => source;
   ToolSnapshot get snapshot => ToolSnapshot(
     name: name,
     description: description,

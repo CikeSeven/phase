@@ -7,6 +7,7 @@ import '../../../core/theme/qiaoyue_colors.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_color_resolver.dart';
+import 'ui_node_renderer.dart';
 
 /// 解析统一图表数据结构：支持对象数组 `[{x, y, ...}]` 或数值数组 `[12, 18]`。
 class _ChartSeries {
@@ -204,6 +205,10 @@ class _UiBarChartWidgetState extends State<UiBarChartWidget> {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildBarChart(context));
+  }
+
+  Widget _buildBarChart(BuildContext context) {
     final qy = context.qy;
     final data = _extractChartData(
       widget.node,
@@ -450,6 +455,10 @@ class _UiLineChartWidgetState extends State<UiLineChartWidget> {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildLineChart(context));
+  }
+
+  Widget _buildLineChart(BuildContext context) {
     final qy = context.qy;
     final data = _extractChartData(
       widget.node,
@@ -748,6 +757,10 @@ class _UiPieChartWidgetState extends State<UiPieChartWidget> {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildPieChart(context));
+  }
+
+  Widget _buildPieChart(BuildContext context) {
     final qy = context.qy;
     final raw = widget.controller.evalAttr(
       widget.node.attr('data') ??
@@ -988,6 +1001,10 @@ class _UiHeatmapWidgetState extends State<UiHeatmapWidget> {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildHeatmap(context));
+  }
+
+  Widget _buildHeatmap(BuildContext context) {
     final qy = context.qy;
     final raw = widget.controller.evalAttr(
       widget.node.attr('data') ?? widget.node.attr('values'),

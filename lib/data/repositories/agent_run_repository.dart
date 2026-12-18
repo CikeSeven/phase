@@ -186,10 +186,19 @@ class AgentRunRepository {
                     ..where((t) => t.runId.equals(row.id))
                     ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
                   .get();
+          final recoveredRun = agentRunFromRow(row);
+          final isRemoteSsh =
+              recoveredRun.configuration.workspace?.sshProfileId != null;
           final calls = <ToolCallRecord>[];
           for (final value in callRows) {
             var call = toolCallFromRow(value);
             if (afterRestart && call.status == ToolCallStatus.executing) {
+              final uncertain = ToolCallRecord.isIrreversibleExternalTool(
+                call.toolName,
+                call.arguments,
+                source: call.source,
+                isRemoteSshWorkspace: isRemoteSsh,
+              );
               call = call.copyWith(
                 status: ToolCallStatus.failed,
                 result:
@@ -198,8 +207,10 @@ class AgentRunRepository {
                         ? '等待用户操作期间运行中断，未收到继续指令。请重新观察当前界面。'
                         : call.toolName == 'ask_question'
                         ? '等待用户回答期间运行中断，未收到回答。'
+                        : uncertain
+                        ? '操作已发出但因运行中断结果不明，未自动撤销；继续前须先查证状态。'
                         : '上次运行中断，工具未返回完整结果。需要时先读取当前状态。'),
-                errorCode: 'interrupted',
+                errorCode: uncertain ? 'interrupted_uncertain' : 'interrupted',
                 finishedAt: now,
               );
             } else if (call.status == ToolCallStatus.awaitingConfirmation &&
@@ -387,6 +398,13 @@ class AgentRunRepository {
         currentMessageId: currentMessageId,
         clearActiveToolCall: true,
       );
+    });
+  }
+
+  /// 同步刷新运行当前消息指针（Steer 落库新用户消息后保持运行快照一致）。
+  Future<AgentRun> updateCurrentMessage(String runId, String currentMessageId) {
+    return _update(runId, '更新运行当前消息指针失败', (run) {
+      return run.copyWith(currentMessageId: currentMessageId);
     });
   }
 

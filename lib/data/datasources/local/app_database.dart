@@ -11,11 +11,13 @@ import '../../../core/error/failure.dart';
 import '../../../core/utils/logger.dart';
 import '../../models/agent_run.dart';
 import '../../models/chat_message.dart';
+import '../../models/conversation_mode.dart';
 import '../../models/side_ask.dart';
 import '../../models/tool_call_record.dart';
 import '../../models/tool_policy.dart';
 import '../../models/permission_mode.dart';
 import '../../models/workspace.dart';
+import 'chat_mode_schema_upgrade.dart';
 import 'conversation_search_fts.dart';
 import 'database_key.dart';
 import 'key_store.dart';
@@ -109,6 +111,13 @@ class Assistants extends Table {
   TextColumn get skillIdsJson => text().withDefault(const Constant('[]'))();
   BoolColumn get generativeUiEnabled =>
       boolean().withDefault(const Constant(true))();
+
+  /// 助手级三槽位行为模板配置（AssistantBehaviorTemplateConfig JSON）；为空时继承内置模板。
+  TextColumn get behaviorTemplateConfigJson => text().nullable()();
+
+  /// 助手级可编辑文案块开关；默认开启，Chat / Agent 均支持。
+  BoolColumn get writingBlockEnabled =>
+      boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime()();
 
   @override
@@ -141,6 +150,11 @@ class Conversations extends Table {
   TextColumn get permissionMode => textEnum<PermissionMode>().withDefault(
     Constant(PermissionMode.basic.name),
   )();
+
+  /// 对话模式（chat / agent）；表级默认 agent 供历史旧会话迁移保兼容，新会话由应用层显式写入。
+  TextColumn get conversationMode => textEnum<ConversationMode>().withDefault(
+    Constant(ConversationMode.agent.name),
+  )();
   BoolColumn get pinned => boolean().withDefault(const Constant(false))();
 
   /// 临时会话标记：默认不读写个性化记忆与跨会话历史，不进入自动整理。
@@ -164,6 +178,9 @@ class Messages extends Table {
 
   /// 消息树父指针；null 表示本会话第一条消息。
   TextColumn get parentId => text().nullable()();
+
+  /// 持久化分支身份标识；根分支恒为 ''，仅产生兄弟分叉时为新分支分配持久 UUID。
+  TextColumn get branchId => text().withDefault(const Constant(''))();
   TextColumn get runId => text().nullable()();
   TextColumn get role => textEnum<ChatRole>()();
   TextColumn get status => textEnum<MessageStatus>()();
@@ -654,6 +671,69 @@ class GeneratedUiStates extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// 持久化会话分支血缘记录；配合 `messages.branch_id` 保证分支身份绝不因兄弟节点增删漂移。
+@DataClassName('ConversationBranchRow')
+class ConversationBranches extends Table {
+  TextColumn get id => text()();
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get parentBranchId => text().withDefault(const Constant(''))();
+  TextColumn get forkAfterMessageId => text().nullable()();
+  TextColumn get rootMessageId => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 原生可编辑文案块（Writing Block）的独立草稿、版本链与并发冲突状态。
+///
+/// 主键显式包含 conversationId、branchId、messageId、blockId，杜绝跨消息或跨分支覆盖。
+@DataClassName('WritingBlockStateRow')
+class WritingBlockStates extends Table {
+  TextColumn get id => text()();
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get messageId =>
+      text().references(Messages, #id, onDelete: KeyAction.cascade)();
+  TextColumn get branchId => text().withDefault(const Constant(''))();
+  TextColumn get draftId => text()();
+  TextColumn get blockId => text()();
+  TextColumn get versionsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get activeVersionId => text().withDefault(const Constant('v1'))();
+  TextColumn get localDraftText => text().nullable()();
+  TextColumn get localDraftBaseVersionId => text().nullable()();
+  TextColumn get conflictPendingVersionId => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 运行中插话（Steer）与排队（Queue）消息的持久化队列，支持重启安全挂起恢复与幂等防重。
+@DataClassName('QueuedChatMessageRow')
+class QueuedChatMessages extends Table {
+  /// 客户端幂等消息 ID（与最终落库消息协调去重）。
+  TextColumn get id => text()();
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get branchId => text().withDefault(const Constant(''))();
+
+  /// `queue` 或 `steering`。
+  TextColumn get kind => text()();
+  TextColumn get content => text()();
+  TextColumn get attachmentIdsJson =>
+      text().withDefault(const Constant('[]'))();
+  TextColumn get frozenDraftSnapshotJson => text().nullable()();
+  TextColumn get uiEventJson => text().nullable()();
+  IntColumn get position => integer().withDefault(const Constant(0))();
+  BoolColumn get paused => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 /// 当前初版业务库。
 ///
 /// 数据库从创建时加密；覆盖安装升级保留业务数据，失败回滚。
@@ -688,20 +768,23 @@ class GeneratedUiStates extends Table {
     SideAskThreads,
     SideAskMessages,
     GeneratedUiStates,
+    ConversationBranches,
+    WritingBlockStates,
+    QueuedChatMessages,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列；25 Chat/Agent 会话模式、助手三槽位行为模板与文案块开关、持久化分支血缘表与消息分支列、可编辑文案块状态表及运行中插话持久化队列表。
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 23 || to != 24) {
+      if (from < 10 || from > 24 || to != 25) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -899,11 +982,14 @@ class AppDatabase extends _$AppDatabase {
           if (from < 24) {
             await upgradePersonalizationSchema(this, migrator);
           }
+          if (from < 25) {
+            await upgradeChatModeSchema(this, migrator);
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 24 保数据升级已提交');
+      AppLogger.info('数据库 $from → 25 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
@@ -982,6 +1068,34 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       "UPDATE conversations SET permission_mode = 'basic' "
       "WHERE permission_mode NOT IN ('basic', 'fullAccess')",
+    );
+    await customStatement(
+      "UPDATE conversations SET conversation_mode = 'agent' "
+      "WHERE conversation_mode NOT IN ('chat', 'agent')",
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_conversation_branches_conv '
+      'ON conversation_branches (conversation_id, parent_branch_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_messages_branch '
+      'ON messages (conversation_id, branch_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_writing_block_states_conv '
+      'ON writing_block_states (conversation_id, branch_id, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_writing_block_states_msg '
+      'ON writing_block_states (message_id, block_id)',
+    );
+    await customStatement(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_writing_block_states_unique '
+      'ON writing_block_states (conversation_id, branch_id, message_id, block_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_queued_chat_messages_conv '
+      'ON queued_chat_messages (conversation_id, kind, position)',
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_summaries_conversation ON context_summaries (conversation_id, created_at DESC)',

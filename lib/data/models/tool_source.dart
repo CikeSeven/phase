@@ -52,6 +52,19 @@ Object? _canonical(Object? value) => switch (value) {
   _ => value,
 };
 
+/// 递归按字典序规范化 JSON Map 的键序并冻结，用于工具 Schema，保证跨次序列化与前缀缓存字节一致。
+Map<String, dynamic> canonicalizeJsonMap(Map<String, dynamic> value) =>
+    _freezeCanonical(value) as Map<String, dynamic>;
+
+Object? _freezeCanonical(Object? value) => switch (value) {
+  Map() => Map<String, dynamic>.unmodifiable({
+    for (final key in (value.keys.cast<String>().toList()..sort()))
+      key: _freezeCanonical(value[key]),
+  }),
+  List() => List<Object?>.unmodifiable(value.map(_freezeCanonical)),
+  _ => value,
+};
+
 Map<String, dynamic> freezeJson(Map<String, dynamic> value) =>
     _freeze(value) as Map<String, dynamic>;
 
@@ -72,7 +85,7 @@ class ToolSnapshot {
     required this.source,
     this.promptSnippet,
     List<String> promptGuidelines = const [],
-  }) : inputSchema = freezeJson(inputSchema),
+  }) : inputSchema = canonicalizeJsonMap(inputSchema),
        promptGuidelines = List.unmodifiable(promptGuidelines);
 
   final String name;

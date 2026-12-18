@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'behavior_template_config.dart';
 import 'memory_entry.dart';
 import 'model_selection.dart';
 import 'personalization.dart';
@@ -24,6 +25,8 @@ class Assistant {
     this.memoryScope = MemoryScope.disabled,
     this.contextPolicy,
     this.generativeUiEnabled = true,
+    this.behaviorTemplateConfig,
+    this.writingBlockEnabled = true,
     required this.createdAt,
   });
 
@@ -57,6 +60,12 @@ class Assistant {
   /// 助手级精细记忆与上下文策略覆盖；null 表示按 [memoryScope] 兼容映射并继承其余全局项。
   final AssistantContextPolicy? contextPolicy;
   final bool generativeUiEnabled;
+
+  /// 助手级三槽位行为模板配置；null 表示全部继承内置默认版本。
+  final AssistantBehaviorTemplateConfig? behaviorTemplateConfig;
+
+  /// 助手级原生可编辑文案块开关；默认开启，Chat / Agent 均支持。
+  final bool writingBlockEnabled;
   final DateTime createdAt;
 
   /// 解析当前助手的策略覆盖（兼容老数据仅设置 [memoryScope] 的场景）。
@@ -81,6 +90,9 @@ class Assistant {
     AssistantContextPolicy? contextPolicy,
     bool clearContextPolicy = false,
     bool? generativeUiEnabled,
+    AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
+    bool clearBehaviorTemplateConfig = false,
+    bool? writingBlockEnabled,
   }) {
     final nextScope =
         memoryScope ??
@@ -121,6 +133,10 @@ class Assistant {
       memoryScope: nextScope,
       contextPolicy: nextPolicy,
       generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
+      behaviorTemplateConfig: clearBehaviorTemplateConfig
+          ? null
+          : (behaviorTemplateConfig ?? this.behaviorTemplateConfig),
+      writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
       createdAt: createdAt,
     );
   }

@@ -24,6 +24,9 @@ extension ToolDecisionApproval on ToolDecision {
 /// 工具执行通道；无法识别的历史通道保留为 unknown。
 enum ExecutionChannel { app, accessibility, shizuku, unknown, root }
 
+/// 工具执行结果确定性：用于显式区分已确认终态与外部动作已发出但结果不明的悬空状态。
+enum ToolExecutionCertainty { confirmed, uncertain }
+
 /// 工具调用记录：参数、用户决定与结果的唯一业务事实来源。
 ///
 /// 参数在记录创建时确定，执行期间不再修改；新的尝试使用新记录。
@@ -99,6 +102,51 @@ class ToolCallRecord {
   final DateTime createdAt;
   final DateTime? startedAt;
   final DateTime? finishedAt;
+
+  /// 当前记录的结果确定性：取消或中断发生在不可逆外部动作发出后时返回 [ToolExecutionCertainty.uncertain]。
+  ToolExecutionCertainty get executionCertainty =>
+      errorCode == 'cancelled_uncertain' || errorCode == 'interrupted_uncertain'
+      ? ToolExecutionCertainty.uncertain
+      : ToolExecutionCertainty.confirmed;
+
+  bool get hasUncertainOutcome =>
+      executionCertainty == ToolExecutionCertainty.uncertain;
+
+  /// 判定一次已派发工具调用是否属于不可安全假设回滚的外部操作（非 GET HTTP、MCP 写调用、远程 SSH 命令、设备操控等）。
+  static bool isIrreversibleExternalTool(
+    String toolName,
+    Map<String, dynamic> arguments, {
+    ToolSource? source,
+    bool isRemoteSshWorkspace = false,
+  }) {
+    if (toolName == 'http_request') {
+      final method = (arguments['method'] as String? ?? 'GET')
+          .trim()
+          .toUpperCase();
+      return method != 'GET' && method != 'HEAD' && method != 'OPTIONS';
+    }
+    if (source?.kind == ToolSourceKind.mcp || toolName == 'mcp_call') {
+      return true;
+    }
+    if (toolName == 'shell' && isRemoteSshWorkspace) {
+      return true;
+    }
+    if (toolName == 'shizuku_display' || toolName == 'root_display') {
+      final action = (arguments['action'] as String? ?? '')
+          .trim()
+          .toLowerCase();
+      return action != 'capture';
+    }
+    return const {
+      'android_shell',
+      'install_packages',
+      'open_app',
+      'click_node',
+      'scroll',
+      'input_text',
+      'perform_gestures',
+    }.contains(toolName);
+  }
 
   /// 状态流转的局部更新；未提供的字段保持不变（含可空字段）。
   ToolCallRecord copyWith({

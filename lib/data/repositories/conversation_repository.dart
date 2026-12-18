@@ -13,6 +13,8 @@ import '../datasources/local/conversation_search_fts.dart';
 import '../models/attachment.dart';
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
+import '../models/conversation_branch.dart';
+import '../models/conversation_mode.dart';
 import '../models/conversation_search_result.dart';
 import '../models/command_task.dart';
 import '../models/memory_consolidation.dart';
@@ -24,7 +26,10 @@ import '../models/model_selection.dart';
 import '../models/tool_call_record.dart';
 import '../models/agent_run.dart';
 import '../models/workspace.dart';
+import '../models/writing_block.dart';
+import '../../features/chat/branch_lineage.dart';
 import 'conversation_search_queries.dart';
+import 'generated_ui_repository.dart';
 import 'row_mappers.dart';
 import 'workspace_repository.dart';
 
@@ -51,6 +56,9 @@ class ConversationThread {
 
   /// 当前分支末尾的消息；空会话为 null。
   ChatMessage? get lastMessage => branch.isEmpty ? null : branch.last;
+
+  /// 当前活跃分支的持久化标识（根分支为 `''`，分叉后新兄弟分支持有独立持久 UUID）。
+  String get activeBranchId => BranchLineage.resolveActiveBranchId(branch);
 }
 
 /// 会话、消息与附件的读写；事务边界按 design 第五部分 §3.3。
@@ -194,6 +202,7 @@ class ConversationRepository {
   Future<Conversation> createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode conversationMode = ConversationMode.chat,
     String? assistantId,
     ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -201,6 +210,7 @@ class ConversationRepository {
   }) => _createConversation(
     title: title,
     permissions: permissions,
+    conversationMode: conversationMode,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
     isTemporary: isTemporary,
@@ -210,6 +220,7 @@ class ConversationRepository {
   Future<Conversation> _createConversation({
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode? conversationMode,
     String? assistantId,
     String? projectId,
     ModelSelection? modelSelectionOverride,
@@ -222,10 +233,14 @@ class ConversationRepository {
       final workspace = projectId == null
           ? await workspaces.create('会话工作区', id: sessionId)
           : await _projectWorkspace(projectId);
+      final resolvedMode =
+          conversationMode ??
+          (projectId != null ? ConversationMode.agent : ConversationMode.chat);
       final conversation = Conversation(
         id: sessionId,
         title: title,
         permissions: permissions,
+        conversationMode: resolvedMode,
         workspaceId: workspace.id,
         projectId: projectId,
         assistantId: assistantId,
@@ -276,6 +291,14 @@ class ConversationRepository {
         final changed =
             await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
                 .write(ConversationsCompanion(permissionMode: Value(mode)));
+        if (changed == 0) throw const OperationFailure('会话已不存在');
+      });
+
+  Future<void> setConversationMode(String id, ConversationMode mode) =>
+      _guard('保存对话模式失败', () async {
+        final changed =
+            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
+                .write(ConversationsCompanion(conversationMode: Value(mode)));
         if (changed == 0) throw const OperationFailure('会话已不存在');
       });
 
@@ -714,6 +737,7 @@ class ConversationRepository {
         title: newTitle,
         assistantId: source.conversation.assistantId,
         permissions: source.conversation.permissions,
+        conversationMode: source.conversation.conversationMode,
         workspaceId: workspace.id,
         workingDirectory: source.conversation.workingDirectory,
         projectId: projectId,
@@ -741,10 +765,69 @@ class ConversationRepository {
         await _db.transaction(() async {
           await _db.into(_db.conversations).insert(conversationCompanion(copy));
 
+          final sourceBranches = await (_db.select(
+            _db.conversationBranches,
+          )..where((t) => t.conversationId.equals(id))).get();
+          final sourceLineage = BranchLineage([
+            for (final b in sourceBranches)
+              ConversationBranch(
+                id: b.id,
+                conversationId: b.conversationId,
+                parentBranchId: b.parentBranchId,
+                forkAfterMessageId: b.forkAfterMessageId,
+                rootMessageId: b.rootMessageId,
+                createdAt: b.createdAt,
+              ),
+          ]);
+          final selectedTailBranchId = selectedMessages.isEmpty
+              ? kRootBranchId
+              : selectedMessages.last.branchId;
+          final activeChain = sourceLineage.ancestorChain(
+            source.activeBranchId,
+          );
+          final forkActiveBranchId = activeChain.contains(selectedTailBranchId)
+              ? source.activeBranchId
+              : selectedTailBranchId;
+          final forkAncestorChain = sourceLineage.ancestorChain(
+            forkActiveBranchId,
+          );
+          final branchIdMap = <String, String>{
+            kRootBranchId: kRootBranchId,
+            if (!isFork)
+              for (final b in sourceBranches) b.id: generateId(),
+          };
+
           // 旧消息 id → 新消息 id，用于重建父指针与当前分支指针。
           final idMap = {
             for (final message in selectedMessages) message.id: generateId(),
           };
+          if (!isFork) {
+            for (final b in sourceBranches) {
+              final mappedBranchId = branchIdMap[b.id]!;
+              final mappedParentBranchId =
+                  branchIdMap[b.parentBranchId] ?? kRootBranchId;
+              await _db
+                  .into(_db.conversationBranches)
+                  .insert(
+                    ConversationBranchesCompanion.insert(
+                      id: mappedBranchId,
+                      conversationId: copy.id,
+                      parentBranchId: Value(mappedParentBranchId),
+                      forkAfterMessageId: Value(
+                        b.forkAfterMessageId == null
+                            ? null
+                            : idMap[b.forkAfterMessageId!],
+                      ),
+                      rootMessageId: Value(
+                        b.rootMessageId == null
+                            ? null
+                            : idMap[b.rootMessageId!],
+                      ),
+                      createdAt: b.createdAt,
+                    ),
+                  );
+            }
+          }
           final lastMessageIdByRun = <String, String>{};
           for (final message in selectedMessages) {
             if (message.runId case final runId?) {
@@ -754,8 +837,15 @@ class ConversationRepository {
               message.parts,
               attachmentIds,
               callIds,
+              targetConversationId: copy.id,
+              messageIdMap: idMap,
+              branchIdMap: branchIdMap,
+              isFork: isFork,
             );
             final newId = idMap[message.id]!;
+            final targetBranchId = isFork
+                ? kRootBranchId
+                : (branchIdMap[message.branchId] ?? kRootBranchId);
             await _db
                 .into(_db.messages)
                 .insert(
@@ -766,6 +856,7 @@ class ConversationRepository {
                       parentId: message.parentId == null
                           ? null
                           : idMap[message.parentId!],
+                      branchId: targetBranchId,
                       parts: newParts,
                     ),
                   ).copyWith(
@@ -1007,22 +1098,128 @@ class ConversationRepository {
           final uiStates = await (_db.select(
             _db.generatedUiStates,
           )..where((t) => t.conversationId.equals(id))).get();
-          for (final row in uiStates) {
-            final newMessageId = idMap[row.messageId];
-            if (newMessageId == null) continue;
-            await _db
-                .into(_db.generatedUiStates)
-                .insert(
-                  row
-                      .toCompanion(false)
-                      .copyWith(
-                        id: Value(generateId()),
-                        conversationId: Value(copy.id),
-                        messageId: Value(newMessageId),
-                        // 副本/分叉隔离交互状态，不重放或继承未终结的工具动作。
-                        actionStatesJson: const Value('{}'),
-                      ),
+          if (isFork) {
+            // Fork 扁平化为新会话根分支 ''：按源活跃分支祖先链解析每块生效状态，并使用确定性主键写入。
+            final effectiveUi = sourceLineage
+                .mergeLayeredStates<GeneratedUiStateRow>(
+                  activeBranchId: forkActiveBranchId,
+                  records: [
+                    for (final row in uiStates)
+                      if (idMap.containsKey(row.messageId) &&
+                          forkAncestorChain.contains(row.branchScopeKey))
+                        (
+                          branchId: row.branchScopeKey,
+                          key: row.blockId,
+                          value: row,
+                        ),
+                  ],
                 );
+            for (final row in effectiveUi.values) {
+              final newMessageId = idMap[row.messageId]!;
+              await _db
+                  .into(_db.generatedUiStates)
+                  .insertOnConflictUpdate(
+                    row
+                        .toCompanion(false)
+                        .copyWith(
+                          id: Value(
+                            GeneratedUiRepository.recordId(
+                              conversationId: copy.id,
+                              branchScopeKey: kRootBranchId,
+                              blockId: row.blockId,
+                            ),
+                          ),
+                          conversationId: Value(copy.id),
+                          branchScopeKey: const Value(kRootBranchId),
+                          messageId: Value(newMessageId),
+                          // 副本/分叉隔离交互状态，不重放或继承未终结的工具动作。
+                          actionStatesJson: const Value('{}'),
+                        ),
+                  );
+            }
+          } else {
+            for (final row in uiStates) {
+              final newMessageId = idMap[row.messageId];
+              if (newMessageId == null) continue;
+              final mappedBranchId =
+                  branchIdMap[row.branchScopeKey] ?? kRootBranchId;
+              await _db
+                  .into(_db.generatedUiStates)
+                  .insertOnConflictUpdate(
+                    row
+                        .toCompanion(false)
+                        .copyWith(
+                          id: Value(
+                            GeneratedUiRepository.recordId(
+                              conversationId: copy.id,
+                              branchScopeKey: mappedBranchId,
+                              blockId: row.blockId,
+                            ),
+                          ),
+                          conversationId: Value(copy.id),
+                          branchScopeKey: Value(mappedBranchId),
+                          messageId: Value(newMessageId),
+                          actionStatesJson: const Value('{}'),
+                        ),
+                  );
+            }
+          }
+
+          final writingStates = await (_db.select(
+            _db.writingBlockStates,
+          )..where((t) => t.conversationId.equals(id))).get();
+          if (isFork) {
+            final effectiveWriting = sourceLineage
+                .mergeLayeredStates<WritingBlockStateRow>(
+                  activeBranchId: forkActiveBranchId,
+                  records: [
+                    for (final row in writingStates)
+                      if (idMap.containsKey(row.messageId) &&
+                          forkAncestorChain.contains(row.branchId))
+                        (
+                          branchId: row.branchId,
+                          key: '${row.messageId}::${row.blockId}',
+                          value: row,
+                        ),
+                  ],
+                );
+            for (final row in effectiveWriting.values) {
+              final newMessageId = idMap[row.messageId]!;
+              await _db
+                  .into(_db.writingBlockStates)
+                  .insertOnConflictUpdate(
+                    row
+                        .toCompanion(false)
+                        .copyWith(
+                          id: Value(
+                            '${copy.id}::$kRootBranchId::$newMessageId::${row.blockId}',
+                          ),
+                          conversationId: Value(copy.id),
+                          branchId: const Value(kRootBranchId),
+                          messageId: Value(newMessageId),
+                        ),
+                  );
+            }
+          } else {
+            for (final row in writingStates) {
+              final newMessageId = idMap[row.messageId];
+              if (newMessageId == null) continue;
+              final mappedBranchId = branchIdMap[row.branchId] ?? kRootBranchId;
+              await _db
+                  .into(_db.writingBlockStates)
+                  .insertOnConflictUpdate(
+                    row
+                        .toCompanion(false)
+                        .copyWith(
+                          id: Value(
+                            '${copy.id}::$mappedBranchId::$newMessageId::${row.blockId}',
+                          ),
+                          conversationId: Value(copy.id),
+                          branchId: Value(mappedBranchId),
+                          messageId: Value(newMessageId),
+                        ),
+                  );
+            }
           }
         });
       } catch (error, stack) {
@@ -1059,8 +1256,12 @@ class ConversationRepository {
   List<MessagePart> _copyMessageParts(
     List<MessagePart> parts,
     Map<String, String> attachmentIds,
-    Map<String, String> callIds,
-  ) {
+    Map<String, String> callIds, {
+    required String targetConversationId,
+    required Map<String, String> messageIdMap,
+    required Map<String, String> branchIdMap,
+    required bool isFork,
+  }) {
     return [
       for (final part in parts)
         switch (part) {
@@ -1085,54 +1286,189 @@ class ConversationRepository {
                 callIds[toolCallId] ??
                 (throw const OperationFailure('工具结果引用不完整，无法复制')),
           ),
+          UiEventPart() => _remapUiEventPart(
+            part,
+            targetConversationId: targetConversationId,
+            messageIdMap: messageIdMap,
+            branchIdMap: branchIdMap,
+            isFork: isFork,
+          ),
           _ => part,
         },
     ];
+  }
+
+  UiEventPart _remapUiEventPart(
+    UiEventPart part, {
+    required String targetConversationId,
+    required Map<String, String> messageIdMap,
+    required Map<String, String> branchIdMap,
+    required bool isFork,
+  }) {
+    final rawSnapshot = part.meta?['frozenDraftSnapshot'];
+    if (rawSnapshot is! Map) return part;
+    final decoded = FrozenWritingDraftSnapshot.fromJson(
+      Map<String, dynamic>.from(rawSnapshot),
+    );
+    if (decoded.target.messageId.isEmpty) return part;
+    final mappedMessageId = messageIdMap[decoded.target.messageId];
+    final nextMeta = Map<String, dynamic>.of(part.meta!);
+    if (mappedMessageId == null) {
+      // 目标消息未被纳入副本时移除快照引用，避免副本对账回写原会话草稿。
+      nextMeta.remove('frozenDraftSnapshot');
+    } else {
+      final mappedBranchId = isFork
+          ? kRootBranchId
+          : (branchIdMap[decoded.target.branchId] ?? kRootBranchId);
+      final remapped = FrozenWritingDraftSnapshot(
+        target: WritingBlockTargetRef(
+          conversationId: targetConversationId,
+          branchId: mappedBranchId,
+          messageId: mappedMessageId,
+          blockId: decoded.target.blockId,
+          draftId: decoded.target.draftId,
+          title: decoded.target.title,
+          selectedVersionId: decoded.target.selectedVersionId,
+        ),
+        baseVersionId: decoded.baseVersionId,
+        contentDigest: decoded.contentDigest,
+        frozenContent: decoded.frozenContent,
+        frozenAt: decoded.frozenAt,
+      );
+      nextMeta['frozenDraftSnapshot'] = remapped.toJson();
+    }
+    return UiEventPart(
+      kind: part.kind,
+      uiId: part.uiId,
+      blockId: part.blockId,
+      title: part.title,
+      revision: part.revision,
+      actionId: part.actionId,
+      summary: part.summary,
+      fields: part.fields,
+      observationText: part.observationText,
+      frozenAt: part.frozenAt,
+      uiCount: part.uiCount,
+      fieldCount: part.fieldCount,
+      meta: nextMeta.isEmpty ? null : nextMeta,
+    );
+  }
+
+  // --- 分支血缘 ---
+
+  /// 查询会话的全部持久化分支血缘记录。
+  Future<List<ConversationBranch>> listBranches(String conversationId) =>
+      _guard('读取会话分支血缘失败', () async {
+        final rows =
+            await (_db.select(_db.conversationBranches)
+                  ..where((t) => t.conversationId.equals(conversationId))
+                  ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+                .get();
+        return [
+          for (final row in rows)
+            ConversationBranch(
+              id: row.id,
+              conversationId: row.conversationId,
+              parentBranchId: row.parentBranchId,
+              forkAfterMessageId: row.forkAfterMessageId,
+              rootMessageId: row.rootMessageId,
+              createdAt: row.createdAt,
+            ),
+        ];
+      });
+
+  Future<BranchLineage> getBranchLineage(String conversationId) async =>
+      BranchLineage(await listBranches(conversationId));
+
+  /// 在写入消息的同一事务内解析持久化分支标识：
+  /// - 线性追加（parentId 下尚无兄弟消息）：沿用父消息的 `branchId`，不创建新分支记录；
+  /// - 创建兄弟分叉（parentId 下已存在其他子节点）：既有兄弟及其子树 `branchId` 保持不变，
+  ///   仅为本次新兄弟消息分配新的持久 UUID 并写入 `conversation_branches`。
+  Future<ChatMessage> _resolveAndPersistBranchTx(ChatMessage message) async {
+    if (message.branchId.isNotEmpty) return message;
+    String parentBranchId = kRootBranchId;
+    if (message.parentId case final parentId?) {
+      final parentRow = await (_db.select(
+        _db.messages,
+      )..where((t) => t.id.equals(parentId))).getSingleOrNull();
+      parentBranchId = parentRow?.branchId ?? kRootBranchId;
+    }
+    final existingSiblingQuery = _db.select(_db.messages)
+      ..where((t) {
+        final sameConv = t.conversationId.equals(message.conversationId);
+        final sameParent = message.parentId == null
+            ? t.parentId.isNull()
+            : t.parentId.equals(message.parentId!);
+        return sameConv & sameParent;
+      })
+      ..limit(1);
+    final hasSibling = (await existingSiblingQuery.get()).isNotEmpty;
+    if (!hasSibling) {
+      return parentBranchId == message.branchId
+          ? message
+          : message.copyWith(branchId: parentBranchId);
+    }
+    final newBranchId = generateId();
+    await _db
+        .into(_db.conversationBranches)
+        .insert(
+          ConversationBranchesCompanion.insert(
+            id: newBranchId,
+            conversationId: message.conversationId,
+            parentBranchId: Value(parentBranchId),
+            forkAfterMessageId: Value(message.parentId),
+            rootMessageId: Value(message.id),
+            createdAt: message.createdAt,
+          ),
+        );
+    return message.copyWith(branchId: newBranchId);
   }
 
   // --- 消息 ---
 
   /// 写入一条消息并更新会话当前位置（发送、回答落库共用）。
   ///
-  /// 同一事务内完成消息写入、会话 currentMessageId 与 updatedAt。
+  /// 同一事务内完成分支血缘分配、消息写入、会话 currentMessageId 与 updatedAt。
   Future<ChatMessage> appendMessage(
     ChatMessage message, {
     bool updateTitle = false,
   }) {
     return _guard('写入消息失败', () async {
+      late ChatMessage persisted;
       await _db.transaction(() async {
-        await _db.into(_db.messages).insert(messageCompanion(message));
+        persisted = await _resolveAndPersistBranchTx(message);
+        await _db.into(_db.messages).insert(messageCompanion(persisted));
         await upsertMessageSearchFts(
           _db,
-          messageId: message.id,
-          conversationId: message.conversationId,
-          role: message.role,
-          status: message.status,
-          parts: message.parts,
+          messageId: persisted.id,
+          conversationId: persisted.conversationId,
+          role: persisted.role,
+          status: persisted.status,
+          parts: persisted.parts,
         );
         await (_db.update(
           _db.conversations,
-        )..where((t) => t.id.equals(message.conversationId))).write(
+        )..where((t) => t.id.equals(persisted.conversationId))).write(
           ConversationsCompanion(
-            currentMessageId: Value(message.id),
-            updatedAt: Value(message.createdAt),
+            currentMessageId: Value(persisted.id),
+            updatedAt: Value(persisted.createdAt),
             title: updateTitle
-                ? Value(defaultTitleForMessage(message))
+                ? Value(defaultTitleForMessage(persisted))
                 : const Value.absent(),
           ),
         );
-        if (message.runId case final runId?) {
+        if (persisted.runId case final runId?) {
           await (_db.update(
             _db.agentRuns,
           )..where((t) => t.id.equals(runId))).write(
             AgentRunsCompanion(
-              currentMessageId: Value(message.id),
+              currentMessageId: Value(persisted.id),
               activeToolCallId: const Value(null),
             ),
           );
         }
       });
-      return message;
+      return persisted;
     });
   }
 
@@ -1202,6 +1538,9 @@ class ConversationRepository {
         await (_db.delete(
           _db.messages,
         )..where((t) => t.id.equals(messageId))).go();
+        await (_db.delete(
+          _db.conversationBranches,
+        )..where((t) => t.rootMessageId.equals(messageId))).go();
         await (_db.update(_db.conversations)..where(
               (t) =>
                   t.id.equals(conversationId) &
@@ -1273,11 +1612,14 @@ class ConversationRepository {
   }) {
     return _guard('保存工具结果失败', () async {
       await _db.transaction(() async {
-        await _db.into(_db.messages).insert(messageCompanion(message));
+        final persisted = await _resolveAndPersistBranchTx(message);
+        await _db.into(_db.messages).insert(messageCompanion(persisted));
         final changed =
-            await (_db.update(_db.toolCalls)
-                  ..where((t) => t.id.equals(toolCallId)))
-                .write(ToolCallsCompanion(resultMessageId: Value(message.id)));
+            await (_db.update(
+              _db.toolCalls,
+            )..where((t) => t.id.equals(toolCallId))).write(
+              ToolCallsCompanion(resultMessageId: Value(persisted.id)),
+            );
         if (changed == 0) {
           throw const UnknownFailure('工具记录不存在');
         }
@@ -1492,6 +1834,7 @@ extension ProjectConversations on ConversationRepository {
     String projectId, {
     String title = '新会话',
     PermissionSelection permissions = const PermissionSelection(),
+    ConversationMode conversationMode = ConversationMode.agent,
     String? assistantId,
     ModelSelection? modelSelectionOverride,
     bool isTemporary = false,
@@ -1500,6 +1843,7 @@ extension ProjectConversations on ConversationRepository {
     projectId: projectId,
     title: title,
     permissions: permissions,
+    conversationMode: conversationMode,
     assistantId: assistantId,
     modelSelectionOverride: modelSelectionOverride,
     isTemporary: isTemporary,

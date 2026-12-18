@@ -127,6 +127,16 @@ class CommandTaskController extends _$CommandTaskController {
 
   Future<void> initialize() => _initialization ??= _initialize();
 
+  /// 纯只读查询当前已知任务列表（供上下文只读预览使用）：
+  /// 已初始化时直接返回内存态；尚未初始化时仅查询持久化表，不执行 `recover()` 也不变更控制器状态。
+  Future<List<CommandTask>> peekTasksReadOnly() async {
+    if (state.initialized) return state.tasks;
+    final existing = _repository;
+    if (existing != null) return existing.list();
+    final repository = await ref.read(commandTaskRepositoryProvider.future);
+    return repository.list();
+  }
+
   Future<void> _initialize() async {
     _publish(loading: true, clearError: true);
     try {

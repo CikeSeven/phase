@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/datasources/local/secure_key_storage.dart';
 import '../../data/datasources/local/settings_storage.dart';
@@ -25,6 +27,7 @@ import '../tasks/command_task_controller.dart';
 import 'context/awareness/context_orchestrator.dart';
 import 'context/awareness/ui_perception_port.dart';
 import 'context/chat_context_coordinator.dart';
+import 'context/request_debug_store.dart';
 import 'runtime/chat_run_factory.dart';
 import 'runtime/chat_tool_runtime.dart';
 import 'runtime/model_turn_runner.dart';
@@ -60,7 +63,7 @@ ToolRegistry toolRegistry(Ref ref) {
   final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 15)));
   ref.onDispose(() => dio.close(force: true));
   return buildBuiltInRegistry(
-    platform: () => ref.read(channelDriverProvider),
+    platform: Platform.isAndroid ? () => ref.read(channelDriverProvider) : null,
     browser: () => ref.read(browserDriverProvider),
     browserObserver: () => ref.read(workbenchControllerProvider.notifier),
     httpFetch: (request) => fetchToolHttp(dio, request),
@@ -268,6 +271,36 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
     buildProvider: ref.watch(aiProviderFactoryProvider),
     retryPolicy: ref.watch(modelRetryPolicyProvider),
     contexts: await ref.watch(chatContextCoordinatorProvider.future),
+    onRequestDispatched:
+        ({
+          required requestId,
+          required conversationId,
+          required modelId,
+          required isTemporarySession,
+          required event,
+          required breakdown,
+          secretHeaderNames = const {},
+          extraSecrets = const [],
+        }) => ref
+            .read(requestDebugStoreProvider.notifier)
+            .recordDispatched(
+              requestId: requestId,
+              conversationId: conversationId,
+              modelId: modelId,
+              isTemporarySession: isTemporarySession,
+              event: event,
+              breakdown: breakdown,
+              secretHeaderNames: secretHeaderNames,
+              extraSecrets: extraSecrets,
+            ),
+    onRequestUsageRecorded:
+        ({required conversationId, required requestId, required usage}) => ref
+            .read(requestDebugStoreProvider.notifier)
+            .attachServerUsage(
+              conversationId: conversationId,
+              requestId: requestId,
+              usage: usage,
+            ),
   );
 }
 

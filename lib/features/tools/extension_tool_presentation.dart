@@ -14,6 +14,7 @@ const extensionToolNames = <String>{
   'read_skill',
   'manage_skill',
   'manage_mcp',
+  'tool_search',
   'mcp_search',
   'mcp_call',
   'mcp_resource',
@@ -76,6 +77,10 @@ String? extensionToolRecordLabel(ToolCallRecord record) {
       _ => '管理 MCP',
     };
   }
+  if (record.toolName == 'tool_search') {
+    final exactTool = stringOrNull(args['tool']);
+    return exactTool != null ? '查看工具定义' : '发现工具';
+  }
   if (record.toolName == 'mcp_resource') {
     return action == 'read' ? '读取 MCP 资源' : '查看 MCP 资源';
   }
@@ -98,6 +103,7 @@ String? extensionToolDetail(ToolCallRecord record) {
     'read_skill' => _readSkillDetail(record),
     'manage_skill' => _manageSkillDetail(record),
     'manage_mcp' => manageMcpDetail(record),
+    'tool_search' => _toolSearchDetail(args),
     'mcp_search' => _mcpSearchDetail(args),
     'mcp_call' => _mcpCallDetail(args),
     'mcp_resource' => _mcpResourceDetail(args),
@@ -159,11 +165,28 @@ String? _manageSkillDetail(ToolCallRecord record) {
   return null;
 }
 
-String? _mcpSearchDetail(Map<String, dynamic> args) {
+String? _toolSearchDetail(Map<String, dynamic> args) {
+  final tool = stringOrNull(args['tool']);
   final query = stringOrNull(args['query']);
   final server = stringOrNull(args['server']);
-  if (server != null && query != null) return '$server · $query';
-  return query ?? server ?? '全部工具';
+  final category = switch (stringOrNull(args['category'])?.toLowerCase()) {
+    'builtin' => '内置工具',
+    'mcp' => 'MCP 工具',
+    _ => null,
+  };
+  final target = tool ?? query;
+  if (server != null && target != null) return '$server · $target';
+  if (category != null && target != null) return '$category · $target';
+  return target ?? server ?? category ?? '全部能力';
+}
+
+String? _mcpSearchDetail(Map<String, dynamic> args) {
+  final tool = stringOrNull(args['tool']);
+  final query = stringOrNull(args['query']);
+  final server = stringOrNull(args['server']);
+  final target = tool ?? query;
+  if (server != null && target != null) return '$server · $target';
+  return target ?? server ?? '全部工具';
 }
 
 String? _mcpCallDetail(Map<String, dynamic> args) {
@@ -205,10 +228,25 @@ String? extensionToolRightSummary(ToolCallRecord record) {
       return _manageSkillRightSummary(record, decoded);
     case 'manage_mcp':
       return manageMcpRightSummary(record, decoded);
+    case 'tool_search':
+      final total = decoded?['totalMatches'];
+      final activated =
+          (decoded?['activatedBuiltInTools'] as List?)?.length ?? 0;
+      if (total is num) {
+        final hasMore = decoded?['hasMore'] == true;
+        final count = total.toInt();
+        if (count == 0) return '无匹配';
+        if (activated > 0) return '$count 项 · 激活 $activated';
+        return hasMore ? '$count 个工具 · 未完' : '$count 个工具';
+      }
+      return null;
     case 'mcp_search':
       final total = decoded?['totalMatches'];
       if (total is num) {
-        return total.toInt() == 0 ? '无匹配' : '${total.toInt()} 个工具';
+        final hasMore = decoded?['hasMore'] == true;
+        final count = total.toInt();
+        if (count == 0) return '无匹配';
+        return hasMore ? '$count 个工具 · 未完' : '$count 个工具';
       }
       return null;
     case 'mcp_call':
@@ -299,6 +337,8 @@ String? presentExtensionToolOutput(
       return _presentManageSkillText(record, decoded);
     case 'manage_mcp':
       return presentManageMcpText(record, decoded);
+    case 'tool_search':
+      return presentMcpSearchText(decoded, unified: true);
     case 'mcp_search':
       return presentMcpSearchText(decoded);
     case 'mcp_resource':

@@ -66,6 +66,11 @@ String extractIndexableMessageText({
             part.title!.trim(),
           if (part.summary.trim().isNotEmpty) part.summary.trim(),
         ].join(' ');
+      case WritingBlockPart():
+        text = [
+          if (part.title.trim().isNotEmpty) part.title.trim(),
+          if (part.content.trim().isNotEmpty) part.content.trim(),
+        ].join('\n');
       case UiEventPart():
         text = part.summary.trim();
       default:

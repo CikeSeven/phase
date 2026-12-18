@@ -61,7 +61,7 @@ final class ToolRegistryProvider
   }
 }
 
-String _$toolRegistryHash() => r'c94365c7a92d2736842dbc96ff97c1eec4467d52';
+String _$toolRegistryHash() => r'900cb55357afcf01f7159be1b4414f8f884f755b';
 
 /// 单一重试预算，协议传输不再叠加第二层自动重试。
 
@@ -610,7 +610,7 @@ final class ModelTurnRunnerFactoryProvider
 }
 
 String _$modelTurnRunnerFactoryHash() =>
-    r'63d17e91fa36ac66b546bb5dcea4d8f015c24b36';
+    r'7651216c4d546094e5b72c2d171709c21f54b602';
 
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
 

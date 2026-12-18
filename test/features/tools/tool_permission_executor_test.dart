@@ -312,7 +312,7 @@ void main() {
       registry: registry,
       toolCalls: await h.toolCalls(),
       currentRules: () => liveRules,
-      currentPolicy: (_) async {
+      currentPolicy: (_, _) async {
         entered.complete();
         await release.future;
         return ToolPolicy.allow;

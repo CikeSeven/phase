@@ -4,10 +4,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dart:convert';
 
+import '../../models/conversation_mode.dart';
 import '../../models/execution_scope.dart';
 import '../../models/generating_send_mode.dart';
 import '../../models/command_channel.dart';
 import '../../models/mcp_server_profile.dart';
+import '../../models/tool_discovery_strategy.dart';
 import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
 import '../../models/media_generation.dart';
@@ -287,6 +289,20 @@ class SettingsStorage {
     }
   }
 
+  static const _defaultConversationModeKey = 'default_conversation_mode_v1';
+
+  /// 普通新会话的默认对话模式；未设置时默认 Chat（项目会话独立默认 Agent）。
+  ConversationMode readDefaultConversationMode() => conversationModeFromName(
+    _prefs.getString(_defaultConversationModeKey),
+    fallback: ConversationMode.chat,
+  );
+
+  Future<void> writeDefaultConversationMode(ConversationMode mode) async {
+    if (!await _prefs.setString(_defaultConversationModeKey, mode.name)) {
+      throw const OperationFailure('默认对话模式保存失败，请重试');
+    }
+  }
+
   static const _themeModeKey = 'theme_mode';
 
   ThemeMode readThemeMode() {
@@ -391,6 +407,7 @@ class SettingsStorage {
   }
 
   static const _mcpToolExposureModeKey = 'mcp_tool_exposure_mode_v1';
+  static const _toolDiscoveryStrategyKey = 'tool_discovery_strategy_v1';
 
   McpToolExposureMode readMcpToolExposureMode() =>
       mcpToolExposureModeFromName(_prefs.getString(_mcpToolExposureModeKey));
@@ -399,6 +416,41 @@ class SettingsStorage {
     if (!await _prefs.setString(_mcpToolExposureModeKey, mode.name)) {
       throw const StorageFailure('MCP 工具暴露模式保存失败');
     }
+    final mapped = switch (mode) {
+      McpToolExposureMode.auto => ToolDiscoveryStrategy.auto,
+      McpToolExposureMode.direct => ToolDiscoveryStrategy.direct,
+      McpToolExposureMode.proxy => ToolDiscoveryStrategy.mcpProxyOnly,
+    };
+    await _prefs.setString(_toolDiscoveryStrategyKey, mapped.name);
+  }
+
+  /// 读取统一工具发现策略；老版本未写入新键时自动兼容已有 MCP 暴露模式配置。
+  ToolDiscoveryStrategy readToolDiscoveryStrategy() {
+    final explicit = _prefs.getString(_toolDiscoveryStrategyKey);
+    if (explicit != null) {
+      return toolDiscoveryStrategyFromName(explicit);
+    }
+    final legacy = _prefs.getString(_mcpToolExposureModeKey);
+    return switch (legacy) {
+      'direct' => ToolDiscoveryStrategy.direct,
+      'proxy' => ToolDiscoveryStrategy.mcpProxyOnly,
+      _ => ToolDiscoveryStrategy.auto,
+    };
+  }
+
+  Future<void> writeToolDiscoveryStrategy(
+    ToolDiscoveryStrategy strategy,
+  ) async {
+    if (!await _prefs.setString(_toolDiscoveryStrategyKey, strategy.name)) {
+      throw const StorageFailure('工具发现策略保存失败');
+    }
+    final legacyMode = switch (strategy) {
+      ToolDiscoveryStrategy.auto => McpToolExposureMode.auto,
+      ToolDiscoveryStrategy.direct => McpToolExposureMode.direct,
+      ToolDiscoveryStrategy.mcpProxyOnly ||
+      ToolDiscoveryStrategy.hybrid => McpToolExposureMode.proxy,
+    };
+    await _prefs.setString(_mcpToolExposureModeKey, legacyMode.name);
   }
 }
 

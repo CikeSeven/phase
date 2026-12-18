@@ -29,12 +29,15 @@ class ToolPermissionGrants {
     });
   }
 
-  String _definitionKey(Tool tool) => definitionDigest([
-    tool.source.kind.name,
-    tool.source.id,
-    tool.source.originalName,
-    tool.channel.name,
-  ]);
+  String _definitionKey(Tool tool, Map<String, dynamic> arguments) {
+    final effective = tool.effectiveSourceFor(arguments);
+    return definitionDigest([
+      effective.kind.name,
+      effective.id,
+      effective.originalName,
+      tool.channel.name,
+    ]);
+  }
 
   bool covers(
     PermissionGrant grant, {
@@ -43,13 +46,14 @@ class ToolPermissionGrants {
     required ToolPermissionDecision decision,
     required String rulesRevision,
   }) {
+    final effective = tool.effectiveSourceFor(record.arguments);
     if (_cancellation?.isCancelled != false ||
         !identical(_grantLifetimes[grant], _lifetime) ||
         _runId != record.runId ||
         grant.runId != record.runId ||
         grant.rulesRevision != rulesRevision ||
-        grant.definitionRevisions[_definitionKey(tool)] !=
-            tool.source.definitionRevision) {
+        grant.definitionRevisions[_definitionKey(tool, record.arguments)] !=
+            effective.definitionRevision) {
       return false;
     }
     return switch (grant.scope) {
@@ -97,6 +101,7 @@ class ToolPermissionGrants {
     required Set<String> enabledTools,
   }) {
     final category = decision.request.approvalCategory;
+    final effective = tool.effectiveSourceFor(record.arguments);
     final grant = PermissionGrant(
       runId: record.runId,
       approvedCallId: record.id,
@@ -108,15 +113,18 @@ class ToolPermissionGrants {
       approvalCategory: scope == PermissionGrantScope.run ? category : null,
       definitionRevisions: {
         if (scope == PermissionGrantScope.once)
-          _definitionKey(tool): tool.source.definitionRevision,
-        if (scope == PermissionGrantScope.run)
+          _definitionKey(tool, record.arguments): effective.definitionRevision,
+        if (scope == PermissionGrantScope.run) ...{
+          _definitionKey(tool, record.arguments): effective.definitionRevision,
           for (final candidate in registry.tools)
             if (enabledTools.contains(candidate.name) &&
-                candidate.source.kind == tool.source.kind &&
-                candidate.source.id == tool.source.id &&
+                candidate.source.kind == effective.kind &&
+                candidate.source.id == effective.id &&
                 permissionRequestFor(candidate, const {}).approvalCategory ==
                     category)
-              _definitionKey(candidate): candidate.source.definitionRevision,
+              _definitionKey(candidate, const {}):
+                  candidate.source.definitionRevision,
+        },
       },
     );
     _grantLifetimes[grant] = _lifetime;

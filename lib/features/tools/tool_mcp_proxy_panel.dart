@@ -32,14 +32,20 @@ class ToolMcpSearchPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final isUnified = record.toolName == 'tool_search';
     if (record.status == ToolCallStatus.failed) {
       return _ProxyErrorBanner(
         recordId: record.id,
-        message: output.isEmpty ? '搜索 MCP 工具失败' : output,
+        message: output.isEmpty
+            ? (isUnified ? '发现工具失败' : '搜索 MCP 工具失败')
+            : output,
       );
     }
     final data = McpSearchViewData.fromRecord(record);
+    final awaitingConfirm =
+        record.status == ToolCallStatus.awaitingConfirmation;
     if (!data.hasResult &&
+        !awaitingConfirm &&
         ToolPresentation.isInFlight(record.status) &&
         runningPlaceholder != null) {
       return runningPlaceholder!;
@@ -54,6 +60,39 @@ class ToolMcpSearchPanel extends StatelessWidget {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (data.categoryLabel != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.tag,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  '范围：${data.categoryLabel!}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink3,
+                  ),
+                ),
+              ),
+            if (data.exactTool != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.halo,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  data.exactTool!,
+                  style: QiaoyueTypography.mono(
+                    fontSize: 12,
+                    height: 16,
+                    fontWeight: FontWeight.w600,
+                    color: qy.accent,
+                  ),
+                ),
+              ),
             if (data.query != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -87,69 +126,130 @@ class ToolMcpSearchPanel extends StatelessWidget {
                   ),
                 ),
               ),
-            Text(
-              data.totalMatches == 0 ? '无匹配工具' : '命中 ${data.totalMatches} 个工具',
-              style: TextStyle(
-                fontSize: 12,
-                color: qy.ink2,
-                fontFeatures: QiaoyueTypography.tabularFeatures,
+            if (data.propertyPath != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: qy.tag,
+                  borderRadius: AppRadius.tagAll,
+                ),
+                child: Text(
+                  '属性：${data.propertyPath!}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: qy.ink3,
+                  ),
+                ),
               ),
-            ),
+            if (awaitingConfirm && !data.hasResult)
+              Text(
+                '待确认后按条件检索当前已授权工具目录',
+                style: TextStyle(fontSize: 12, color: qy.ink2),
+              )
+            else
+              Text(
+                data.totalMatches == 0
+                    ? '无匹配工具'
+                    : data.hasMore
+                    ? '命中 ${data.totalMatches} 个工具（已展示本页，还有更多）'
+                    : '命中 ${data.totalMatches} 个工具',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: qy.ink2,
+                  fontFeatures: QiaoyueTypography.tabularFeatures,
+                ),
+              ),
           ],
         ),
-        const SizedBox(height: 8),
-        if (data.tools.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: qy.code,
-              borderRadius: AppRadius.innerAll,
-              border: Border.all(color: qy.line),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '未找到匹配的 MCP 工具',
-                  key: ValueKey('tool-result-${record.id}'),
-                  style: TextStyle(fontSize: 12.5, color: qy.ink2),
-                ),
-                if (data.servers.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '已启用服务：${data.servers.map((s) => '${s.name}（${s.toolCount}）').join('、')}',
-                    style: TextStyle(fontSize: 12, color: qy.ink2),
+        if (data.activatedBuiltInTools.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '已激活原生调用：',
+                style: TextStyle(fontSize: 11.5, color: qy.ink2),
+              ),
+              for (final toolName in data.activatedBuiltInTools)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
                   ),
+                  decoration: BoxDecoration(
+                    color: qy.halo,
+                    borderRadius: AppRadius.tagAll,
+                  ),
+                  child: Text(
+                    ToolPresentation.toolLabel(toolName),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: qy.accent,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (!awaitingConfirm || data.hasResult) ...[
+          const SizedBox(height: 8),
+          if (data.tools.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: qy.code,
+                borderRadius: AppRadius.innerAll,
+                border: Border.all(color: qy.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isUnified ? '未找到匹配的可用工具' : '未找到匹配的 MCP 工具',
+                    key: ValueKey('tool-result-${record.id}'),
+                    style: TextStyle(fontSize: 12.5, color: qy.ink2),
+                  ),
+                  if (data.servers.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '已启用服务：${data.servers.map((s) => '${s.name}（${s.toolCount}）').join('、')}',
+                      style: TextStyle(fontSize: 12, color: qy.ink2),
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          )
-        else
-          Container(
-            decoration: BoxDecoration(
-              color: qy.surface,
-              borderRadius: AppRadius.innerAll,
-              border: Border.all(color: qy.line),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ToolPanelScrollBox.builder(
-              defaultMaxHeight: 240,
-              previewMaxHeight: 108,
-              pinnedMaxHeight: 420,
-              fixedHeight: data.tools.length > 14,
-              builder: (context, controller, physics) => ListView.separated(
-                key: ValueKey('tool-result-${record.id}'),
-                controller: controller,
-                shrinkWrap: data.tools.length <= 14,
-                primary: false,
-                physics: physics,
-                itemCount: data.tools.length,
-                separatorBuilder: (_, _) =>
-                    const QiaoyueDashedDivider(indent: 12, endIndent: 12),
-                itemBuilder: (_, i) => _McpSearchToolRow(item: data.tools[i]),
+              ),
+            )
+          else
+            Container(
+              decoration: BoxDecoration(
+                color: qy.surface,
+                borderRadius: AppRadius.innerAll,
+                border: Border.all(color: qy.line),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: ToolPanelScrollBox.builder(
+                defaultMaxHeight: 240,
+                previewMaxHeight: 108,
+                pinnedMaxHeight: 420,
+                fixedHeight: data.tools.length > 14,
+                builder: (context, controller, physics) => ListView.separated(
+                  key: ValueKey('tool-result-${record.id}'),
+                  controller: controller,
+                  shrinkWrap: data.tools.length <= 14,
+                  primary: false,
+                  physics: physics,
+                  itemCount: data.tools.length,
+                  separatorBuilder: (_, _) =>
+                      const QiaoyueDashedDivider(indent: 12, endIndent: 12),
+                  itemBuilder: (_, i) => _McpSearchToolRow(item: data.tools[i]),
+                ),
               ),
             ),
-          ),
+        ],
       ],
     );
   }
@@ -170,26 +270,36 @@ class _McpSearchToolRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: qy.tag,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  item.serverName,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 14 / 11,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink3,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qy.tag,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    item.serverName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 14 / 11,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink3,
+                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  item.toolName,
+                  item.isBuiltIn
+                      ? '${ToolPresentation.toolLabel(item.toolName)} (${item.toolName})'
+                      : item.toolName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: QiaoyueTypography.mono(
@@ -200,6 +310,30 @@ class _McpSearchToolRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (item.activationLabel != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: item.activationLabel == '已激活' ? qy.halo : qy.tag,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    item.activationLabel!,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      height: 14 / 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: item.activationLabel == '已激活'
+                          ? qy.accent
+                          : qy.ink3,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           if (item.description.isNotEmpty) ...[
@@ -222,6 +356,15 @@ class _McpSearchToolRow extends StatelessWidget {
                 height: 15,
                 color: qy.ink2,
               ),
+            ),
+          ],
+          if (item.schemaTag != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              item.schemaTag!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, height: 15 / 11, color: qy.ink2),
             ),
           ],
         ],

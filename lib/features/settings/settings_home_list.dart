@@ -12,6 +12,7 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/conversation_mode.dart';
 import '../../data/models/generating_send_mode.dart';
 import '../../data/models/model_routing.dart';
 import '../../data/models/permission_mode.dart';
@@ -35,6 +36,8 @@ import '../tools/tool_permission_rules_controller.dart';
 import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
 import '../workspace/workspace_controller.dart';
+import 'default_conversation_mode_controller.dart';
+import 'default_conversation_mode_sheet.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
@@ -164,6 +167,9 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final systemReducedMotion = AppMotion.reduce(context);
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
+    );
+    final defaultConversationMode = ref.watch(
+      defaultConversationModeControllerProvider,
     );
     final providers = ref.watch(providerProfilesProvider).value ?? const [];
     final modelRouting = ref.watch(modelRoutingControllerProvider);
@@ -370,6 +376,15 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                     )
                   : null,
               onTap: () => context.push('/settings/execution'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-default-conversation-mode'),
+              icon: conversationModeIcon(defaultConversationMode),
+              title: '默认对话模式',
+              subtitle: defaultConversationMode.description,
+              trailingText: defaultConversationMode.label,
+              onTap: () =>
+                  unawaited(showDefaultConversationModeSheet(context, ref)),
             ),
             QiaoyueSettingsRow(
               key: const ValueKey('settings-default-permission-mode'),

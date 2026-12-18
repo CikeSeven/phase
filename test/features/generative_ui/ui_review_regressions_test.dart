@@ -157,7 +157,7 @@ void main() {
         currentMode: () => liveMode,
         permissionRules: rules,
         currentRules: () => liveRules,
-        currentPolicy: (_) async => liveSourcePolicy,
+        currentPolicy: (_, _) async => liveSourcePolicy,
         onConfirmationRequired: (req) async {
           confirmations.add(req);
           return decide == null ? ToolDecision.approved : await decide!(req);

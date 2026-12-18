@@ -118,21 +118,21 @@ abstract final class UiParser {
                 _isTagDelimiter(remaining.codeUnitAt(openTagPrefix.length)))) {
           final openTagEnd = _findOpenTagEnd(rawText, pos);
           if (openTagEnd == -1) {
-            if (isStreaming) {
-              // 起始标签尚未闭合，先占位等待
-              flushText();
-              final blockId = '${basePartId}_ui_$uiIndex';
-              parts.add(
-                GeneratedUiPart(
-                  uiId: 'ui_$uiIndex',
-                  blockId: blockId,
-                  rawSource: remaining,
-                  status: GeneratedUiStatus.streaming,
-                  partId: blockId,
-                ),
-              );
-              return parts;
-            }
+            // 起始标签尚未闭合：流式态占位等待；终态亦封装为未完成块，绝不回落 textBuf 暴露原始协议源码。
+            flushText();
+            final blockId = '${basePartId}_ui_${uiIndex++}';
+            parts.add(
+              GeneratedUiPart(
+                uiId: 'ui_${uiIndex - 1}',
+                blockId: blockId,
+                rawSource: remaining,
+                status: isStreaming
+                    ? GeneratedUiStatus.streaming
+                    : (incompleteStatus ?? GeneratedUiStatus.incomplete),
+                partId: blockId,
+              ),
+            );
+            return parts;
           } else {
             flushText();
             final closeIdx = _findCloseTag(rawText, openTagEnd + 1);
@@ -639,6 +639,9 @@ abstract final class UiParser {
     return attrs;
   }
 
+  /// 将包含 `{expr}` 模板插值的纯文本解析为 [UiAttrValue]，供 `#text` 正文安全求值。
+  static UiAttrValue parseTemplateAttr(String value) => _parseStringAttr(value);
+
   static UiAttrValue _parseStringAttr(String value) {
     if (!value.contains('{') || !value.contains('}')) {
       return UiLiteralValue(value);
@@ -759,6 +762,16 @@ class _XmlBodyParser {
     required String pathPrefix,
     required int depth,
     String? stopTag,
+  }) => _parseChildrenWithStatus(
+    pathPrefix: pathPrefix,
+    depth: depth,
+    stopTag: stopTag,
+  ).nodes;
+
+  ({List<UiNode> nodes, bool matchedStopTag}) _parseChildrenWithStatus({
+    required String pathPrefix,
+    required int depth,
+    String? stopTag,
   }) {
     final nodes = <UiNode>[];
     var childIndex = 0;
@@ -805,7 +818,7 @@ class _XmlBodyParser {
         if (stopTag != null &&
             closingName.toLowerCase() == stopTag.toLowerCase()) {
           _pos = end + 1;
-          return nodes;
+          return (nodes: nodes, matchedStopTag: true);
         }
         // 不匹配的闭合标签：消费并记录警告
         _pos = end + 1;
@@ -898,15 +911,14 @@ class _XmlBodyParser {
             closed = false;
           }
         } else if (depth < UiResourceLimits.maxTreeDepth) {
-          final beforePos = _pos;
-          final rawKids = parseChildren(
+          final parsedKids = _parseChildrenWithStatus(
             pathPrefix: key,
             depth: depth + 1,
             stopTag: tagName,
           );
           final textParts = <String>[];
           final elemKids = <UiNode>[];
-          for (final k in rawKids) {
+          for (final k in parsedKids.nodes) {
             if (k.type == '#text') {
               if (k.textContent != null) textParts.add(k.textContent!);
             } else {
@@ -915,7 +927,7 @@ class _XmlBodyParser {
           }
           children = elemKids;
           if (textParts.isNotEmpty) textContent = textParts.join(' ');
-          closed = _pos > beforePos && _pos <= src.length;
+          closed = parsedKids.matchedStopTag;
         } else {
           diagnostics.add(
             UiDiagnostic(
@@ -942,7 +954,7 @@ class _XmlBodyParser {
       );
     }
 
-    return nodes;
+    return (nodes: nodes, matchedStopTag: false);
   }
 
   void _skipWsAndComments() {

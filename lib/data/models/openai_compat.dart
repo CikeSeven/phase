@@ -26,6 +26,7 @@ class OpenAiCompat {
     this.maxTokensField = 'max_completion_tokens',
     this.supportsDeveloperRole = true,
     this.thinkingFormat = ThinkingFormat.openai,
+    this.supportsStreamIncludeUsage = true,
   });
 
   /// 请求里 max tokens 的字段名：`max_tokens` | `max_completion_tokens`。
@@ -35,6 +36,10 @@ class OpenAiCompat {
   final bool supportsDeveloperRole;
 
   final ThinkingFormat thinkingFormat;
+
+  /// 流式请求是否附带 `stream_options: {"include_usage": true}` 以回传缓存与用量统计。
+  @JsonKey(defaultValue: true)
+  final bool supportsStreamIncludeUsage;
 
   /// 按 baseUrl 嗅探默认 compat（覆盖常见推理服务商）。
   static OpenAiCompat sniff(String baseUrl) {
@@ -71,6 +76,7 @@ class OpenAiCompat {
       maxTokensField: overrides.maxTokensField,
       supportsDeveloperRole: overrides.supportsDeveloperRole,
       thinkingFormat: overrides.thinkingFormat,
+      supportsStreamIncludeUsage: overrides.supportsStreamIncludeUsage,
     );
   }
 

@@ -15,9 +15,11 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../chat/chat_code_highlighter.dart';
 import '../../chat/chat_markdown.dart';
+import '../engine/ui_parser.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
 import 'ui_color_resolver.dart';
+import 'ui_node_renderer.dart';
 
 /// 内容与展示类组件渲染器：`Text`、`Stat`、`Markdown`、`Math`、`Code`、`Badge`、
 /// `Icon`、`ColorPreview`、`Progress`、`Sparkline`、`KeyValue`、`Link`、`Image`、`Gallery`。
@@ -37,6 +39,26 @@ class UiContentNodeWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildContent(context));
+  }
+
+  String _evalAttrOrTextContent(UiAttrValue? attr, {String fallback = ''}) {
+    if (attr != null) {
+      return controller.evalString(attr, fallback: fallback, extra: extraScope);
+    }
+    final rawText = node.textContent;
+    if (rawText == null || rawText.isEmpty) return fallback;
+    if (rawText.contains('{')) {
+      return controller.evalString(
+        UiParser.parseTemplateAttr(rawText),
+        fallback: rawText,
+        extra: extraScope,
+      );
+    }
+    return rawText;
+  }
+
+  Widget _buildContent(BuildContext context) {
     final qy = context.qy;
     switch (node.type) {
       case 'Text':
@@ -73,11 +95,7 @@ class UiContentNodeWidget extends StatelessWidget {
   }
 
   Widget _buildText(BuildContext context, QiaoyueColors qy) {
-    final raw = controller.evalString(
-      node.attr('value') ?? node.attr('text'),
-      fallback: node.textContent ?? '',
-      extra: extraScope,
-    );
+    final raw = _evalAttrOrTextContent(node.attr('value') ?? node.attr('text'));
     final variant = (node.literalString('variant') ?? 'body')
         .trim()
         .toLowerCase();
@@ -207,10 +225,8 @@ class UiContentNodeWidget extends StatelessWidget {
   }
 
   Widget _buildMarkdown(BuildContext context, QiaoyueColors qy) {
-    final text = controller.evalString(
+    final text = _evalAttrOrTextContent(
       node.attr('content') ?? node.attr('value'),
-      fallback: node.textContent ?? '',
-      extra: extraScope,
     );
     if (text.trim().isEmpty) return const SizedBox.shrink();
     return ChatMarkdown(text: text, textColor: qy.ink);
@@ -324,10 +340,8 @@ class UiContentNodeWidget extends StatelessWidget {
   }
 
   Widget _buildBadge(BuildContext context, QiaoyueColors qy) {
-    final label = controller.evalString(
+    final label = _evalAttrOrTextContent(
       node.attr('label') ?? node.attr('text') ?? node.attr('value'),
-      fallback: node.textContent ?? '',
-      extra: extraScope,
     );
     final tone = (controller.evalString(
       node.attr('tone'),
@@ -649,10 +663,9 @@ class UiContentNodeWidget extends StatelessWidget {
     final href = controller
         .evalString(node.attr('href') ?? node.attr('url'), extra: extraScope)
         .trim();
-    final label = controller.evalString(
+    final label = _evalAttrOrTextContent(
       node.attr('label') ?? node.attr('text'),
-      fallback: node.textContent ?? href,
-      extra: extraScope,
+      fallback: href,
     );
     final uri = Uri.tryParse(href);
     final allowed =

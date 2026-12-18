@@ -10,6 +10,7 @@ import '../../../core/widgets/icons/icons.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
+import 'ui_node_renderer.dart';
 
 class _TableColumn {
   const _TableColumn({
@@ -38,6 +39,10 @@ class UiDataTableWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return uiGuardBuild(context, () => _buildTable(context));
+  }
+
+  Widget _buildTable(BuildContext context) {
     final qy = context.qy;
     final rawRows = controller.evalAttr(
       node.attr('rows') ?? node.attr('data') ?? node.attr('items'),

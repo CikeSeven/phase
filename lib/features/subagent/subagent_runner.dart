@@ -156,7 +156,8 @@ class SubAgentRunner {
   AgentRun parentRun;
   final ChatModelSelection parentSelection;
   final List<Tool> Function() parentTools;
-  final Future<ToolPolicy> Function(Tool tool) parentCurrentPolicy;
+  final Future<ToolPolicy> Function(Tool tool, Map<String, dynamic> arguments)
+  parentCurrentPolicy;
   final ExecutionController execution;
   final AgentRunRepository runs;
   final ToolCallRepository calls;
@@ -411,8 +412,8 @@ class SubAgentRunner {
         onConfirmationRequired: (confirmRequest) =>
             execution.confirm(confirmRequest, childCancellation),
         onConfirmationRelaxed: onConfirmationRelaxed,
-        currentPolicy: (tool) async {
-          final liveParent = await parentCurrentPolicy(tool);
+        currentPolicy: (tool, arguments) async {
+          final liveParent = await parentCurrentPolicy(tool, arguments);
           if (liveParent == ToolPolicy.deny) return ToolPolicy.deny;
           final liveParentSnap =
               _liveParentPolicies[tool.policyKey] ?? ToolPolicy.allow;

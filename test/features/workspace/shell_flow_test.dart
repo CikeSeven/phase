@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/api_protocol.dart';
+import 'package:phase/data/models/conversation_mode.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/workspace.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
@@ -81,6 +82,8 @@ void main() {
           confirmations.add(request.summary);
           return ToolDecision.approved;
         };
+        // Agent 模式在执行任务时注入会话工作区路径说明；Chat 模式默认对空白工作区去噪。
+        await h.controller().setConversationMode(ConversationMode.agent);
         await h.controller().send('生成报告');
         final chat = (await chats.getThread(h.conversationId()!))!.conversation;
         final workspace = (await repo.get(chat.workspaceId!))!;

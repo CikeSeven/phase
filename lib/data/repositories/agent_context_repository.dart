@@ -153,6 +153,9 @@ class AgentContextRepository {
       afterTokens: checkpoint['afterTokens'] as int?,
       targetTokens: checkpoint['targetTokens'] as int?,
       reason: checkpoint['reason'] as String?,
+      taskStateCheckpoint: checkpoint['taskState'] is Map
+          ? Map<String, dynamic>.from(checkpoint['taskState'] as Map)
+          : null,
     );
   }
 

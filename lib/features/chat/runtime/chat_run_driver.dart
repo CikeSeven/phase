@@ -16,6 +16,7 @@ import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/queued_message_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
@@ -27,12 +28,15 @@ import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
 import '../../tools/tool_result_projection.dart';
+import '../../writing_block/writing_block_session.dart';
 import '../chat_message_queue.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
+import '../in_flight_interjection.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_configuration.dart';
 import '../context/history_resolver.dart';
+import '../context/run_dynamic_context_session.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
 import 'model_turn_runner.dart';
@@ -58,6 +62,8 @@ class ChatRunDriver implements AgentLoopHost {
     this.darkTheme,
     this._hasPendingSteering,
     this._takePendingSteers,
+    this._onSteersSettled,
+    this._queuedMessages,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
        _toolFactory = tools,
@@ -84,6 +90,12 @@ class ChatRunDriver implements AgentLoopHost {
   final bool? darkTheme;
   final bool Function()? _hasPendingSteering;
   final List<QueuedChatMessage> Function()? _takePendingSteers;
+  final void Function(
+    List<QueuedChatMessage> consumed,
+    List<QueuedChatMessage> failed,
+  )?
+  _onSteersSettled;
+  final QueuedMessageRepository? _queuedMessages;
   ChatToolRuntime? _tools;
   ModelTurnRunner? _models;
   String? _turnTailId;
@@ -93,6 +105,8 @@ class ChatRunDriver implements AgentLoopHost {
   String? _failureDetail;
   bool _closed = false;
   Map<String, Attachment> _attachments = const {};
+  final RunDynamicContextSession _dynamicContextSession =
+      RunDynamicContextSession();
   RunCancellation get _cancellation => _operation.beginCancellation();
   @override
   bool get isCancelled => _cancellation.isCancelled;
@@ -205,6 +219,7 @@ class ChatRunDriver implements AgentLoopHost {
         askQuestion: _askQuestion,
         requestMcpSecrets: _execution.requestSecretInput,
         onConfirmationRelaxed: _execution.approvePending,
+        onMemoryMutated: _dynamicContextSession.recordMemoryMutation,
       );
       if (_permissionMode != _run.configuration.mode) {
         _tools!.executor.updatePermissionModeSync(_permissionMode);
@@ -217,6 +232,7 @@ class ChatRunDriver implements AgentLoopHost {
         observe: _observe,
         execution: _execution,
         hasPendingSteering: _hasPendingSteering,
+        dynamicSession: _dynamicContextSession,
       );
       _runStarted(run.id);
       _tools!.listenStops(stop);
@@ -296,11 +312,15 @@ class ChatRunDriver implements AgentLoopHost {
         await _modeSync.catchError((Object _) {});
         final thread = await _repository.getThread(run.conversationId);
         if (thread == null) throw const OperationFailure('会话已不存在');
+        final emitted = emittedRuntimeSections(thread.branch);
         final changed = RuntimeContextPart.changes(
           thread.branch
               .where((message) => message.role == ChatRole.system)
               .expand((message) => message.parts),
-          contextRuntimeParts(_run.configuration),
+          contextRuntimeParts(
+            _run.configuration,
+            previouslyEmittedSections: emitted,
+          ),
         );
         if (changed.isNotEmpty && !isCancelled) {
           final message = ChatMessage(
@@ -432,7 +452,10 @@ class ChatRunDriver implements AgentLoopHost {
       thread = await _repository.getThread(_run.conversationId);
       if (thread == null) throw const OperationFailure('会话已不存在');
     }
-    final tasks = await _tools!.taskContext();
+    final emittedBeforeTasks = emittedRuntimeSections(thread.branch);
+    final tasks = await _tools!.taskContext(
+      includeEmpty: emittedBeforeTasks.contains('tasks'),
+    );
     if (tasks != null) {
       final changed = RuntimeContextPart.changes(
         thread.branch
@@ -467,6 +490,7 @@ class ChatRunDriver implements AgentLoopHost {
     final refreshedRun = await _tools?.refreshExtensionsIfNeeded(
       _run,
       _permissionMode,
+      cancellation: _cancellation,
     );
     if (refreshedRun != null) {
       _run = await _runs.updateConfiguration(
@@ -476,15 +500,26 @@ class ChatRunDriver implements AgentLoopHost {
       _models?.updateRun(_run);
       _tools?.subagentRunner?.syncParentRun(_run);
     }
+    final emittedNow = emittedRuntimeSections(thread.branch);
+    final hasTools =
+        _run.configuration.supportsTools &&
+        _run.configuration.exposedTools.isNotEmpty;
     final runtimeChanges = RuntimeContextPart.changes(
       thread.branch
           .where((message) => message.role == ChatRole.system)
           .expand((message) => message.parts),
       [
-        permissionRuntimeContextPart(_permissionMode),
+        if (hasTools) permissionRuntimeContextPart(_permissionMode),
         if (refreshedRun != null)
-          ...contextRuntimeParts(_run.configuration)
-              .where((part) => part.section == 'skills'),
+          ...contextRuntimeParts(
+            _run.configuration,
+            previouslyEmittedSections: emittedNow,
+          ).where(
+            (part) =>
+                part.section == 'skills' ||
+                part.section == 'tools' ||
+                part.section == 'environment',
+          ),
       ],
     );
     if (runtimeChanges.isNotEmpty) {
@@ -534,44 +569,101 @@ class ChatRunDriver implements AgentLoopHost {
     var parentId = currentTailId;
     var attachmentsChanged = false;
     var delivered = false;
-    for (final steer in steers) {
-      final trimmed = steer.text.trim();
-      if (trimmed.isEmpty && steer.attachments.isEmpty) continue;
-      final claimed = [
-        for (final attachment in steer.attachments)
-          attachment.withConversation(_run.conversationId),
-      ];
-      for (final attachment in claimed) {
-        await _repository.saveAttachment(attachment);
-        if (attachment.isDocument) {
-          await _repository.updateAttachmentExtraction(
-            attachment.id,
-            extractedTextPath: attachment.extractedTextPath,
-            error: attachment.extractionError,
-          );
+    final consumedSteers = <QueuedChatMessage>[];
+    final failedSteers = <QueuedChatMessage>[];
+    try {
+      for (final steer in steers) {
+        final trimmed = steer.text.trim();
+        if (trimmed.isEmpty && steer.attachments.isEmpty) {
+          consumedSteers.add(steer);
+          continue;
         }
-        attachmentsChanged = true;
+        try {
+          final claimed = [
+            for (final attachment in steer.attachments)
+              attachment.withConversation(_run.conversationId),
+          ];
+          for (final attachment in claimed) {
+            await _repository.saveAttachment(attachment);
+            if (attachment.isDocument) {
+              await _repository.updateAttachmentExtraction(
+                attachment.id,
+                extractedTextPath: attachment.extractedTextPath,
+                error: attachment.extractionError,
+              );
+            }
+            attachmentsChanged = true;
+          }
+          final parts = <MessagePart>[
+            for (final attachment in claimed)
+              if (attachment.isImage)
+                ImagePart(attachmentId: attachment.id)
+              else
+                DocumentPart(attachmentId: attachment.id),
+            if (trimmed.isNotEmpty) TextPart(text: trimmed),
+            if (steer.frozenDraftSnapshot != null)
+              WritingBlockSessionController.buildSnapshotEventPart(
+                steer.frozenDraftSnapshot!,
+              ),
+          ];
+          if (_queuedMessages != null) {
+            final consumed = await _queuedMessages.consumeAndPersistMessageTx(
+              queued: steer,
+              parentId: parentId,
+              parts: parts,
+              runId: _run.id,
+            );
+            parentId = consumed.message.id;
+            _turnTailId = consumed.message.id;
+            consumedSteers.add(steer);
+            if (consumed.inserted) {
+              delivered = true;
+            }
+          } else {
+            final userMessage = ChatMessage(
+              id: steer.id,
+              conversationId: _run.conversationId,
+              parentId: parentId,
+              role: ChatRole.user,
+              status: MessageStatus.completed,
+              parts: parts,
+              createdAt: DateTime.now(),
+            );
+            await _repository.appendMessage(userMessage);
+            await _runs.updateCurrentMessage(_run.id, userMessage.id);
+            parentId = userMessage.id;
+            _turnTailId = userMessage.id;
+            consumedSteers.add(steer);
+            delivered = true;
+          }
+        } on Object {
+          // 消费失败（例如分支不匹配或存储异常）时不丢弃未投递条目，交由上层恢复并暂停队列。
+          failedSteers.add(steer);
+          AppLogger.warning('运行中引导消息消费失败，已退回队列保留');
+        }
       }
-      final userMessage = ChatMessage(
+    } finally {
+      _onSteersSettled?.call(consumedSteers, failedSteers);
+    }
+    if (delivered) {
+      // 附带一次性轻量插话上下文标记，协助模型在执行边界自然承接补充/修改/临时插话/换目标。
+      final hintMsg = ChatMessage(
         id: generateId(),
         conversationId: _run.conversationId,
         parentId: parentId,
-        role: ChatRole.user,
+        runId: _run.id,
+        role: ChatRole.system,
         status: MessageStatus.completed,
         parts: [
-          for (final attachment in claimed)
-            if (attachment.isImage)
-              ImagePart(attachmentId: attachment.id)
-            else
-              DocumentPart(attachmentId: attachment.id),
-          if (trimmed.isNotEmpty) TextPart(text: trimmed),
+          RuntimeContextPart(
+            section: 'interjection',
+            text: InFlightInterjectionRouter.buildRuntimeHint(steers),
+          ),
         ],
         createdAt: DateTime.now(),
       );
-      await _repository.appendMessage(userMessage);
-      parentId = userMessage.id;
-      _turnTailId = userMessage.id;
-      delivered = true;
+      await _repository.appendMessage(hintMsg);
+      _turnTailId = hintMsg.id;
     }
     if (attachmentsChanged) {
       _attachments = await _contexts.attachments(_run.conversationId);
@@ -642,6 +734,7 @@ class ChatRunDriver implements AgentLoopHost {
     attachments: _attachments,
     cancellation: _cancellation,
     observe: _observe,
+    dynamicSession: _dynamicContextSession,
   );
   Future<bool> _restorePendingTools() async {
     final run = _run;
@@ -714,6 +807,8 @@ class ChatRunDriver implements AgentLoopHost {
         providerCallId: call.callId,
         providerData: call.providerData,
         recordId: call.recordId,
+        remainingContextBudgetBytes: _models?.lastRemainingContextBudgetBytes,
+        isRemoteSshWorkspace: run.configuration.workspace?.sshProfileId != null,
       ),
       cancellation,
       onProgress: (message) {

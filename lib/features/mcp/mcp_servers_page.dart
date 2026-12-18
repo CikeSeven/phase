@@ -14,6 +14,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/mcp_server_profile.dart';
+import '../../../data/models/tool_discovery_strategy.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
 import '../chat/chat_providers.dart';
 import 'mcp_json_import_sheet.dart';
@@ -199,28 +200,28 @@ class _McpExposureModeSection extends ConsumerStatefulWidget {
 
 class _McpExposureModeSectionState
     extends ConsumerState<_McpExposureModeSection> {
-  McpToolExposureMode _mode = McpToolExposureMode.auto;
+  ToolDiscoveryStrategy _strategy = ToolDiscoveryStrategy.auto;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _mode = ref.read(settingsStorageProvider).readMcpToolExposureMode();
+    _strategy = ref.read(settingsStorageProvider).readToolDiscoveryStrategy();
   }
 
-  Future<void> _select(McpToolExposureMode next) async {
-    if (_saving || next == _mode) return;
+  Future<void> _select(ToolDiscoveryStrategy next) async {
+    if (_saving || next == _strategy) return;
     setState(() {
-      _mode = next;
+      _strategy = next;
       _saving = true;
     });
     try {
-      await ref.read(settingsStorageProvider).writeMcpToolExposureMode(next);
+      await ref.read(settingsStorageProvider).writeToolDiscoveryStrategy(next);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           buildAppSnackBar(
-            content: Text(error is Failure ? error.userMessage : '保存模式失败'),
+            content: Text(error is Failure ? error.userMessage : '保存工具发现策略失败'),
           ),
         );
       }
@@ -229,33 +230,30 @@ class _McpExposureModeSectionState
     }
   }
 
-  String _description(McpToolExposureMode mode) => switch (mode) {
-    McpToolExposureMode.auto => '≤ $mcpAutoProxyThreshold 个工具直连，超出后自动按需代理',
-    McpToolExposureMode.direct => '全部绑定工具直接注册给模型',
-    McpToolExposureMode.proxy => '通过 mcp_search 与 mcp_call 按需检索调用',
-  };
-
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        QiaoyueSegmentedControl<McpToolExposureMode>(
+        QiaoyueSegmentedControl<ToolDiscoveryStrategy>(
           key: const ValueKey('mcp-exposure-mode'),
-          value: _mode,
+          value: _strategy,
           options: const [
-            (value: McpToolExposureMode.auto, label: '自动'),
-            (value: McpToolExposureMode.direct, label: '直连'),
-            (value: McpToolExposureMode.proxy, label: '按需代理'),
+            (value: ToolDiscoveryStrategy.auto, label: '自动'),
+            (value: ToolDiscoveryStrategy.hybrid, label: '混合'),
+            (value: ToolDiscoveryStrategy.mcpProxyOnly, label: 'MCP代理'),
+            (value: ToolDiscoveryStrategy.direct, label: '直连'),
           ],
-          onChanged: _saving ? null : (mode) => unawaited(_select(mode)),
+          onChanged: _saving
+              ? null
+              : (strategy) => unawaited(_select(strategy)),
         ),
         const SizedBox(height: 6),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            _description(_mode),
+            _strategy.description,
             style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
           ),
         ),

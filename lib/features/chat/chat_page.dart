@@ -28,9 +28,11 @@ import '../../../data/models/conversation_search_result.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/tool_call_record.dart';
+import '../../../data/models/writing_block.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/tool_call_repository.dart';
+import '../../../data/repositories/writing_block_repository.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../browser/workbench/workbench_drawer_overlay.dart';
@@ -46,6 +48,8 @@ import '../generative_ui/state/branch_tool_calls_tracker.dart';
 import '../generative_ui/state/ui_perception_controller.dart';
 import '../generative_ui/state/ui_tool_action_runner.dart';
 import '../generative_ui/widgets/generative_ui_chat_scope.dart';
+import '../writing_block/writing_block_chat_scope.dart';
+import '../writing_block/writing_block_session.dart';
 import '../projects/project_navigation.dart';
 import '../projects/project_providers.dart';
 import '../tasks/command_task_controller.dart';
@@ -53,6 +57,7 @@ import 'chat_controller.dart';
 import 'chat_drawer_push_back.dart';
 import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
+import 'conversation_mode_menu.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
 import 'ui_perception_send_helper.dart';
@@ -548,100 +553,119 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                     color: qy.ink,
                                   ),
                           ),
-                          title: Tooltip(
-                            message: '选择助手和模型',
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: InkWell(
-                                key: const ValueKey('chat-model-picker'),
-                                borderRadius: AppRadius.innerAll,
-                                onTap: () => showModelPickerSheet(context),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 4,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              widget.projectId == null
-                                                  ? assistantName
-                                                  : project?.value?.name ??
-                                                        '项目会话',
-                                              key: const ValueKey(
-                                                'chat-assistant-name',
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: titleStyle,
+                          title: Row(
+                            children: [
+                              Flexible(
+                                child: Tooltip(
+                                  message: '选择助手和模型',
+                                  child: Material(
+                                    type: MaterialType.transparency,
+                                    child: InkWell(
+                                      key: const ValueKey('chat-model-picker'),
+                                      borderRadius: AppRadius.innerAll,
+                                      onTap: () =>
+                                          showModelPickerSheet(context),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 4,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    widget.projectId == null
+                                                        ? assistantName
+                                                        : project
+                                                                  ?.value
+                                                                  ?.name ??
+                                                              '项目会话',
+                                                    key: const ValueKey(
+                                                      'chat-assistant-name',
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: titleStyle,
+                                                  ),
+                                                ),
+                                                if (isTemporarySession ||
+                                                    sessionPersonalizationPaused) ...[
+                                                  const SizedBox(width: 6),
+                                                  QiaoyueStatusPill(
+                                                    key: const ValueKey(
+                                                      'chat-session-privacy-pill',
+                                                    ),
+                                                    label: isTemporarySession
+                                                        ? '临时'
+                                                        : '无记忆',
+                                                    tone:
+                                                        QiaoyuePillTone.neutral,
+                                                    showDot: false,
+                                                  ),
+                                                ],
+                                              ],
                                             ),
-                                          ),
-                                          if (isTemporarySession ||
-                                              sessionPersonalizationPaused) ...[
-                                            const SizedBox(width: 6),
-                                            QiaoyueStatusPill(
-                                              key: const ValueKey(
-                                                'chat-session-privacy-pill',
-                                              ),
-                                              label: isTemporarySession
-                                                  ? '临时'
-                                                  : '无记忆',
-                                              tone: QiaoyuePillTone.neutral,
-                                              showDot: false,
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    modelLabel,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: modelStyle.copyWith(
+                                                      color: selection.hasError
+                                                          ? qy.err
+                                                          : qy.ink2,
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (current?.supportsReasoning ==
+                                                        true &&
+                                                    current!.effort !=
+                                                        ReasoningEffort
+                                                            .off) ...[
+                                                  Text(
+                                                    ' · ',
+                                                    style: modelStyle,
+                                                  ),
+                                                  Text(
+                                                    current.effort.label,
+                                                    key: const ValueKey(
+                                                      'chat-reasoning-effort',
+                                                    ),
+                                                    maxLines: 1,
+                                                    style: modelStyle,
+                                                  ),
+                                                ],
+                                                const SizedBox(width: 3),
+                                                QiaoyueIcon(
+                                                  QiaoyueIcons.chevronDown,
+                                                  size: 14,
+                                                  color: qy.ink2,
+                                                ),
+                                              ],
                                             ),
                                           ],
-                                        ],
+                                        ),
                                       ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              modelLabel,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: modelStyle.copyWith(
-                                                color: selection.hasError
-                                                    ? qy.err
-                                                    : qy.ink2,
-                                              ),
-                                            ),
-                                          ),
-                                          if (current?.supportsReasoning ==
-                                                  true &&
-                                              current!.effort !=
-                                                  ReasoningEffort.off) ...[
-                                            Text(' · ', style: modelStyle),
-                                            Text(
-                                              current.effort.label,
-                                              key: const ValueKey(
-                                                'chat-reasoning-effort',
-                                              ),
-                                              maxLines: 1,
-                                              style: modelStyle,
-                                            ),
-                                          ],
-                                          const SizedBox(width: 3),
-                                          QiaoyueIcon(
-                                            QiaoyueIcons.chevronDown,
-                                            size: 14,
-                                            color: qy.ink2,
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 6),
+                              const ConversationModeMenu(),
+                            ],
                           ),
                           actions: [
                             if (widget.projectId != null)
@@ -1269,11 +1293,13 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
     return _branchProjection;
   }
 
-  /// 重新生成最后一整轮回答；失败按统一文案提示，旧记录留在历史分支。
-  Future<void> _handleRegenerate() async {
+  /// 重新生成指定消息（或当前分支最后一整轮）的回答；失败按统一文案提示，旧记录留在历史分支。
+  Future<void> _handleRegenerate({String? targetMessageId}) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(chatControllerProvider.notifier).regenerate();
+      await ref
+          .read(chatControllerProvider.notifier)
+          .regenerate(targetMessageId: targetMessageId);
     } on Failure catch (error) {
       if (!messenger.mounted) return;
       messenger.showSnackBar(
@@ -1481,11 +1507,30 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           messages: messages,
           isGeneratingThisConversation: isRunningThisConv,
         );
+        final activeBranchId = value?.activeBranchId ?? '';
         final uiStateRecords =
             ref
-                .watch(conversationUiStatesProvider(widget.conversationId))
+                .watch(
+                  conversationUiStatesProvider(
+                    widget.conversationId,
+                    branchScopeKey: activeBranchId,
+                  ),
+                )
                 .value ??
             const <String, GeneratedUiStateRecord>{};
+        final writingBlockStates =
+            ref
+                .watch(
+                  conversationWritingBlockStatesProvider(
+                    widget.conversationId,
+                    branchId: activeBranchId,
+                  ),
+                )
+                .value ??
+            const <String, WritingBlockStateRecord>{};
+        final writingSession = ref.read(
+          writingBlockSessionControllerProvider.notifier,
+        );
         _toolCallsTracker.sync(
           conversationId: widget.conversationId,
           branch: messages,
@@ -1498,97 +1543,183 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           branchToolCalls: branchToolCalls,
           isToolDataLoading: isToolDataLoading,
         );
-        return GenerativeUiChatScope(
+        return WritingBlockChatScope(
           conversationId: widget.conversationId,
-          branchScopeKey: '',
-          topology: uiTopology,
-          stateRecords: uiStateRecords,
-          branchToolCalls: branchToolCalls,
-          isToolDataLoading: isToolDataLoading,
-          attachments: state.$2,
-          onPersistState: (record) async {
-            final repo = await ref.read(generatedUiRepositoryProvider.future);
-            await repo.upsert(record);
-          },
-          onLiveStateChanged: (record) {
-            ref
-                .read(
-                  uiPerceptionControllerProvider(widget.conversationId)
-                      .notifier,
-                )
-                .recordLiveState(record);
-          },
-          onSubmitEvent: (event) => _handleUiEventSend(event),
-          onFollowup: (prompt) => _handleUiFollowupSend(prompt),
-          onReferenceUi: (uiId) {
-            final notifier = ref.read(
-              uiPerceptionControllerProvider(widget.conversationId).notifier,
-            );
-            notifier.setUiIncluded(uiId, true);
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                buildAppSnackBar(
-                  content: const Text('已加入下次发送'),
-                  action: SnackBarAction(
-                    label: '撤销',
-                    onPressed: () => notifier.setUiIncluded(uiId, false),
-                  ),
-                ),
-              );
-          },
-          onExecuteToolAction:
-              (request, {required onProgress, required registerCancel}) =>
-                  executeGenerativeUiToolAction(
-                    context: context,
-                    ref: ref,
-                    request: request,
-                    onProgress: onProgress,
-                    registerCancel: registerCancel,
-                  ),
-          onSendToolFeedback: (event) => _handleUiEventSend(event),
-          onJumpToBlock: (targetBlockId) {
-            final entry = uiTopology.entryForBlock(targetBlockId);
-            if (entry != null) {
-              ref
-                  .read(chatJumpTargetControllerProvider.notifier)
-                  .request(
+          branchId: activeBranchId,
+          stateRecords: writingBlockStates,
+          peekPendingDraft: ({required messageId, required blockId}) =>
+              writingSession.peekPendingDraft(
+                conversationId: widget.conversationId,
+                branchId: activeBranchId,
+                messageId: messageId,
+                blockId: blockId,
+              ),
+          onDraftChanged:
+              ({
+                required messageId,
+                required part,
+                required draftText,
+                required baseVersionId,
+              }) => writingSession.scheduleLocalDraftSave(
+                conversationId: widget.conversationId,
+                branchId: activeBranchId,
+                messageId: messageId,
+                blockId: part.blockId,
+                draftId: part.draftId,
+                originalContent: part.content,
+                localDraftText: draftText,
+                baseVersionId: baseVersionId,
+              ),
+          onSwitchVersion:
+              ({required messageId, required blockId, required versionId}) {
+                unawaited(() async {
+                  await writingSession.flushPendingDrafts(
                     conversationId: widget.conversationId,
-                    messageId: entry.messageId,
                   );
-            }
+                  final repo = await ref.read(
+                    writingBlockRepositoryProvider.future,
+                  );
+                  await repo.switchActiveVersion(
+                    conversationId: widget.conversationId,
+                    branchId: activeBranchId,
+                    messageId: messageId,
+                    blockId: blockId,
+                    versionId: versionId,
+                  );
+                }());
+              },
+          onResolveConflict:
+              ({
+                required messageId,
+                required blockId,
+                required adoptNewVersion,
+              }) {
+                unawaited(() async {
+                  await writingSession.flushPendingDrafts(
+                    conversationId: widget.conversationId,
+                  );
+                  final repo = await ref.read(
+                    writingBlockRepositoryProvider.future,
+                  );
+                  await repo.resolveConflict(
+                    conversationId: widget.conversationId,
+                    branchId: activeBranchId,
+                    messageId: messageId,
+                    blockId: blockId,
+                    adoptNewVersion: adoptNewVersion,
+                  );
+                }());
+              },
+          onPolish: (target) {
+            writingSession.bindTarget(
+              target,
+              requestFocus: true,
+              viaPolishButton: true,
+            );
           },
-          child: ValueListenableBuilder<ChatEditingTarget?>(
-            valueListenable: widget.editingTargetListenable,
-            builder: (_, editingTarget, _) => ChatTranscript(
-              key: ValueKey(widget.conversationId),
-              conversationId: widget.conversationId,
-              messages: messages,
-              attachments: state.$2,
-              workingDirectory: mediaContext.workingDirectory,
-              allowedLocalRoots: mediaContext.allowedLocalRoots,
-              guestPathMappings: mediaContext.guestPathMappings,
-              isGenerating: isRunningThisConv,
-              runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
-              awaitingBackgroundTasks: awaitingBackgroundTasks,
-              onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
-              onRetryFailure: state.$5 || state.$3 ? null : _handleRetryFailure,
-              onRetryNow: isRunningThisConv ? _handleRetryNow : null,
-              editingMessageId:
-                  editingTarget?.message.conversationId == widget.conversationId
-                  ? editingTarget?.message.id
-                  : null,
-              onEditUserMessage: state.$5 || state.$3
-                  ? null
-                  : _handleEditUserMessage,
-              branchProjection: branchProjection,
-              onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
-              onForkMessage: isBusyThisConv ? null : _handleForkMessage,
-              jumpTarget: jumpTarget,
-              onJumpTargetConsumed: _handleJumpTargetConsumed,
-              topPadding: widget.baseTopPadding,
-              extraTopPaddingListenable: widget.runBannerExtent,
-              bottomPaddingListenable: widget.composerExtent,
+          onRegenerateMessage: state.$5 || state.$3
+              ? null
+              : (messageId) =>
+                    unawaited(_handleRegenerate(targetMessageId: messageId)),
+          child: GenerativeUiChatScope(
+            conversationId: widget.conversationId,
+            branchScopeKey: activeBranchId,
+            topology: uiTopology,
+            stateRecords: uiStateRecords,
+            branchToolCalls: branchToolCalls,
+            isToolDataLoading: isToolDataLoading,
+            attachments: state.$2,
+            onRegenerateMessage: state.$5 || state.$3
+                ? null
+                : (messageId) =>
+                      unawaited(_handleRegenerate(targetMessageId: messageId)),
+            onPersistState: (record) async {
+              final repo = await ref.read(generatedUiRepositoryProvider.future);
+              await repo.upsert(record);
+            },
+            onLiveStateChanged: (record) {
+              ref
+                  .read(
+                    uiPerceptionControllerProvider(widget.conversationId)
+                        .notifier,
+                  )
+                  .recordLiveState(record);
+            },
+            onSubmitEvent: (event) => _handleUiEventSend(event),
+            onFollowup: (prompt) => _handleUiFollowupSend(prompt),
+            onReferenceUi: (uiId) {
+              final notifier = ref.read(
+                uiPerceptionControllerProvider(widget.conversationId).notifier,
+              );
+              notifier.setUiIncluded(uiId, true);
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  buildAppSnackBar(
+                    content: const Text('已加入下次发送'),
+                    action: SnackBarAction(
+                      label: '撤销',
+                      onPressed: () => notifier.setUiIncluded(uiId, false),
+                    ),
+                  ),
+                );
+            },
+            onExecuteToolAction:
+                (request, {required onProgress, required registerCancel}) =>
+                    executeGenerativeUiToolAction(
+                      context: context,
+                      ref: ref,
+                      request: request,
+                      onProgress: onProgress,
+                      registerCancel: registerCancel,
+                    ),
+            onSendToolFeedback: (event) => _handleUiEventSend(event),
+            onJumpToBlock: (targetBlockId) {
+              final entry = uiTopology.entryForBlock(targetBlockId);
+              if (entry != null) {
+                ref
+                    .read(chatJumpTargetControllerProvider.notifier)
+                    .request(
+                      conversationId: widget.conversationId,
+                      messageId: entry.messageId,
+                    );
+              }
+            },
+            child: ValueListenableBuilder<ChatEditingTarget?>(
+              valueListenable: widget.editingTargetListenable,
+              builder: (_, editingTarget, _) => ChatTranscript(
+                key: ValueKey(widget.conversationId),
+                conversationId: widget.conversationId,
+                messages: messages,
+                attachments: state.$2,
+                workingDirectory: mediaContext.workingDirectory,
+                allowedLocalRoots: mediaContext.allowedLocalRoots,
+                guestPathMappings: mediaContext.guestPathMappings,
+                isGenerating: isRunningThisConv,
+                runningRunId: isRunningThisConv ? (state.$9 ?? '') : null,
+                awaitingBackgroundTasks: awaitingBackgroundTasks,
+                onRegenerate: state.$5 || state.$3 ? null : _handleRegenerate,
+                onRetryFailure: state.$5 || state.$3
+                    ? null
+                    : _handleRetryFailure,
+                onRetryNow: isRunningThisConv ? _handleRetryNow : null,
+                editingMessageId:
+                    editingTarget?.message.conversationId ==
+                        widget.conversationId
+                    ? editingTarget?.message.id
+                    : null,
+                onEditUserMessage: state.$5 || state.$3
+                    ? null
+                    : _handleEditUserMessage,
+                branchProjection: branchProjection,
+                onSwitchBranch: isBusyThisConv ? null : _handleSwitchBranch,
+                onForkMessage: isBusyThisConv ? null : _handleForkMessage,
+                jumpTarget: jumpTarget,
+                onJumpTargetConsumed: _handleJumpTargetConsumed,
+                topPadding: widget.baseTopPadding,
+                extraTopPaddingListenable: widget.runBannerExtent,
+                bottomPaddingListenable: widget.composerExtent,
+              ),
             ),
           ),
         );

@@ -11,6 +11,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../memory/memory_consolidation_records_sheet.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/permission_mode.dart';
@@ -19,6 +20,8 @@ import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../data/repositories/skill_repository.dart';
 import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
+import 'default_conversation_mode_controller.dart';
+import 'default_conversation_mode_sheet.dart';
 import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
@@ -175,6 +178,9 @@ class SettingsSearchResults extends ConsumerWidget {
     final defaultPermissionMode = ref.watch(
       defaultPermissionModeControllerProvider,
     );
+    final defaultConversationMode = ref.watch(
+      defaultConversationModeControllerProvider,
+    );
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
     );
@@ -330,6 +336,13 @@ class SettingsSearchResults extends ConsumerWidget {
         breadcrumb: '设置 › 执行与设备',
         keywords: ['执行', '权限', 'shizuku', '无障碍', 'root', '通知', '任务通知'],
         route: '/settings/execution',
+      ),
+      _SearchEntry(
+        icon: conversationModeIcon(defaultConversationMode),
+        title: '默认对话模式',
+        breadcrumb: '设置 › 执行与设备 · 当前：${defaultConversationMode.label}',
+        keywords: const ['默认对话模式', '对话模式', 'chat', 'agent', '聊天', '代理', '新会话'],
+        onTap: () => unawaited(showDefaultConversationModeSheet(context, ref)),
       ),
       _SearchEntry(
         icon: permissionModeIcon(defaultPermissionMode),

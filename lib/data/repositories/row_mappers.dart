@@ -12,6 +12,7 @@ import '../models/agent_run.dart';
 import '../models/api_protocol.dart';
 import '../models/assistant.dart';
 import '../models/attachment.dart';
+import '../models/behavior_template_config.dart';
 import '../models/chat_message.dart';
 import '../models/conversation.dart';
 import '../models/message_part.dart';
@@ -44,6 +45,7 @@ Conversation conversationFromRow(ConversationRow row) => Conversation(
     row.sessionContextPolicyJson,
   ),
   permissions: PermissionSelection(mode: row.permissionMode),
+  conversationMode: row.conversationMode,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 );
@@ -63,6 +65,7 @@ ChatMessage messageFromRowWithUsage(
   id: row.id,
   conversationId: row.conversationId,
   parentId: row.parentId,
+  branchId: row.branchId,
   runId: row.runId,
   role: row.role,
   status: row.status,
@@ -89,6 +92,10 @@ Assistant assistantFromRow(AssistantRow row) => Assistant(
   contextPolicy: _decodeAssistantContextPolicy(row.contextPolicyJson),
   skillIds: (jsonDecode(row.skillIdsJson) as List).cast<String>().toSet(),
   generativeUiEnabled: row.generativeUiEnabled,
+  behaviorTemplateConfig: AssistantBehaviorTemplateConfig.decodeNullable(
+    row.behaviorTemplateConfigJson,
+  ),
+  writingBlockEnabled: row.writingBlockEnabled,
   createdAt: row.createdAt,
 );
 
@@ -253,6 +260,7 @@ ConversationsCompanion conversationCompanion(Conversation conversation) =>
             : jsonEncode(conversation.sessionContextPolicy!.toJson()),
       ),
       permissionMode: Value(conversation.permissions.mode),
+      conversationMode: Value(conversation.conversationMode),
       createdAt: Value(conversation.createdAt),
       updatedAt: Value(conversation.updatedAt),
     );
@@ -261,6 +269,7 @@ MessagesCompanion messageCompanion(ChatMessage message) => MessagesCompanion(
   id: Value(message.id),
   conversationId: Value(message.conversationId),
   parentId: Value(message.parentId),
+  branchId: Value(message.branchId),
   runId: Value(message.runId),
   role: Value(message.role),
   status: Value(message.status),
@@ -292,6 +301,12 @@ AssistantsCompanion assistantCompanion(Assistant assistant) =>
       ),
       skillIdsJson: Value(jsonEncode(assistant.skillIds.toList())),
       generativeUiEnabled: Value(assistant.generativeUiEnabled),
+      behaviorTemplateConfigJson: Value(
+        AssistantBehaviorTemplateConfig.encodeNullable(
+          assistant.behaviorTemplateConfig,
+        ),
+      ),
+      writingBlockEnabled: Value(assistant.writingBlockEnabled),
       createdAt: Value(assistant.createdAt),
     );
 
