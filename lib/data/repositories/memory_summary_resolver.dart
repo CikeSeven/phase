@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../models/memory_entry.dart';
 
 /// 个人摘要在只读解析阶段的来源类别（供上下文装配与调试面板区分已保存版本与本地回退）。
@@ -195,14 +197,23 @@ abstract final class MemorySummaryResolver {
       addItem(item, reused: true);
     }
 
-    // 仅对受影响或尚未被覆盖的有效条目做本地确定性补齐。
-    final uncovered =
-        activeEntries
-            .where((entry) => !coveredEntryIds.contains(entry.id))
-            .toList()
-          ..sort(compareEntryPriority);
-    for (final entry in uncovered) {
-      addItem(buildDeterministicItem(entry), reused: false);
+    // 仅对受影响或尚未被覆盖的有效条目做 O(N) 分桶筛选，避免大记忆库（10,000+）触发全量 O(N log N) 正则排序。
+    final targetUncoveredPool = math.max(maxItems * 2, 32);
+    final rankBuckets = List<List<MemoryEntry>>.generate(6, (_) => []);
+    for (final entry in activeEntries) {
+      if (coveredEntryIds.contains(entry.id)) continue;
+      rankBuckets[entryPriorityRank(entry)].add(entry);
+    }
+    var takenUncovered = 0;
+    for (final bucket in rankBuckets) {
+      if (bucket.isEmpty) continue;
+      if (takenUncovered >= targetUncoveredPool) break;
+      bucket.sort(_compareWithinSameRank);
+      for (final entry in bucket) {
+        addItem(buildDeterministicItem(entry), reused: false);
+        takenUncovered++;
+        if (takenUncovered >= targetUncoveredPool) break;
+      }
     }
 
     candidateItems.sort((a, b) => compareSummaryItems(a, b, entryById));
@@ -502,8 +513,19 @@ const _stablePreferenceTopics = <String>{
   'preference',
 };
 
-String _normalizeTopicKey(String raw) =>
-    raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+int _compareWithinSameRank(MemoryEntry a, MemoryEntry b) {
+  if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+  if (a.isUserConfirmed != b.isUserConfirmed) {
+    return a.isUserConfirmed ? -1 : 1;
+  }
+  return b.updatedAt.compareTo(a.updatedAt);
+}
+
+String _normalizeTopicKey(String raw) {
+  final trimmed = raw.trim().toLowerCase();
+  if (!trimmed.contains(' ') && !trimmed.contains('\t')) return trimmed;
+  return trimmed.replaceAll(' ', '').replaceAll('\t', '');
+}
 
 String? _normalizeConditionKey(String raw) {
   var cleaned = raw

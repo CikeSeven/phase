@@ -114,9 +114,13 @@ class ContextOrchestrator {
       );
     }
 
+    final useAutoSoftCaps =
+        policy.budgetConfig.autoBudget &&
+        policy.assistantBudgetOverrideTokens == null;
     final bucketBudgets = _computeBucketBudgets(
       totalBudget,
       policy.budgetConfig,
+      useAutoSoftCaps: useAutoSoftCaps,
     );
 
     // 超时截止点必须基于真实系统时钟，以便各来源的内部向量等待预算与外层 `.timeout` 精确对齐。
@@ -311,6 +315,7 @@ class ContextOrchestrator {
     }
 
     // 第二轮：将未用完的跨桶剩余空间按顺序借用给其余候选（仍先判定核心/摘要再判其他桶并执行跨层去重）。
+    // 自动预算模式下仍遵守各桶 128K 档软上限，避免大窗口下单一桶无限借用导致 Token 失控。
     var borrowedTokens = 0;
     for (final candidate in overflow) {
       final crossWinner = findCrossLayerWinner(candidate);
@@ -326,14 +331,23 @@ class ContextOrchestrator {
         );
         continue;
       }
-      final remaining = totalBudget - totalUsed;
+      final globalRemaining = totalBudget - totalUsed;
+      final bucketAutoCap = useAutoSoftCaps
+          ? _autoBucketSoftCap(candidate.bucket)
+          : null;
+      final bucketCapRemaining = bucketAutoCap == null
+          ? globalRemaining
+          : math.max(0, bucketAutoCap - (bucketUsed[candidate.bucket] ?? 0));
+      final remaining = math.min(globalRemaining, bucketCapRemaining);
       if (remaining <= 0) {
         skippedTraces.add(
           _trace(
             candidate,
             selected: false,
             status: ContextTraceStatus.budgetTrimmed,
-            reason: '超出本轮个性化上下文预算',
+            reason: bucketCapRemaining <= 0 && globalRemaining > 0
+                ? '超出当前分桶自动预算软上限'
+                : '超出本轮个性化上下文预算',
           ),
         );
         continue;
@@ -505,25 +519,48 @@ class ContextOrchestrator {
     return a.id.compareTo(b.id);
   }
 
+  static int? _autoBucketSoftCap(ContextBudgetBucket bucket) =>
+      switch (bucket) {
+        ContextBudgetBucket.profileAndSummary => 3000,
+        ContextBudgetBucket.longTermMemory => 2000,
+        ContextBudgetBucket.recentConversations => 4000,
+        ContextBudgetBucket.projectAndEnvironment => null,
+      };
+
   static Map<ContextBudgetBucket, int> _computeBucketBudgets(
     int totalBudget,
-    PersonalizationBudgetConfig config,
-  ) {
+    PersonalizationBudgetConfig config, {
+    bool useAutoSoftCaps = false,
+  }) {
     final weightSum =
         config.profileAndSummaryWeight +
         config.longTermMemoryWeight +
         config.recentConversationsWeight +
         config.projectAndEnvironmentWeight;
     final norm = weightSum <= 0 ? 1.0 : weightSum;
+    int capFor(ContextBudgetBucket bucket, double weight) {
+      final raw = (totalBudget * (weight / norm)).floor();
+      final autoCap = useAutoSoftCaps ? _autoBucketSoftCap(bucket) : null;
+      return autoCap != null ? math.min(raw, autoCap) : raw;
+    }
+
     return {
-      ContextBudgetBucket.profileAndSummary:
-          (totalBudget * (config.profileAndSummaryWeight / norm)).floor(),
-      ContextBudgetBucket.longTermMemory:
-          (totalBudget * (config.longTermMemoryWeight / norm)).floor(),
-      ContextBudgetBucket.recentConversations:
-          (totalBudget * (config.recentConversationsWeight / norm)).floor(),
-      ContextBudgetBucket.projectAndEnvironment:
-          (totalBudget * (config.projectAndEnvironmentWeight / norm)).floor(),
+      ContextBudgetBucket.profileAndSummary: capFor(
+        ContextBudgetBucket.profileAndSummary,
+        config.profileAndSummaryWeight,
+      ),
+      ContextBudgetBucket.longTermMemory: capFor(
+        ContextBudgetBucket.longTermMemory,
+        config.longTermMemoryWeight,
+      ),
+      ContextBudgetBucket.recentConversations: capFor(
+        ContextBudgetBucket.recentConversations,
+        config.recentConversationsWeight,
+      ),
+      ContextBudgetBucket.projectAndEnvironment: capFor(
+        ContextBudgetBucket.projectAndEnvironment,
+        config.projectAndEnvironmentWeight,
+      ),
     };
   }
 
@@ -546,7 +583,15 @@ class ContextOrchestrator {
       final items = bySource[kind];
       if (items == null || items.isEmpty) continue;
       final body = [for (final item in items) item.content.trim()].join('\n');
-      sections.add('[${kind.label}]\n$body');
+      if (kind == ContextSourceKind.recentConversations) {
+        sections.add(
+          '[${kind.label}]\n'
+          '（以下历史会话片段仅作背景参考，当前对话明确要求优先；仅需核对原话时再回读历史。）\n'
+          '$body',
+        );
+      } else {
+        sections.add('[${kind.label}]\n$body');
+      }
     }
     return sections.join('\n\n');
   }

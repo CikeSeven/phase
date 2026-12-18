@@ -571,7 +571,7 @@ class DreamingScheduler {
           while (!_disposed && passes < maxPasses) {
             _drainRequested = false;
             passes++;
-            final summary = await consolidator.drainQueue(maxJobs: 3);
+            final summary = await consolidator.drainQueue(maxJobs: 6);
             if (_disposed) break;
             if (_manualPending > 0) {
               // 让等待中的手动触发尽快获得锁，剩余任务在之后继续消费。

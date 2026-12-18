@@ -987,9 +987,29 @@ class RecentConversationsSource implements DetailedContextSource {
     final allowWriteCache =
         request.executionIntent == RetrievalExecutionIntent.actualSend ||
         request.executionIntent == RetrievalExecutionIntent.toolCall;
-    final effectiveLimit = request.isPureChitChat
-        ? math.min(2, request.policy.recentConversationLimit)
-        : request.policy.recentConversationLimit;
+    // 40/100 是候选池规模；实际发送条数与预算由相关性、查询类型和编排器分桶预算按需决定，不设最低填充量。
+    final candidateLimit = request.policy.recentConversationLimit;
+    final bucketBudget =
+        request.bucketBudgets[ContextBudgetBucket.recentConversations] ?? 3200;
+    final isLightChitChat =
+        request.isPureChitChat && !request.explicitRecallCue;
+    final isBroadContinuation =
+        request.explicitRecallCue &&
+        _broadConversationRecallPattern.hasMatch(request.queryText);
+    final effectiveBudget = isLightChitChat
+        ? math.min(bucketBudget, 320)
+        : bucketBudget;
+    final maxOutputCount = isLightChitChat
+        ? math.min(2, candidateLimit)
+        : (request.isSelfInfoQuery && !request.explicitRecallCue)
+        ? math.min(candidateLimit, 6)
+        : math.min(candidateLimit, 16);
+    final recencyFloorCount = isLightChitChat
+        ? math.min(1, candidateLimit)
+        : (request.isSelfInfoQuery && !request.explicitRecallCue) ||
+              request.isOrdinaryQa
+        ? 1
+        : 2;
     final suppressions = await (memories ?? MemoryRepository(db))
         .listSuppressions();
 
@@ -1000,13 +1020,17 @@ class RecentConversationsSource implements DetailedContextSource {
       currentProjectId: request.projectId,
       accessScope: request.policy.memoryReadScope,
       query: request.retrievalQuery,
-      limit: effectiveLimit,
+      limit: candidateLimit,
+      maxOutputCount: maxOutputCount,
+      recencyFloorCount: recencyFloorCount,
+      expandRecencyWhenNoTopicMatch: isBroadContinuation,
       lookbackDays: request.policy.lookbackDays,
       allowCrossAssistant: true,
       allowWriteCache: allowWriteCache,
       includeLowLexicalRecency: true,
-      maxTokenBudget: request.isPureChitChat ? 400 : 1200,
+      maxTokenBudget: effectiveBudget,
       suppressions: suppressions,
+      deadline: request.deadline,
       now: request.now,
     );
 
@@ -1085,6 +1109,11 @@ class RecentConversationsSource implements DetailedContextSource {
     if (digest.usedSummary) return 'overview';
     return 'verbatim';
   }
+
+  /// 仅当显式回忆指向历史会话延续（如「继续上次」「之前聊过」）时，允许在无词面命中时按预算展开更多近期会话。
+  static final RegExp _broadConversationRecallPattern = RegExp(
+    r'(继续上次|继续那个|上次|之前|刚才|回顾|最近聊|我们讨论|聊过|说过|还记得)',
+  );
 }
 
 /// 来源 7：当前项目资料与项目级指令（15% 软预算桶）。

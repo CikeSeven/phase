@@ -44,7 +44,10 @@ import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
 import '../../tools/memory_history_redaction.dart';
 import '../memory_embedding_service.dart';
+import 'consolidation_context_selector.dart';
 import 'consolidation_heuristics.dart';
+
+part 'memory_consolidator_batch.dart';
 
 /// 异步增量记忆整理执行结果摘要。
 class ConsolidationRunSummary {
@@ -138,11 +141,13 @@ class MemoryConsolidator {
       '"expectedRevision":1,"topic":"主题标签（如称呼/职业/偏好/项目）","content":"简洁客观的记忆正文",'
       '"category":"fact|preference|project|experience|assistantKnowledge|other",'
       '"sourceMessageIds":["消息ID"],"reason":"变更原因","confidence":0.85,'
+      '"conversationId":"合批模式必填所属会话ID",'
       '"items":[{"topic":"主题","text":"要点","condition":"可选适用条件",'
       '"sourceEntryIds":["条目ID"],"sourceRevisions":{"条目ID":1}}]}]}。'
       '约束：仅提取用户明确陈述或反复体现的稳定信息，不写入临时寒暄或一次性问答；'
       '不得修改、合并、停用或通过新建同义条目绕过 locked=true 的已锁定记忆，摘要中须保留锁定条目原文与适用条件；'
-      '不得尝试修改助手人格、全局指令、行为模板或权限开关。'
+      '不得尝试修改助手人格、全局指令、行为模板或权限开关；'
+      '合批模式（batchedMode=true）下各会话独立提取，每条操作只引用所属会话的 sourceMessageIds。'
       '如无需要保存或更新的内容，返回 {"operations":[]}。';
 
   /// 检查指定会话是否有足够的新增有效消息并按幂等键入队；不扫描临时会话、临时消息或未授权会话。
@@ -256,6 +261,12 @@ class MemoryConsolidator {
         .toString()
         .substring(0, 24);
 
+    final modelHint =
+        settings?.readModelRouting().memoryConsolidation ??
+        global.dreaming.modelSelection ??
+        conv.modelSelectionOverride ??
+        assistant?.defaultModelSelection;
+
     final job = MemoryConsolidationJob(
       id: generateId(),
       idempotencyKey: idempotencyKey,
@@ -266,6 +277,8 @@ class MemoryConsolidator {
       messageIds: messageIds,
       sourceVersionHash: versionHash,
       status: ConsolidationJobStatus.queued,
+      modelProfileId: modelHint?.profileId,
+      modelId: modelHint?.modelId,
       createdAt: current,
     );
     final result = await consolidation.enqueueIfAbsent(job);
@@ -372,48 +385,62 @@ class MemoryConsolidator {
     var awaiting = 0;
     var failed = 0;
 
-    for (final job in queued) {
-      final outcome = await runJob(job.id);
-      if (outcome == null) continue;
-      processed++;
-      switch (outcome.status) {
-        case ConsolidationJobStatus.completed:
-          committed += outcome.candidateOps
-              .where((op) => op.approved == true)
-              .length;
-          // 检查点推进后若仍有剩余积压，立即排入下一批以按序消化完 40/41/80 条积压。
-          final cp = await consolidation.getCheckpoint(outcome.conversationId);
-          if (cp != null &&
-              cp.pendingLastMessageId != null &&
-              cp.dueAt != null &&
-              !cp.dueAt!.isAfter(clock())) {
-            await enqueueConversationIfEligible(
+    final groups = ConsolidationContextSelector.groupQueuedJobsForExecution(
+      queued,
+    );
+    for (final group in groups) {
+      final List<MemoryConsolidationJob> groupOutcomes;
+      if (group.length >= 2) {
+        groupOutcomes = await _runShortConversationBatch(group);
+      } else {
+        final single = await runJob(group.single.id);
+        groupOutcomes = single == null ? const [] : [single];
+      }
+      for (final outcome in groupOutcomes) {
+        processed++;
+        switch (outcome.status) {
+          case ConsolidationJobStatus.completed:
+            committed += outcome.candidateOps
+                .where((op) => op.approved == true)
+                .length;
+            // 检查点推进后若仍有剩余积压，立即排入下一批以按序消化完 40/41/80 条积压。
+            final cp = await consolidation.getCheckpoint(
               outcome.conversationId,
-              ignoreThreshold: true,
-              respectBackoff: true,
-              now: clock(),
             );
-          }
-        case ConsolidationJobStatus.awaitingApproval:
-          awaiting += outcome.pendingOps.length;
-          final cp = await consolidation.getCheckpoint(outcome.conversationId);
-          if (cp != null &&
-              cp.pendingLastMessageId != null &&
-              cp.dueAt != null &&
-              !cp.dueAt!.isAfter(clock())) {
-            await enqueueConversationIfEligible(
+            if (cp != null &&
+                cp.pendingLastMessageId != null &&
+                cp.dueAt != null &&
+                !cp.dueAt!.isAfter(clock())) {
+              await enqueueConversationIfEligible(
+                outcome.conversationId,
+                ignoreThreshold: true,
+                respectBackoff: true,
+                now: clock(),
+              );
+            }
+          case ConsolidationJobStatus.awaitingApproval:
+            awaiting += outcome.pendingOps.length;
+            final cp = await consolidation.getCheckpoint(
               outcome.conversationId,
-              ignoreThreshold: true,
-              respectBackoff: true,
-              now: clock(),
             );
-          }
-        case ConsolidationJobStatus.failed:
-        case ConsolidationJobStatus.cancelled:
-        case ConsolidationJobStatus.rejected:
-          failed++;
-        default:
-          break;
+            if (cp != null &&
+                cp.pendingLastMessageId != null &&
+                cp.dueAt != null &&
+                !cp.dueAt!.isAfter(clock())) {
+              await enqueueConversationIfEligible(
+                outcome.conversationId,
+                ignoreThreshold: true,
+                respectBackoff: true,
+                now: clock(),
+              );
+            }
+          case ConsolidationJobStatus.failed:
+          case ConsolidationJobStatus.cancelled:
+          case ConsolidationJobStatus.rejected:
+            failed++;
+          default:
+            break;
+        }
       }
     }
 
@@ -770,14 +797,29 @@ class MemoryConsolidator {
             assistantId: job.assistantId,
             projectId: job.projectId,
           );
+      final priorContext =
+          ConsolidationContextSelector.selectPriorContextMessages(
+            branch: preSendThread.branch,
+            incremental: preSendValid,
+            suppressions: suppressions,
+            assistantId: job.assistantId,
+            projectId: job.projectId,
+          );
+      final selectedMemories =
+          ConsolidationContextSelector.selectRelevantExistingMemories(
+            existingMemories: existingMemories,
+            incrementalMessages: preSendValid,
+            compactionSummaryText: compactionReuse?.summaryText,
+          );
 
       promptPayload = _buildConsolidationUserPrompt(
         messages: preSendValid,
-        existingMemories: existingMemories,
+        existingMemories: selectedMemories,
         existingSummaries: existingSummaries,
         policy: preSendPolicy,
         assistantId: job.assistantId,
         projectId: job.projectId,
+        priorContext: priorContext,
         compactionReuse: compactionReuse,
       );
       final targetModelConfig = targetProfile.models
@@ -813,9 +855,13 @@ class MemoryConsolidator {
           contextSnapshot: {
             'jobId': job.id,
             'messageCount': preSendValid.length,
-            'existingMemoryCount': existingMemories.length,
+            'priorContextCount': priorContext.length,
+            'existingMemoryCount': selectedMemories.length,
+            'totalExistingMemoryCount': existingMemories.length,
+            'usedCompactionSummary': compactionReuse != null,
+            'batchedConversationCount': 1,
           },
-          createdAt: DateTime.now(),
+          createdAt: clock(),
         ),
       );
       await requests.start(requestId);
@@ -2678,6 +2724,7 @@ class MemoryConsolidator {
     required EffectiveContextPolicy policy,
     required String? assistantId,
     required String? projectId,
+    List<PriorContextSnippet> priorContext = const [],
     CompactionSummaryReuse? compactionReuse,
   }) {
     final allowedScopes = <String>[
@@ -2692,7 +2739,7 @@ class MemoryConsolidator {
     return jsonEncode({
       'allowedScopes': allowedScopes,
       'existingMemories': [
-        for (final m in existingMemories.take(40))
+        for (final m in existingMemories)
           {
             'id': m.id,
             'revision': m.revision,
@@ -2706,6 +2753,8 @@ class MemoryConsolidator {
           },
       ],
       if (existingSummaries.isNotEmpty) 'existingSummaries': existingSummaries,
+      if (priorContext.isNotEmpty)
+        'priorContext': [for (final p in priorContext) p.toJson()],
       if (compactionReuse != null)
         'compactionSummary': {
           'summaryId': compactionReuse.summaryId,

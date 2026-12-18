@@ -441,8 +441,9 @@ Future<List<CrossConversationSearchHit>> searchAuthorizedConversations(
   return hits.take(limit).toList();
 }
 
-/// 读取近期其他授权会话的精简概览，经 [ConversationDigestCache] 批量读取/懒建，
-/// 按话题相关性、近期活跃度与同项目加权综合排序，并在 [maxTokenBudget] 内裁剪保留最新更正与结果。
+/// 读取近期其他授权会话的精简概览，经 [ConversationDigestCache] 两阶段读取/按需懒建，
+/// 从最多 [limit] 个获准候选会话中按话题相关性、近期活跃度、更正信号与同项目综合挑选，
+/// 并按 [maxTokenBudget] 按需裁剪（不设最低填充量，先压无关旧内容、保留最新决定）。
 Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   AppDatabase db, {
   required String currentConversationId,
@@ -450,13 +451,17 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   required String? currentProjectId,
   required MemoryAccessScope accessScope,
   String query = '',
-  int limit = 5,
+  int limit = ConversationRecallPolicy.defaultRecentConversationLimit,
+  int? maxOutputCount,
+  int? recencyFloorCount,
+  bool expandRecencyWhenNoTopicMatch = false,
   int lookbackDays = 30,
   DateTime? now,
+  DateTime? deadline,
   bool allowCrossAssistant = true,
   bool allowWriteCache = true,
   bool includeLowLexicalRecency = true,
-  int maxTokenBudget = 1200,
+  int maxTokenBudget = 3200,
   List<MemorySuppression> suppressions = const [],
 }) async {
   if (limit <= 0 || maxTokenBudget <= 0) return const [];
@@ -470,7 +475,10 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
       : await loadAllMemorySuppressions(db);
 
   final assistantCache = <String, Assistant>{};
-  final candidateCap = math.min(40, math.max(24, limit * 2));
+  final candidateCap = limit.clamp(
+    1,
+    ConversationRecallPolicy.maxRecentConversationLimit,
+  );
   final authorizedConvs = await _loadAuthorizedConversations(
     db,
     currentConversationId: currentConversationId,
@@ -486,15 +494,40 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   );
   if (authorizedConvs.isEmpty) return const [];
 
+  final trimmedQuery = query.trim();
+  // 预排序候选：标题相关 + 同项目 + 近况优先，确保冷启动有界 CTE 懒计算优先命中高价值会话。
+  final orderedForCache = [...authorizedConvs]
+    ..sort((a, b) {
+      final scoreA = _coarseConversationPriority(
+        conv: a,
+        query: trimmedQuery,
+        sameProject:
+            currentProjectId != null && a.projectId == currentProjectId,
+        now: current,
+      );
+      final scoreB = _coarseConversationPriority(
+        conv: b,
+        query: trimmedQuery,
+        sameProject:
+            currentProjectId != null && b.projectId == currentProjectId,
+        now: current,
+      );
+      final diff = scoreB.compareTo(scoreA);
+      if (diff.abs() > 1e-6) return diff;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+
   final cache = ConversationDigestCache(db);
   final recordsById = await cache.resolveBatch(
-    conversations: authorizedConvs,
+    conversations: orderedForCache,
     currentConversationId: currentConversationId,
     currentAssistantId: currentAssistantId,
     currentProjectId: currentProjectId,
     accessScope: accessScope,
     allowCrossAssistant: allowCrossAssistant,
     allowWriteCache: allowWriteCache,
+    maxColdComputes: candidateCap > 40 ? 40 : null,
+    deadline: deadline,
     now: current,
     suppressions: effectiveSuppressions,
     isConversationAuthorized:
@@ -515,7 +548,6 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   );
   if (recordsById.isEmpty) return const [];
 
-  final trimmedQuery = query.trim();
   final scored = <_ScoredDigestRecord>[];
 
   for (final conv in authorizedConvs) {
@@ -523,18 +555,26 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
     if (record == null || record.isEmpty) continue;
     final fullRendered = _renderDigestRecord(record);
     if (fullRendered.summaryText.isEmpty) continue;
-    final score = _digestRelevance(
+    final breakdown = _digestRelevanceBreakdown(
       query: trimmedQuery,
       title: conv.title,
       summaryText: fullRendered.summaryText,
       sameProject:
           currentProjectId != null && conv.projectId == currentProjectId,
+      hasCorrection: record.hasCorrection,
       updatedAt: conv.updatedAt,
       now: current,
       includeLowLexicalRecency: includeLowLexicalRecency,
     );
     scored.add(
-      _ScoredDigestRecord(record: record, rendered: fullRendered, score: score),
+      _ScoredDigestRecord(
+        record: record,
+        rendered: fullRendered,
+        score: breakdown.total,
+        topicScore: breakdown.topic,
+        sameProject:
+            currentProjectId != null && conv.projectId == currentProjectId,
+      ),
     );
   }
 
@@ -546,8 +586,49 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
     );
   });
 
-  final top = scored.take(limit).toList(growable: false);
-  return _applyDigestTokenBudget(top, maxTokenBudget: maxTokenBudget);
+  // 按需展开：40/100 是候选池规模而非强制发送量；
+  // 有具体查询时优先发送话题相关会话，仅保留极少近况保底槽位用于刚切换会话的短追问接续，
+  // 避免把无关背景会话成批灌入主模型；仅在无查询词或显式泛延续且无词面命中时按预算展开近况。
+  final List<_ScoredDigestRecord> selected;
+  if (trimmedQuery.isEmpty) {
+    final effectiveMaxOutput = (maxOutputCount ?? candidateCap).clamp(
+      1,
+      candidateCap,
+    );
+    selected = scored.take(effectiveMaxOutput).toList(growable: false);
+  } else {
+    final effectiveMaxOutput = (maxOutputCount ?? math.min(candidateCap, 16))
+        .clamp(1, candidateCap);
+    final hasAnyTopicMatch = scored.any((item) => item.topicScore >= 0.08);
+    final int effectiveRecencyFloor;
+    if (!includeLowLexicalRecency) {
+      effectiveRecencyFloor = 0;
+    } else if (expandRecencyWhenNoTopicMatch && !hasAnyTopicMatch) {
+      effectiveRecencyFloor = effectiveMaxOutput;
+    } else {
+      final baseFloor = (recencyFloorCount ?? 2).clamp(0, effectiveMaxOutput);
+      // 已有明确话题命中时收紧无关近况保底（最多保留 1 条最新会话防跨题指代），显著压低无关 Token。
+      effectiveRecencyFloor = hasAnyTopicMatch
+          ? math.min(baseFloor, 1)
+          : baseFloor;
+    }
+    selected = <_ScoredDigestRecord>[];
+    var nonTopicalAdded = 0;
+    for (
+      var i = 0;
+      i < scored.length && selected.length < effectiveMaxOutput;
+      i++
+    ) {
+      final item = scored[i];
+      if (item.topicScore >= 0.08) {
+        selected.add(item);
+      } else if (nonTopicalAdded < effectiveRecencyFloor) {
+        selected.add(item);
+        nonTopicalAdded++;
+      }
+    }
+  }
+  return _applyDigestTokenBudget(selected, maxTokenBudget: maxTokenBudget);
 }
 
 // --- 授权候选加载与活跃分支辅助 ---
@@ -774,11 +855,30 @@ String _extractPlainText(String partsJson, ChatRole role) {
 
 // --- 相关性打分与按 Token 预算裁剪 ---
 
-double _digestRelevance({
+double _coarseConversationPriority({
+  required Conversation conv,
+  required String query,
+  required bool sameProject,
+  required DateTime now,
+}) {
+  var titleScore = 0.0;
+  if (query.isNotEmpty) {
+    titleScore = lexicalSemanticSimilarity(query, conv.title) * 0.65;
+  }
+  final ageHours = math.max(
+    0.0,
+    now.difference(conv.updatedAt).inMinutes / 60.0,
+  );
+  final recency = 0.10 + 0.30 * math.exp(-ageHours / 168.0);
+  return titleScore + recency + (sameProject ? 0.15 : 0.0);
+}
+
+({double total, double topic}) _digestRelevanceBreakdown({
   required String query,
   required String title,
   required String summaryText,
   required bool sameProject,
+  required bool hasCorrection,
   required DateTime updatedAt,
   required DateTime now,
   required bool includeLowLexicalRecency,
@@ -796,18 +896,33 @@ double _digestRelevance({
   }
 
   final ageHours = math.max(0.0, now.difference(updatedAt).inMinutes / 60.0);
-  // 近期活跃时间衰减分（最高 0.38）：即使短追问字面得分为 0，也能按近况与同项目稳步接续。
+  // 近期活跃时间衰减分（最高 0.38）：即使短追问字面得分为 0，也能按近况与同项目稳步接续；
+  // 近期发生过更正（如先选 A 改选 B）的对话轻微加权，避免被旧会话挤掉。
   final recencyScore = 0.10 + 0.28 * math.exp(-ageHours / 168.0);
+  final recentCorrectionBoost = hasCorrection && ageHours <= 48 ? 0.06 : 0.0;
 
   if (query.isEmpty) {
-    return recencyScore + (sameProject ? 0.15 : 0.0);
+    return (
+      total: recencyScore + recentCorrectionBoost + (sameProject ? 0.15 : 0.0),
+      topic: 0.0,
+    );
   }
   if (!includeLowLexicalRecency) {
     final projectBoost = sameProject && topicScore > 0.02 ? 0.15 : 0.0;
     final recencyTieBreak = topicScore > 0.0 ? recencyScore * 0.15 : 0.0;
-    return topicScore + projectBoost + recencyTieBreak;
+    return (
+      total: topicScore + projectBoost + recencyTieBreak,
+      topic: topicScore,
+    );
   }
-  return topicScore + recencyScore + (sameProject ? 0.15 : 0.0);
+  return (
+    total:
+        topicScore +
+        recencyScore +
+        recentCorrectionBoost +
+        (sameProject ? 0.15 : 0.0),
+    topic: topicScore,
+  );
 }
 
 class _RenderedDigest {
@@ -833,11 +948,15 @@ class _ScoredDigestRecord {
     required this.record,
     required this.rendered,
     required this.score,
+    required this.topicScore,
+    required this.sameProject,
   });
 
   final ConversationDigestRecord record;
   final _RenderedDigest rendered;
   final double score;
+  final double topicScore;
+  final bool sameProject;
 }
 
 /// 在给定单条字符预算内组装概览文本：

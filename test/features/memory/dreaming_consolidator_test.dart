@@ -39,6 +39,7 @@ import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/memory_summary_resolver.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
+import 'package:phase/data/repositories/project_repository.dart';
 import 'package:phase/data/repositories/provider_credential_resolver.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
@@ -3075,5 +3076,399 @@ void main() {
     final sentUncovered =
         capturedPayloads.single['incrementalMessages'] as List;
     expect(sentUncovered.length, 2, reason: '前 4 条已复用压缩摘要，仅发送后续 2 条新增消息');
+  });
+
+  test('后台整理仅发送相关已有记忆与必要前文，过滤临时和已遗忘前文，不再无差别附带前 40 条旧记忆', () async {
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        dreaming: DreamingConfig(
+          updateMode: MemoryUpdateMode.autoUpdate,
+          messageThreshold: 2,
+          modelSelection: ModelSelection(
+            profileId: 'p-main',
+            modelId: 'dream-mini',
+          ),
+        ),
+      ),
+    );
+
+    // 写入 36 条无关旧记忆 + 2 条锁定记忆 + 2 条与增量高度相关的记忆（共 40 条）。
+    for (var i = 0; i < 36; i++) {
+      await memories.add(
+        content: '无关生活流水备忘 #$i：周末去西湖公园散步喝手冲咖啡',
+        topic: '生活流水$i',
+        category: MemoryCategory.other,
+        sourceType: MemorySourceType.consolidated,
+      );
+    }
+    final lockedEntry = await memories.add(
+      content: '绝对禁止自动部署到生产集群',
+      topic: '部署红线',
+      category: MemoryCategory.preference,
+      locked: true,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    final relevantEntry = await memories.add(
+      content: '版本灰度发布前需要完成林总双签审批',
+      topic: '灰度审批',
+      category: MemoryCategory.project,
+      sourceType: MemorySourceType.userExplicit,
+    );
+
+    // 构造已有检查点（前 4 条已整理，包含 1 条临时消息和 1 条已抑制消息）+ 2 条新增增量消息。
+    final conv = await conversations.createConversation(
+      title: '灰度审批复盘',
+      assistantId: 'a1',
+      modelSelectionOverride: const ModelSelection(
+        profileId: 'p-main',
+        modelId: 'chat-main',
+      ),
+    );
+    final m1 = await appendText(conv.id, '早期背景：我们先讨论了发布排期');
+    final m2 = await appendText(
+      conv.id,
+      '普通前文：灰度放量比例先定在 10%',
+      role: ChatRole.assistant,
+      parentId: m1,
+    );
+    await conversations.setTemporary(conv.id, isTemporary: true);
+    final m3Temp = await appendText(
+      conv.id,
+      '临时前文绝密口令 TEMP-PRIOR-999',
+      parentId: m2,
+    );
+    await conversations.setTemporary(conv.id, isTemporary: false);
+    final m4Suppressed = await appendText(
+      conv.id,
+      '已遗忘旧住址朝阳区北苑路88号',
+      parentId: m3Temp,
+    );
+    await memories.addSuppression(
+      scopeType: MemoryScopeType.global,
+      content: '朝阳区北苑路88号',
+      topicLabel: '旧住址',
+      sourceMessageIds: [m4Suppressed],
+    );
+    await consolidation.saveCheckpoint(
+      MemoryConsolidationCheckpoint(
+        conversationId: conv.id,
+        lastMessageId: m4Suppressed,
+        messageCount: 4,
+        versionHash: 'v-prior',
+        updatedAt: DateTime(2026, 12, 18, 9, 0),
+      ),
+    );
+
+    final m5 = await appendText(
+      conv.id,
+      '后续灰度审批规则改成由陈工和林总联合复核，保留 10% 起步',
+      parentId: m4Suppressed,
+    );
+    await appendText(
+      conv.id,
+      '已确认灰度审批由陈工与林总联合复核',
+      role: ChatRole.assistant,
+      parentId: m5,
+    );
+
+    Map<String, dynamic>? captured;
+    final provider = _ScriptedProvider((req) async {
+      final raw = (req.messages.single.parts.single as ResolvedText).text;
+      captured = jsonDecode(raw) as Map<String, dynamic>;
+      return '{"operations":[]}';
+    });
+    final consolidator = makeConsolidator(provider);
+    final job = (await consolidator.enqueueConversationIfEligible(
+      conv.id,
+      ignoreThreshold: true,
+    ))!;
+    final outcome = (await consolidator.runJob(job.id))!;
+    expect(outcome.status, ConsolidationJobStatus.completed);
+    expect(captured, isNotNull);
+
+    final sentMemories = (captured!['existingMemories'] as List)
+        .cast<Map<String, dynamic>>();
+    final sentMemIds = {for (final m in sentMemories) m['id'] as String};
+    expect(
+      sentMemories.length,
+      lessThanOrEqualTo(14),
+      reason: '不再盲目发送前 40 条已有记忆，仅按需挑选相关记忆与锁定保护项',
+    );
+    expect(sentMemIds, contains(lockedEntry.id));
+    expect(sentMemIds, contains(relevantEntry.id));
+
+    final priorContext = (captured!['priorContext'] as List)
+        .cast<Map<String, dynamic>>();
+    expect(priorContext.length, lessThanOrEqualTo(2));
+    final priorText = priorContext.map((e) => e['text'] as String).join('\n');
+    expect(priorText, contains('灰度放量比例先定在 10%'));
+    expect(priorText, isNot(contains('TEMP-PRIOR-999')));
+    expect(priorText, isNot(contains('朝阳区北苑路88号')));
+  });
+
+  test('同助手同项目同权限同模型短会话合批为单次调用且各会话独立记账推进，不同权限项目助手模型与临时会话绝不混批', () async {
+    await personalization.save(
+      const GlobalPersonalizationSettings(
+        dreaming: DreamingConfig(
+          updateMode: MemoryUpdateMode.autoUpdate,
+          messageThreshold: 2,
+          allowCrossProvider: true,
+        ),
+      ),
+    );
+
+    final projectRepo = ProjectRepository(db, workspaces);
+    final projA = await projectRepo.create('合批项目A');
+    final projB = await projectRepo.create('隔离项目B');
+
+    await assistants.save(
+      Assistant(
+        id: 'a2',
+        name: '第二研发助手',
+        systemPrompt: '',
+        memoryScope: MemoryScope.assistantAndGlobal,
+        contextPolicy: const AssistantContextPolicy(
+          memoryReadScope: MemoryAccessScope.assistantProjectAndGlobal,
+          memoryWriteScope: MemoryAccessScope.assistantProjectAndGlobal,
+          memoryWriteApproval: ToolPolicy.allow,
+          autoConsolidationEnabled: true,
+        ),
+        createdAt: DateTime(2026),
+      ),
+    );
+
+    Future<({String convId, String userMsgId})> createShortConv({
+      required String title,
+      required String assistantId,
+      String? projectId,
+      String profileId = 'p-main',
+      String modelId = 'chat-main',
+      SessionContextPolicy? sessionPolicy,
+      bool isTemporary = false,
+      required String factText,
+    }) async {
+      final conv = projectId != null
+          ? await conversations.createProjectConversation(
+              projectId,
+              title: title,
+              assistantId: assistantId,
+              isTemporary: isTemporary,
+              modelSelectionOverride: ModelSelection(
+                profileId: profileId,
+                modelId: modelId,
+              ),
+              sessionContextPolicy:
+                  sessionPolicy ?? const SessionContextPolicy(),
+            )
+          : await conversations.createConversation(
+              title: title,
+              assistantId: assistantId,
+              isTemporary: isTemporary,
+              modelSelectionOverride: ModelSelection(
+                profileId: profileId,
+                modelId: modelId,
+              ),
+              sessionContextPolicy:
+                  sessionPolicy ?? const SessionContextPolicy(),
+            );
+      final u = await appendText(conv.id, factText);
+      await appendText(
+        conv.id,
+        '明白，已记录：$factText',
+        role: ChatRole.assistant,
+        parentId: u,
+      );
+      return (convId: conv.id, userMsgId: u);
+    }
+
+    // 1. 6 个完全满足「助手+项目+权限+模型接收方」四一致的短会话 -> 必须合并为 1 次模型调用。
+    final sameGroup = <({String convId, String userMsgId})>[];
+    for (var i = 0; i < 6; i++) {
+      sameGroup.add(
+        await createShortConv(
+          title: '同条件短会话-$i',
+          assistantId: 'a1',
+          projectId: projA.id,
+          factText: '用户在项目A固定偏好编号 BATCH-FACT-$i',
+        ),
+      );
+    }
+
+    // 2. 5 个隔离对照会话（不同助手 / 不同项目 / 不同目标模型 / 收紧会话权限 / 临时会话）-> 绝不可混入同批。
+    final diffAssistant = await createShortConv(
+      title: '不同助手会话',
+      assistantId: 'a2',
+      projectId: projA.id,
+      factText: '助手a2专属技术栈偏好 DIFF-ASSISTANT',
+    );
+    final diffProject = await createShortConv(
+      title: '不同项目会话',
+      assistantId: 'a1',
+      projectId: projB.id,
+      factText: '项目B独立构建规范 DIFF-PROJECT',
+    );
+    final diffModel = await createShortConv(
+      title: '不同模型接收方会话',
+      assistantId: 'a1',
+      projectId: projA.id,
+      profileId: 'p-other',
+      modelId: 'other-mini',
+      factText: '跨模型路由独立约束 DIFF-MODEL',
+    );
+    final tighterPolicy = await createShortConv(
+      title: '收紧权限会话',
+      assistantId: 'a1',
+      projectId: projA.id,
+      sessionPolicy: const SessionContextPolicy(disableUserProfile: true),
+      factText: '收紧会话禁用个人资料 DIFF-POLICY',
+    );
+    final tempConv = await createShortConv(
+      title: '临时隔离会话',
+      assistantId: 'a1',
+      projectId: projA.id,
+      isTemporary: true,
+      factText: '临时敏感口令 TEMP-NEVER-BATCH',
+    );
+
+    final capturedCalls = <Map<String, dynamic>>[];
+    final provider = _ScriptedProvider((req) async {
+      final raw = (req.messages.single.parts.single as ResolvedText).text;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      capturedCalls.add(decoded);
+
+      if (decoded['batchedMode'] == true) {
+        final convs = (decoded['conversations'] as List)
+            .cast<Map<String, dynamic>>();
+        final ops = <Map<String, dynamic>>[];
+        for (final c in convs) {
+          final cid = c['conversationId'] as String;
+          final msgs = (c['incrementalMessages'] as List)
+              .cast<Map<String, dynamic>>();
+          final firstMsg = msgs.first;
+          ops.add({
+            'kind': 'create',
+            'conversationId': cid,
+            'scopeType': 'project',
+            'topic': '合批偏好',
+            'content': '已整理：${firstMsg['text']}',
+            'sourceMessageIds': [firstMsg['id']],
+            'reason': '同条件短会话合批提取',
+          });
+        }
+        // 故意追加一条跨会话混合 sourceMessageIds 的恶意/幻觉操作，验证宿主必须拦截丢弃。
+        if (convs.length >= 2) {
+          final mA =
+              ((convs[0]['incrementalMessages'] as List).first as Map)['id'];
+          final mB =
+              ((convs[1]['incrementalMessages'] as List).first as Map)['id'];
+          ops.add({
+            'kind': 'create',
+            'conversationId': convs[0]['conversationId'],
+            'scopeType': 'project',
+            'topic': '跨会话串味',
+            'content': '非法跨会话混合记忆 CROSS-CONTAMINATION',
+            'sourceMessageIds': [mA, mB],
+            'reason': '跨会话混写测试',
+          });
+        }
+        return jsonEncode({'operations': ops});
+      }
+
+      // 单会话模式响应。
+      final msgs = (decoded['incrementalMessages'] as List)
+          .cast<Map<String, dynamic>>();
+      final firstMsg = msgs.first;
+      return jsonEncode({
+        'operations': [
+          {
+            'kind': 'create',
+            'scopeType': 'project',
+            'topic': '独立会话',
+            'content': '独立整理：${firstMsg['text']}',
+            'sourceMessageIds': [firstMsg['id']],
+            'reason': '独立会话提取',
+          },
+        ],
+      });
+    });
+
+    final consolidator = makeConsolidator(provider);
+    for (final item in [
+      ...sameGroup,
+      diffAssistant,
+      diffProject,
+      diffModel,
+      tighterPolicy,
+    ]) {
+      final job = await consolidator.enqueueConversationIfEligible(
+        item.convId,
+        ignoreThreshold: true,
+      );
+      expect(job, isNotNull);
+    }
+    // 临时会话绝不入队。
+    expect(
+      await consolidator.enqueueConversationIfEligible(
+        tempConv.convId,
+        ignoreThreshold: true,
+      ),
+      isNull,
+    );
+
+    final summary = await consolidator.drainQueue(maxJobs: 20);
+    expect(summary.processedJobs, 10);
+    expect(summary.skippedOrFailedJobs, 0);
+    final stats = await consolidation.loadStats();
+    expect(stats.completedJobs, 10);
+    expect(stats.failedJobs, 0);
+
+    // 10 个有效会话（6 同条件合为 1 次 + 4 隔离会话各自独立 1 次）= 精确 5 次真实模型调用！
+    expect(
+      capturedCalls.length,
+      5,
+      reason: '6 个四一致短会话应合为 1 次调用，4 个隔离对照会话各自独立调用，共 5 次',
+    );
+
+    // 验证那 1 次合批调用正好只包含 sameGroup 的 6 个会话，不含任何其他隔离会话或临时会话。
+    final batchedCall = capturedCalls.singleWhere(
+      (c) =>
+          c['batchedMode'] == true &&
+          ((c['conversations'] as List?)?.length ?? 0) == 6,
+    );
+    final batchedConvIds = {
+      for (final c in (batchedCall['conversations'] as List).cast<Map>())
+        c['conversationId'] as String,
+    };
+    expect(batchedConvIds, {for (final item in sameGroup) item.convId});
+
+    // 验证所有请求中都绝无临时会话内容泄漏。
+    final allSentJson = jsonEncode(capturedCalls);
+    expect(allSentJson, isNot(contains('TEMP-NEVER-BATCH')));
+
+    // 验证合批 6 会话各自独立写入来源可追溯的记忆、独立推进检查点，且跨会话混写操作被拦截。
+    final allMemories = await memories.listAll();
+    expect(
+      allMemories.any((m) => m.content.contains('CROSS-CONTAMINATION')),
+      isFalse,
+      reason: '跨会话混用 sourceMessageIds 的候选操作必须被宿主拒绝',
+    );
+    for (var i = 0; i < sameGroup.length; i++) {
+      final item = sameGroup[i];
+      final matched = allMemories
+          .where((m) => m.content.contains('BATCH-FACT-$i'))
+          .toList();
+      expect(matched, hasLength(1));
+      expect(matched.single.primaryConversationId, item.convId);
+      expect(
+        matched.single.sources
+            .map((s) => s.messageId)
+            .whereType<String>()
+            .toList(),
+        [item.userMsgId],
+      );
+      final cp = await consolidation.getCheckpoint(item.convId);
+      expect(cp, isNotNull);
+      expect(cp!.messageCount, 2);
+    }
   });
 }

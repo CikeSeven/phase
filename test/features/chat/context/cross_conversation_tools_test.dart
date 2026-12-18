@@ -2464,7 +2464,14 @@ void main() {
   });
 
   test('12 个获准会话对比 5/10 条与低预算裁剪，且关闭长期记忆下四种跨会话开关独立解耦跨助手', () async {
-    expect(ConversationRecallPolicy.defaultRecentConversationLimit, 10);
+    expect(ConversationRecallPolicy.defaultRecentConversationLimit, 40);
+    expect(ConversationRecallPolicy.maxRecentConversationLimit, 100);
+    expect(
+      const ConversationRecallPolicy()
+          .copyWith(recentConversationLimit: 120)
+          .recentConversationLimit,
+      100,
+    );
 
     // 1. 构造 12 个获准会话（时间从旧到新递增），最新会话含较长早期摘要 A + 后续更正 B 与确认。
     final baseTime = DateTime.now().subtract(const Duration(days: 6));
@@ -2758,5 +2765,194 @@ void main() {
         expect(readRes.ok, isFalse);
       }
     }
+  });
+
+  test('验收 #2 与 40 候选池按需展开：摘要 A 后改选 B 立即切会话短问零回读接续 B，关闭历史参考即排除', () async {
+    final now = DateTime(2026, 12, 18, 12, 0);
+    final summaryRepo = AgentContextRepository(db);
+
+    // 1. 构造 24 个历史会话：第 1 条（最新）含摘要 A + 后续改选 B；第 22 条（超出旧 10 条默认但在新 40 候选池内）含深历史事实；其余为低相关噪音。
+    final convAB = await conversations.createConversation(
+      title: '本周发布审批方案',
+      assistantId: 'a1',
+    );
+    final m1 = await seedMessage(
+      convAB.id,
+      '本周发布先走方案 A 全量发布，常规审批流。',
+      createdAt: now.subtract(const Duration(minutes: 20)),
+    );
+    final m2 = await seedMessage(
+      convAB.id,
+      '已按方案 A 登记常规审批流。',
+      role: ChatRole.assistant,
+      parentId: m1,
+      createdAt: now.subtract(const Duration(minutes: 19)),
+    );
+    await summaryRepo.save(
+      ContextSummary(
+        id: 'sum-ab-accept-2',
+        conversationId: convAB.id,
+        runId: null,
+        branchEndId: m2,
+        coveredMessageIds: [m1, m2],
+        fingerprint: 'fp-ab-accept-2',
+        sourceModel: 'chat-main',
+        status: SummaryStatus.completed,
+        adoption: SummaryAdoption.applied,
+        text: '当前决策：采用方案 A 全量发布并走常规审批流。',
+        createdAt: now.subtract(const Duration(minutes: 18)),
+      ),
+    );
+    final m3 = await seedMessage(
+      convAB.id,
+      '压测风险偏高，最终改成方案 B 灰度放量，审批改由王总终审，不再走方案 A。',
+      parentId: m2,
+      createdAt: now.subtract(const Duration(minutes: 5)),
+    );
+    await seedMessage(
+      convAB.id,
+      '确认已改为方案 B 灰度放量并由王总终审。',
+      role: ChatRole.assistant,
+      parentId: m3,
+      createdAt: now.subtract(const Duration(minutes: 4)),
+    );
+    await (db.update(
+      db.conversations,
+    )..where((t) => t.id.equals(convAB.id))).write(
+      ConversationsCompanion(
+        updatedAt: Value(now.subtract(const Duration(minutes: 4))),
+      ),
+    );
+
+    // 写入 20 条较旧低相关会话（排在 convAB 之后），再写入 1 条位于第 22 位的深历史关键决策会话。
+    for (var i = 0; i < 20; i++) {
+      final ts = now.subtract(Duration(hours: i + 1));
+      final noise = await conversations.createConversation(
+        title: '日常杂项记录 #$i',
+        assistantId: 'a1',
+      );
+      await seedMessage(noise.id, '例行记录杂项编号 #$i，仅作普通日常备忘。', createdAt: ts);
+      await (db.update(db.conversations)..where((t) => t.id.equals(noise.id)))
+          .write(ConversationsCompanion(updatedAt: Value(ts)));
+    }
+
+    final deepTs = now.subtract(const Duration(days: 5));
+    final deepConv = await conversations.createConversation(
+      title: '归档网关部署约定',
+      assistantId: 'a1',
+    );
+    await seedMessage(
+      deepConv.id,
+      '归档网关部署口令锁定为 ARCHIVE-TOKEN-22，超时阈值 45 秒。',
+      createdAt: deepTs,
+    );
+    await (db.update(db.conversations)..where((t) => t.id.equals(deepConv.id)))
+        .write(ConversationsCompanion(updatedAt: Value(deepTs)));
+
+    final currentConv = await conversations.createConversation(
+      title: '立即切换的新会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(currentConv.id, '那审批呢？', createdAt: now);
+
+    final orchestrator = ContextOrchestrator(
+      sources: [RecentConversationsSource(db)],
+    );
+    final callerAssistant = await assistants.getById('a1');
+
+    // A. 默认 40 候选下立即切会话短问「那审批呢？」：零后台整理直接接续方案 B 与王总终审，且不灌入大量噪音。
+    const defaultGlobal = GlobalPersonalizationSettings();
+    final defaultPolicy = resolveEffectiveContextPolicy(
+      global: defaultGlobal,
+      assistantPolicy: callerAssistant?.contextPolicy,
+      legacyAssistantMemoryScope: callerAssistant?.memoryScope,
+    );
+    expect(defaultPolicy.recentConversationLimit, 40);
+
+    final followUpSnap = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: defaultPolicy,
+      globalSettings: defaultGlobal,
+      assistant: callerAssistant,
+      currentInput: '那审批呢？',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 96000,
+      now: now,
+    );
+    final followUpText = followUpSnap.dynamicMessage!.parts
+        .whereType<ResolvedText>()
+        .map((p) => p.text)
+        .join('\n');
+    expect(followUpText, contains('方案 B'));
+    expect(followUpText, contains('王总终审'));
+    expect(
+      followUpSnap.diagnostics.selectedTraces.length,
+      lessThanOrEqualTo(3),
+      reason: '40 是候选池规模而非强制发送量，短追问命中后不应把无关噪音会话一并灌入',
+    );
+
+    // B. 深历史查询（第 22 位会话）：40 候选池直接命中 ARCHIVE-TOKEN-22，而旧 10 候选上限无法触及。
+    final deepHit40 = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: defaultPolicy,
+      globalSettings: defaultGlobal,
+      assistant: callerAssistant,
+      currentInput: 'ARCHIVE-TOKEN-22 的归档网关部署约定是什么？',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 96000,
+      now: now,
+    );
+    final deepText40 = deepHit40.dynamicMessage!.parts
+        .whereType<ResolvedText>()
+        .map((p) => p.text)
+        .join('\n');
+    expect(deepText40, contains('ARCHIVE-TOKEN-22'));
+
+    final global10 = const GlobalPersonalizationSettings(
+      recall: ConversationRecallPolicy(recentConversationLimit: 10),
+    );
+    final policy10 = resolveEffectiveContextPolicy(
+      global: global10,
+      assistantPolicy: callerAssistant?.contextPolicy,
+      legacyAssistantMemoryScope: callerAssistant?.memoryScope,
+    );
+    final deepMiss10 = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: policy10,
+      globalSettings: global10,
+      assistant: callerAssistant,
+      currentInput: 'ARCHIVE-TOKEN-22 的归档网关部署约定是什么？',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 96000,
+      now: now,
+    );
+    final deepText10 =
+        deepMiss10.dynamicMessage?.parts
+            .whereType<ResolvedText>()
+            .map((p) => p.text)
+            .join('\n') ??
+        '';
+    expect(deepText10, isNot(contains('ARCHIVE-TOKEN-22')));
+
+    // C. 关闭历史参考开关后，不再带入该会话。
+    final disabledGlobal = const GlobalPersonalizationSettings(
+      recall: ConversationRecallPolicy(recentConversationsEnabled: false),
+    );
+    final disabledPolicy = resolveEffectiveContextPolicy(
+      global: disabledGlobal,
+      assistantPolicy: callerAssistant?.contextPolicy,
+      legacyAssistantMemoryScope: callerAssistant?.memoryScope,
+    );
+    final disabledSnap = await orchestrator.assemble(
+      conversationId: currentConv.id,
+      policy: disabledPolicy,
+      globalSettings: disabledGlobal,
+      assistant: callerAssistant,
+      currentInput: '那审批呢？',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 96000,
+      now: now,
+    );
+    expect(disabledSnap.dynamicMessage, isNull);
   });
 }
