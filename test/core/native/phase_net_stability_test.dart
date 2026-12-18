@@ -8,6 +8,7 @@ import 'package:phase/core/native/api/net_api.dart' as frb_net;
 import 'package:phase/core/native/phase_net_client.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
+import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/provider_gateway.dart';
@@ -501,6 +502,70 @@ void main() {
     await sub.cancel();
     sw.stop();
     expect(sw.elapsedMilliseconds, lessThan(500));
+  });
+
+  test('provider custom firstByteTimeout propagates over Rust FFI and fires on stalled upstream', () async {
+    final stalledServer = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(stalledServer.close);
+    final acceptedSockets = <Socket>[];
+    stalledServer.listen((sock) {
+      acceptedSockets.add(sock);
+      sock.listen((_) {});
+      // Never write response headers so Rust first_byte timeout fires.
+    });
+    addTearDown(() {
+      for (final s in acceptedSockets) {
+        s.destroy();
+      }
+    });
+
+    final profile = ProviderProfile(
+      id: 'p-timeout-ffi',
+      name: 'Timeout FFI',
+      protocol: ApiProtocol.openaiCompletions,
+      baseUrl: 'http://127.0.0.1:${stalledServer.port}/v1',
+      gatewayConfig: const ProviderGatewayConfig(
+        timeouts: ProviderTimeoutConfig(firstByteTimeoutSeconds: 1),
+      ),
+      createdAt: DateTime(2026),
+    );
+    final provider = OpenAiCompletionsProvider(
+      profile: profile,
+      apiKey: 'test-key',
+      proxy: const ResolvedProxyConfig(mode: ProxyMode.direct),
+    );
+    addTearDown(provider.close);
+
+    final sw = Stopwatch()..start();
+    Object? caught;
+    try {
+      await provider
+          .streamChat(
+            const ChatRequest(
+              modelId: 'gpt-4o-mini',
+              systemPrompt: 'sys',
+              messages: [
+                ResolvedMessage(
+                  role: ChatRole.user,
+                  parts: [ResolvedText('hello')],
+                ),
+              ],
+            ),
+          )
+          .drain<void>();
+    } catch (e) {
+      caught = e;
+    }
+    sw.stop();
+
+    expect(caught, isA<ProviderError>());
+    final err = caught! as ProviderError;
+    expect(err.category, ProviderErrorCategory.timeout);
+    expect(err.message, contains('1s'));
+    expect(sw.elapsedMilliseconds, lessThan(4000));
   });
 
   group('PhaseNetClient.formatErrorLogSummary', () {

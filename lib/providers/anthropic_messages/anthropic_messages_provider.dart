@@ -52,9 +52,17 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
 
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
+  ProviderTimeoutConfig get _timeouts => _profile.gatewayConfig.timeouts;
+
   Dio get _dio =>
       _injectedDio ??
-      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
+      (_fallbackDio ??= createAppDio(
+        baseUrl: _profile.baseUrl,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      ));
 
   @override
   void close() {
@@ -102,6 +110,9 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
         payload: payload,
         headers: headers,
         proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
       return;
     }
@@ -111,6 +122,8 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
       payload: payload,
       headers: headers,
       decode: AnthropicSseDecoder.decode,
+      receiveTimeout: _timeouts.firstByteTimeout,
+      chunkTimeout: _timeouts.chunkIdleTimeout,
     );
   }
 
@@ -122,6 +135,9 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
         uri,
         headers: _headers,
         proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
       final data = json?['data'];
       if (data is! List) return const [];
@@ -139,7 +155,10 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
         uri,
-        options: Options(headers: _headers),
+        options: Options(
+          headers: _headers,
+          receiveTimeout: _timeouts.firstByteTimeout,
+        ),
       );
       final data = response.data?['data'];
       if (data is! List) {

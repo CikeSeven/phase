@@ -45,10 +45,19 @@ impl Default for TimeoutConfig {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(12),
-            first_byte: Duration::from_secs(60),
+            first_byte: Duration::from_secs(600),
             chunk_idle: Duration::from_secs(120),
             total: None,
         }
+    }
+}
+
+pub(crate) fn format_timeout_duration(duration: Duration) -> String {
+    let secs = duration.as_secs();
+    if secs > 0 {
+        format!("{secs}s")
+    } else {
+        format!("{}ms", duration.as_millis())
     }
 }
 
@@ -571,7 +580,10 @@ impl GlobalNetPool {
                     Err(_) => {
                         return Err(NetError::new(
                             NetErrorCategory::Timeout,
-                            format!("等待首字节响应超时（{}s）", spec.timeouts.first_byte.as_secs()),
+                            format!(
+                                "等待首字节响应超时（{}）",
+                                format_timeout_duration(spec.timeouts.first_byte),
+                            ),
                         )
                         .with_zero_byte_connect(true));
                     }
@@ -636,7 +648,7 @@ pub async fn collect_body_with_timeout(
                     Err(_) => {
                         return Err(NetError::new(
                             NetErrorCategory::Timeout,
-                            "响应流空闲超时",
+                            format!("响应流空闲超时（{}）", format_timeout_duration(idle_timeout)),
                         ));
                     }
                 }
