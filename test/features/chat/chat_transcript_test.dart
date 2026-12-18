@@ -635,17 +635,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1200));
     expect(find.byTooltip('回到底部'), findsNothing);
 
-    // 2) 松手停稳后未满停稳延迟期间仍不出现，满 1000ms 后浮现（无需改向滚动）。
+    // 2) 松手停稳后未满停稳延迟期间仍不出现，满 600ms 后浮现（无需改向滚动）。
     await gesture.up();
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 950));
+    await tester.pump(const Duration(milliseconds: 550));
     expect(find.byTooltip('回到底部'), findsNothing);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pumpAndSettle();
     expect(find.byTooltip('回到底部'), findsOneWidget);
 
-    // 3) 再次开始滚动消息时按钮立即收起，滚动期间保持隐藏，新一次停稳满 1000ms 后再浮现。
+    // 3) 再次开始滚动消息时按钮立即收起，滚动期间保持隐藏，新一次停稳满 600ms 后再浮现。
     final secondDrag = await tester.startGesture(const Offset(180, 320));
     await secondDrag.moveBy(const Offset(0, -120));
     await tester.pump();
@@ -671,37 +671,37 @@ void main() {
     await pumpTranscript(tester, history);
     final transcript = find.byKey(const ValueKey('transcript-first'));
 
-    // 1) 非生成态仅离开底部不足 96dp：即便停稳超过 1000ms 也不浮现按钮。
+    // 1) 非生成态仅离开底部不足 96dp：即便停稳超过 600ms 也不浮现按钮。
     await tester.drag(transcript, const Offset(0, 40));
     await tester.pump();
     expect(position(tester).extentAfter, lessThanOrEqualTo(96));
-    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 1000));
     expect(find.byTooltip('回到底部'), findsNothing);
 
-    // 2) 连续两次滚动间隔小于 1000ms：前一次计时被取消，必须从最后一次停稳起算满 1000ms。
+    // 2) 连续两次滚动间隔小于 600ms：前一次计时被取消，必须从最后一次停稳起算满 600ms。
     await tester.drag(transcript, const Offset(0, 500));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.byTooltip('回到底部'), findsNothing);
 
     await tester.drag(transcript, const Offset(0, 120));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.byTooltip('回到底部'), findsNothing);
     await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('回到底部'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsOneWidget);
 
-    // 3) 再次滚动并在 1000ms 内切换会话：旧会话挂起计时器被取消，新会话不会误弹按钮。
+    // 3) 再次滚动并在 600ms 内切换会话：旧会话挂起计时器被取消，新会话不会误弹按钮。
     await tester.drag(transcript, const Offset(0, 120));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 300));
     await pumpTranscript(
       tester,
       _history(prefix: 'b', count: 22),
       conversationId: 'second',
     );
-    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 800));
     expect(find.byTooltip('回到底部'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -751,8 +751,8 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsNothing);
 
-    // 等待期间分批到达流式增量，总耗时跨过 1000ms 后按钮按时浮现。
-    await tester.pump(const Duration(milliseconds: 400));
+    // 等待期间分批到达流式增量，总耗时跨过 600ms 后按钮按时浮现。
+    await tester.pump(const Duration(milliseconds: 250));
     messagesNotifier.value = [
       ...history,
       reply.withParts(text: '第一段回答内容\n${'持续流式输出。\n' * 6}'),
@@ -760,7 +760,7 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 250));
     messagesNotifier.value = [
       ...history,
       reply.withParts(text: '第一段回答内容\n${'持续流式输出。\n' * 12}'),
@@ -768,7 +768,7 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
     expect(find.byTooltip('回到底部'), findsOneWidget);
     expect(tester.takeException(), isNull);

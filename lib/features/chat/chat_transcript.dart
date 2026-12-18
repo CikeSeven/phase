@@ -234,7 +234,7 @@ class ChatTranscript extends StatefulWidget {
   final int windowSize;
 
   /// 列表停稳后延迟浮现「回到底部」按钮的等待时长，避免滚动阅读时反复闪现遮挡内容。
-  static const returnButtonRevealDelay = Duration(milliseconds: 1000);
+  static const returnButtonRevealDelay = Duration(milliseconds: 600);
 
   @override
   State<ChatTranscript> createState() => _ChatTranscriptState();
