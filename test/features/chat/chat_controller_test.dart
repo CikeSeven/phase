@@ -1346,4 +1346,149 @@ void main() {
       '第一轮回复',
     );
   });
+
+  test('已有会话切换模型仅作用于当前会话，不串改其他会话与新会话模型', () async {
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('好'));
+    final profiles = await container.read(
+      providerProfileRepositoryProvider.future,
+    );
+    await profiles.saveProfile(
+      profile.copyWith(
+        models: const [
+          ProfileModel(id: 'model-a', enabled: true, supportsReasoning: true),
+          ProfileModel(id: 'model-b', enabled: true, supportsReasoning: true),
+          ProfileModel(id: 'model-c', enabled: true, supportsReasoning: true),
+        ],
+        defaultModel: 'model-a',
+      ),
+    );
+    await container.refresh(providerProfilesProvider.future);
+    await container.refresh(modelSelectionProvider.future);
+
+    // 1. 新会话未手动点选模型，直接按默认/最近模型 model-a 发送，创建会话 1。
+    await controller().send('会话 1 首条消息');
+    final conv1Id = activeConversation()!;
+    expect(fakeProvider.lastRequest!.modelId, 'model-a');
+    expect(
+      (await threadOf(conv1Id)).conversation.modelSelectionOverride?.modelId,
+      'model-a',
+    );
+
+    // 2. 新建会话 2 并发送（同样未手动点选，使用 model-a），随后在会话 2 切换到 model-b。
+    controller().startNewConversation();
+    await controller().send('会话 2 首条消息');
+    final conv2Id = activeConversation()!;
+    expect(conv2Id, isNot(conv1Id));
+
+    await container
+        .read(modelSelectionProvider.notifier)
+        .saveSelection(
+          model.ModelSelection(
+            profileId: profile.id,
+            modelId: 'model-b',
+            reasoningEffort: ReasoningEffort.high,
+          ),
+        );
+    final conv2Selection = (await container.read(
+      modelSelectionProvider.future,
+    ))!;
+    expect(conv2Selection.model, 'model-b');
+    expect(conv2Selection.effort, ReasoningEffort.high);
+
+    // 3. 切回会话 1：仍保持 model-a，且再次发送仍走 model-a。
+    await controller().openConversation(conv1Id);
+    final conv1Selection = (await container.read(
+      modelSelectionProvider.future,
+    ))!;
+    expect(conv1Selection.model, 'model-a');
+    expect(conv1Selection.effort, ReasoningEffort.off);
+    await controller().send('会话 1 第二轮');
+    expect(fakeProvider.lastRequest!.modelId, 'model-a');
+
+    // 4. 切到新会话：不受会话 2 切换影响，仍保持新会话原默认 model-a。
+    controller().startNewConversation();
+    final newSelection = (await container.read(modelSelectionProvider.future))!;
+    expect(newSelection.model, 'model-a');
+
+    // 5. 在新会话显式切换为 model-c 后，切回会话 1 / 会话 2 仍保持各自原模型。
+    await container
+        .read(modelSelectionProvider.notifier)
+        .saveSelection(
+          model.ModelSelection(
+            profileId: profile.id,
+            modelId: 'model-c',
+            reasoningEffort: ReasoningEffort.medium,
+          ),
+        );
+    expect(
+      (await container.read(modelSelectionProvider.future))!.model,
+      'model-c',
+    );
+
+    await controller().openConversation(conv1Id);
+    expect(
+      (await container.read(modelSelectionProvider.future))!.model,
+      'model-a',
+    );
+
+    await controller().openConversation(conv2Id);
+    final conv2Again = (await container.read(modelSelectionProvider.future))!;
+    expect(conv2Again.model, 'model-b');
+    expect(conv2Again.effort, ReasoningEffort.high);
+
+    // 6. 再回到新会话，仍记住刚才在新会话选择的 model-c。
+    controller().startNewConversation();
+    final newAgain = (await container.read(modelSelectionProvider.future))!;
+    expect(newAgain.model, 'model-c');
+    expect(newAgain.effort, ReasoningEffort.medium);
+  });
+
+  test('已有会话切模型在异步落库期间切走会话，写入仅落库到原点击会话不串写目标会话', () async {
+    fakeProvider.streamFactory = () => Stream.fromIterable(textResponse('好'));
+    final profiles = await container.read(
+      providerProfileRepositoryProvider.future,
+    );
+    await profiles.saveProfile(
+      profile.copyWith(
+        models: const [
+          ProfileModel(id: 'model-a', enabled: true, supportsReasoning: true),
+          ProfileModel(id: 'model-b', enabled: true, supportsReasoning: true),
+        ],
+        defaultModel: 'model-a',
+      ),
+    );
+    await container.refresh(providerProfilesProvider.future);
+
+    await controller().send('会话 A');
+    final convA = activeConversation()!;
+    controller().startNewConversation();
+    await controller().send('会话 B');
+    final convB = activeConversation()!;
+
+    // 在会话 B 触发切换为 model-b 后立刻切回会话 A，不等待保存完成。
+    final pending = container
+        .read(modelSelectionProvider.notifier)
+        .saveSelection(
+          model.ModelSelection(
+            profileId: profile.id,
+            modelId: 'model-b',
+            reasoningEffort: ReasoningEffort.high,
+          ),
+        );
+    await controller().openConversation(convA);
+    await pending;
+
+    expect(
+      (await threadOf(convA)).conversation.modelSelectionOverride?.modelId,
+      'model-a',
+    );
+    expect(
+      (await threadOf(convB)).conversation.modelSelectionOverride?.modelId,
+      'model-b',
+    );
+    expect(
+      (await container.read(modelSelectionProvider.future))!.model,
+      'model-a',
+    );
+  });
 }

@@ -28,6 +28,7 @@ import '../models/agent_run.dart';
 import '../models/workspace.dart';
 import '../models/writing_block.dart';
 import '../../features/chat/branch_lineage.dart';
+import 'composer_draft_repository.dart';
 import 'conversation_search_queries.dart';
 import 'generated_ui_repository.dart';
 import 'row_mappers.dart';
@@ -446,6 +447,12 @@ class ConversationRepository {
         await _db.transaction(() async {
           await deleteConversationSearchFts(_db, id);
           await _cancelPendingConsolidationJobsTx(id, '原会话已删除');
+          await (_db.delete(_db.composerDrafts)..where(
+                (t) => t.scopeKey.equals(
+                  composerDraftScopeKeyFor(conversationId: id),
+                ),
+              ))
+              .go();
           await (_db.update(
             _db.attachments,
           )..where((t) => t.conversationId.equals(id))).write(
@@ -466,6 +473,12 @@ class ConversationRepository {
       Future<void> removeOwner() async {
         await deleteConversationSearchFts(_db, id);
         await _cancelPendingConsolidationJobsTx(id, '原会话已删除');
+        await (_db.delete(_db.composerDrafts)..where(
+              (t) => t.scopeKey.equals(
+                composerDraftScopeKeyFor(conversationId: id),
+              ),
+            ))
+            .go();
         await attachments?.deleteConversationFiles(id, [
           for (final row in rows) ...[row.localPath, ?row.extractedTextPath],
         ]);

@@ -82,7 +82,9 @@ class ModelSelection extends _$ModelSelection {
       draftAssistantId: active.draftAssistantId,
       boundAssistantId: bound.$1,
     );
-    final override = active.draftModelSelection ?? bound.$2;
+    final override = conversationId == null
+        ? active.draftModelSelection
+        : bound.$2;
     var profile = profiles.first;
     for (final selection in [override, assistant?.defaultModelSelection]) {
       if (selection == null) continue;
@@ -172,10 +174,13 @@ class ModelSelection extends _$ModelSelection {
   ) async {
     final conversationId = active.conversationId;
     if (conversationId != null) {
+      // 已有会话的模型切换仅写入当前会话，不改写全局「新会话最近使用」配置，
+      // 防止切到其他会话或未发送新会话时出现跨会话串模型。
       final repository = await ref.read(conversationRepositoryProvider.future);
       await repository.setModelSelection(conversationId, selection);
       if (!ref.mounted) return;
       ref.invalidate(conversationThreadProvider(conversationId));
+      return;
     }
     final settings = ref.read(settingsStorageProvider);
     await settings.writeLastModelSelection(
@@ -185,9 +190,12 @@ class ModelSelection extends _$ModelSelection {
     if (!ref.mounted) return;
     await settings.writeLastReasoningEffort(selection.reasoningEffort.name);
     if (!ref.mounted) return;
+    final current = ref.read(activeConversationProvider);
     if (revision == _saveRevision &&
-        conversationId == null &&
-        identical(active, ref.read(activeConversationProvider))) {
+        current.conversationId == null &&
+        current.projectId == active.projectId &&
+        current.draftTemporary == active.draftTemporary &&
+        current.draftAssistantId == active.draftAssistantId) {
       ref.read(activeConversationProvider.notifier).draftModel(selection);
     }
   }

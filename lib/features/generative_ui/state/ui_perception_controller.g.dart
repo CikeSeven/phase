@@ -78,7 +78,7 @@ final class UiPerceptionControllerProvider
 }
 
 String _$uiPerceptionControllerHash() =>
-    r'9f92d396dd4a4053a974b592cf65ee0a80981cf0';
+    r'0a1c4d0d3224d0f8a10e71c66547b95711123a8c';
 
 /// 会话级输入栏界面状态感知控制器（Riverpod 3 Notifier）。
 ///

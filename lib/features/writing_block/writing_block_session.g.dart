@@ -66,7 +66,7 @@ final class WritingBlockSessionControllerProvider
 }
 
 String _$writingBlockSessionControllerHash() =>
-    r'3ed11db430010b8e4de3accb4a55e279ad1ba9b6';
+    r'b9e306460134ea2ed100d56a28a45e9bd001fe9c';
 
 /// 文案块会话态与防抖落盘控制器。
 ///

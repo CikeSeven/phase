@@ -82,6 +82,7 @@ void main() {
             'conversation_branches',
             'writing_block_states',
             'queued_chat_messages',
+            'composer_drafts',
           ]) {
             fixture.execute('DROP TABLE IF EXISTS $table');
           }
@@ -153,7 +154,8 @@ void main() {
             final version =
                 (await db.customSelect('PRAGMA user_version').getSingle())
                     .read<int>('user_version');
-            expect(version, 25);
+            expect(version, db.schemaVersion);
+            expect(db.schemaVersion, greaterThanOrEqualTo(25));
             expect(
               await db.customSelect('PRAGMA foreign_key_check').get(),
               isEmpty,

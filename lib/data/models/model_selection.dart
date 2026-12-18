@@ -65,4 +65,63 @@ class ModelSelection {
     maxOutputTokens: json['maxOutputTokens'] as int?,
     extraBody: sanitizeExtraBody(json['extraBody']),
   );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ModelSelection &&
+        other.profileId == profileId &&
+        other.modelId == modelId &&
+        other.reasoningEffort == reasoningEffort &&
+        other.temperature == temperature &&
+        other.topP == topP &&
+        other.maxOutputTokens == maxOutputTokens &&
+        _jsonEquals(other.extraBody, extraBody);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    profileId,
+    modelId,
+    reasoningEffort,
+    temperature,
+    topP,
+    maxOutputTokens,
+    _jsonHash(extraBody),
+  );
+}
+
+bool _jsonEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) ||
+          !_jsonEquals(entry.value, b[entry.key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_jsonEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+int _jsonHash(Object? value) {
+  if (value is Map) {
+    final keys = value.keys.toList()..sort((a, b) => '$a'.compareTo('$b'));
+    return Object.hashAll([
+      for (final key in keys) Object.hash(key, _jsonHash(value[key])),
+    ]);
+  }
+  if (value is List) {
+    return Object.hashAll([for (final item in value) _jsonHash(item)]);
+  }
+  return value.hashCode;
 }

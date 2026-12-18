@@ -38,6 +38,7 @@ import 'chat_input_motion_engine.dart';
 import 'chat_input_surface.dart';
 import 'chat_queue_drawer.dart';
 import 'chat_send_button.dart';
+import 'composer_draft_controller.dart';
 import 'context/context_usage_indicator.dart';
 import 'extensions_picker_sheet.dart';
 import 'model_selection.dart';
@@ -92,11 +93,19 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   List<Attachment> _attachments = const [];
   int? _appliedEditRevision;
   bool _clearingEditLocally = false;
+  late final ComposerDraftController _draftController;
+  late String _draftScopeKey;
+  bool _suppressDraftSync = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _draftController = ref.read(composerDraftControllerProvider.notifier);
+    _draftScopeKey = composerDraftScopeKeyFromState(
+      ref.read(activeConversationProvider),
+    );
+    unawaited(_draftController.initialize());
     _controller.addListener(_onDraftChanged);
     _focusNode.addListener(_onFocusChanged);
     _panelController = AnimationController(
@@ -113,6 +122,12 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final initialTarget = widget.editingTargetListenable?.value;
     if (initialTarget != null) {
       _applyEditingTarget(initialTarget, requestFocus: false);
+    } else {
+      final saved = _draftController.draftFor(_draftScopeKey);
+      if (saved.isNotEmpty) {
+        _setControllerTextInstant(saved);
+        _canSend = hasNonWhitespaceText(saved) || _attachments.isNotEmpty;
+      }
     }
   }
 
@@ -128,6 +143,72 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     }
   }
 
+  void _setControllerTextInstant(String text) {
+    _suppressDraftSync = true;
+    try {
+      if (text.isEmpty) {
+        _controller.clearInstant();
+      } else {
+        _controller.setValueInstant(
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          ),
+        );
+      }
+    } finally {
+      _suppressDraftSync = false;
+    }
+  }
+
+  void _restoreCurrentScopeDraft({bool clearAttachments = false}) {
+    final saved = _draftController.draftFor(_draftScopeKey);
+    _setControllerTextInstant(saved);
+    final nextAttachments = clearAttachments
+        ? const <Attachment>[]
+        : _attachments;
+    final nextCanSend =
+        hasNonWhitespaceText(saved) || nextAttachments.isNotEmpty;
+    if (mounted) {
+      setState(() {
+        if (clearAttachments) _attachments = const [];
+        _canSend = nextCanSend;
+      });
+    } else {
+      if (clearAttachments) _attachments = const [];
+      _canSend = nextCanSend;
+    }
+  }
+
+  void _onDraftScopeChanged(String previousScopeKey, String nextScopeKey) {
+    unawaited(_draftController.flush(previousScopeKey));
+    _draftScopeKey = nextScopeKey;
+    final editingTarget = widget.editingTargetListenable?.value;
+    final nextConversationId = ref
+        .read(activeConversationProvider)
+        .conversationId;
+    if (_appliedEditRevision != null &&
+        (editingTarget == null ||
+            editingTarget.message.conversationId != nextConversationId)) {
+      _appliedEditRevision = null;
+      _restoreCurrentScopeDraft(clearAttachments: true);
+      return;
+    }
+    if (_appliedEditRevision != null) return;
+    _restoreCurrentScopeDraft();
+  }
+
+  void _applyHydratedDraftIfUntouched() {
+    if (_appliedEditRevision != null || _controller.text.isNotEmpty) return;
+    final saved = _draftController.draftFor(_draftScopeKey);
+    if (saved.isEmpty) return;
+    _setControllerTextInstant(saved);
+    final canSend = hasNonWhitespaceText(saved) || _attachments.isNotEmpty;
+    if (canSend != _canSend) {
+      setState(() => _canSend = canSend);
+    }
+  }
+
   void _onEditingTargetChanged() {
     if (!mounted) return;
     final target = widget.editingTargetListenable?.value;
@@ -135,11 +216,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       final hadApplied = _appliedEditRevision != null;
       _appliedEditRevision = null;
       if (hadApplied && !_clearingEditLocally) {
-        _controller.clearInstant();
-        setState(() {
-          _attachments = const [];
-          _canSend = false;
-        });
+        _restoreCurrentScopeDraft(clearAttachments: true);
       }
       return;
     }
@@ -154,12 +231,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     _appliedEditRevision = target.revision;
     if (_panelOpen) _setPanelOpen(false);
     final text = target.message.text;
-    _controller.setValueInstant(
-      TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      ),
-    );
+    _setControllerTextInstant(text);
     final nextAttachments = List<Attachment>.of(target.attachments);
     final nextCanSend =
         hasNonWhitespaceText(text) || nextAttachments.isNotEmpty;
@@ -182,11 +254,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   void _cancelEditing() {
     _clearingEditLocally = true;
     _appliedEditRevision = null;
-    _controller.clearInstant();
-    setState(() {
-      _attachments = const [];
-      _canSend = false;
-    });
+    _restoreCurrentScopeDraft(clearAttachments: true);
     widget.onCancelEditing?.call();
     _clearingEditLocally = false;
   }
@@ -229,6 +297,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
   }
 
   void _onDraftChanged() {
+    if (!_suppressDraftSync && _appliedEditRevision == null) {
+      _draftController.updateDraft(_draftScopeKey, _controller.text);
+    }
     final canSend =
         hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
     if (canSend != _canSend) {
@@ -253,6 +324,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   @override
   void dispose() {
+    unawaited(_draftController.flush(_draftScopeKey));
     WidgetsBinding.instance.removeObserver(this);
     widget.editingTargetListenable?.removeListener(_onEditingTargetChanged);
     _focusNode.removeListener(_onFocusChanged);
@@ -266,6 +338,20 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String>(
+      activeConversationProvider.select(composerDraftScopeKeyFromState),
+      (previous, next) {
+        if (!mounted || next == _draftScopeKey) return;
+        _onDraftScopeChanged(previous ?? _draftScopeKey, next);
+      },
+    );
+    ref.listen<int>(
+      composerDraftControllerProvider.select((s) => s.hydrationRevision),
+      (previous, next) {
+        if (!mounted || next == previous) return;
+        _applyHydratedDraftIfUntouched();
+      },
+    );
     final active = ref.watch(activeConversationProvider);
     final conversationId = active.conversationId;
     if (conversationId != null) {
@@ -646,6 +732,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     if (_panelOpen) _setPanelOpen(false);
     final text = _controller.text;
     final attachments = List<Attachment>.unmodifiable(_attachments);
+    final sentScopeKey = _draftScopeKey;
     final activeId = ref.read(activeConversationProvider).conversationId;
     if (_accepting ||
         activeId == null ||
@@ -673,7 +760,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     final activeBranchId =
         ref.read(conversationThreadProvider(activeId)).value?.activeBranchId ??
         '';
-    _controller.clearInstant();
+    _setControllerTextInstant('');
+    unawaited(_draftController.clearDraft(sentScopeKey, onlyIfMatches: text));
     setState(() {
       _attachments = const [];
       _canSend = false;
@@ -700,7 +788,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       }
     } catch (error) {
       if (!mounted) return;
-      if (_controller.text.isEmpty && _attachments.isEmpty) {
+      if (_draftScopeKey == sentScopeKey &&
+          _controller.text.isEmpty &&
+          _attachments.isEmpty) {
         _controller.setValueInstant(
           TextEditingValue(
             text: text,
@@ -711,6 +801,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           _attachments = List<Attachment>.of(attachments);
           _canSend = hasNonWhitespaceText(text) || attachments.isNotEmpty;
         });
+      } else if (_draftScopeKey != sentScopeKey &&
+          _draftController.draftFor(sentScopeKey).isEmpty) {
+        _draftController.updateDraft(sentScopeKey, text);
       }
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -790,6 +883,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     if (_panelOpen) _setPanelOpen(false);
     final text = _controller.text;
     final attachments = List<Attachment>.unmodifiable(_attachments);
+    final sentScopeKey = _draftScopeKey;
     final editingTarget = widget.editingTargetListenable?.value;
     final activeId = ref.read(activeConversationProvider).conversationId;
     final isCurrentGenerating = ref
@@ -839,14 +933,21 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         // 消息落库受理后即释放受理锁，允许用户切到新会话或空闲会话并发发送，
         // 同时保证本轮结束进入 finally 时不会误清后续提交的受理状态。
         releaseAccepting(notify: false);
+        if (!clearEdit) {
+          unawaited(
+            _draftController.clearDraft(sentScopeKey, onlyIfMatches: text),
+          );
+        }
         if (!mounted) return;
-        if (_controller.text == text) _controller.clearInstant();
         final sentIds = attachments.map((attachment) => attachment.id).toSet();
         if (clearEdit) {
           _clearingEditLocally = true;
           _appliedEditRevision = null;
           widget.onCancelEditing?.call();
           _clearingEditLocally = false;
+          _setControllerTextInstant(_draftController.draftFor(_draftScopeKey));
+        } else if (_controller.text == text) {
+          _setControllerTextInstant('');
         }
         setState(() {
           _attachments = [

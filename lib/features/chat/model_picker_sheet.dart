@@ -337,10 +337,20 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   }
 
   Future<void> _selectAssistant(Assistant assistant) async {
+    final revisionBefore = _saveRevision;
     try {
       await ref
           .read(chatControllerProvider.notifier)
           .selectAssistant(assistant.id);
+      if (!mounted || _saveRevision != revisionBefore) return;
+      final selection = await ref.read(modelSelectionProvider.future);
+      if (!mounted || _saveRevision != revisionBefore) return;
+      setState(() {
+        _initialSelection = selection;
+        _selectedProfileId = selection?.profile.id;
+        _selectedModel = selection?.model;
+        _selectedEffort = selection?.effort ?? ReasoningEffort.off;
+      });
     } on Failure catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)

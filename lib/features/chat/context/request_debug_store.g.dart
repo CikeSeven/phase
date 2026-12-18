@@ -59,7 +59,7 @@ final class RequestDebugStoreProvider
   }
 }
 
-String _$requestDebugStoreHash() => r'b40b3ff4adeb02982db1364b5a89c28a032cc503';
+String _$requestDebugStoreHash() => r'f7ab16e96357d8937770ce8f0ff8421350b8884f';
 
 /// 纯内存请求调试与正文生命周期管理器。
 ///

@@ -29,6 +29,7 @@ import '../../data/models/storage_mount.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/agent_run_repository.dart';
 import '../../data/repositories/assistant_repository.dart';
+import '../../data/repositories/composer_draft_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
 import '../../data/repositories/queued_message_repository.dart';
@@ -51,6 +52,7 @@ import 'chat_operation.dart';
 import 'chat_providers.dart';
 import 'chat_retry_message.dart';
 import 'chat_state.dart';
+import 'composer_draft_controller.dart';
 import 'context/awareness/context_orchestrator.dart';
 import 'context/context_configuration.dart';
 import 'context/request_debug_store.dart';
@@ -898,7 +900,17 @@ class ChatController extends _$ChatController {
             : defaultConversationMode);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
     if (conversationId == null) {
-      final modelSelectionOverride = active.draftModelSelection;
+      // 未绑定带默认模型的助手时，在建会话瞬间固化本次实际选用的模型，
+      // 防止会话 selection_json 留空而在后续其他会话切模型时被串改。
+      final modelSelectionOverride =
+          active.draftModelSelection ??
+          (assistant?.defaultModelSelection == null
+              ? model.ModelSelection(
+                  profileId: selection.profile.id,
+                  modelId: selection.model,
+                  reasoningEffort: selection.effort,
+                )
+              : null);
       final draftWorkingDirectory = active.draftWorkingDirectory;
       final conversation = active.projectId == null
           ? await repository.createConversation(
@@ -931,6 +943,19 @@ class ChatController extends _$ChatController {
       if (revision == _viewRevision) {
         ref.read(activeConversationProvider.notifier).adopt(conversationId);
         state = state.selectConversation(conversationId);
+      }
+    } else if (existing!.conversation.modelSelectionOverride == null &&
+        assistant?.defaultModelSelection == null) {
+      await repository.setModelSelection(
+        conversationId,
+        model.ModelSelection(
+          profileId: selection.profile.id,
+          modelId: selection.model,
+          reasoningEffort: selection.effort,
+        ),
+      );
+      if (ref.mounted) {
+        ref.invalidate(conversationThreadProvider(conversationId));
       }
     }
     final thread = await repository.getThread(conversationId);
@@ -2301,6 +2326,20 @@ class ChatController extends _$ChatController {
       if (selection == null) {
         throw const UnknownFailure('尚未选择服务商与模型');
       }
+      if (thread.conversation.modelSelectionOverride == null &&
+          assistant?.defaultModelSelection == null) {
+        await repository.setModelSelection(
+          conversationId,
+          model.ModelSelection(
+            profileId: selection.profile.id,
+            modelId: selection.model,
+            reasoningEffort: selection.effort,
+          ),
+        );
+        if (ref.mounted) {
+          ref.invalidate(conversationThreadProvider(conversationId));
+        }
+      }
       final claimed = [
         for (final attachment in attachments)
           attachment.withConversation(conversationId),
@@ -2491,6 +2530,13 @@ class ChatController extends _$ChatController {
       );
       unawaited(ref.read(browserDriverProvider).releaseOwner(conversationId));
       if (ref.mounted) {
+        unawaited(
+          ref
+              .read(composerDraftControllerProvider.notifier)
+              .clearDraft(
+                composerDraftScopeKeyFor(conversationId: conversationId),
+              ),
+        );
         ref
             .read(requestDebugStoreProvider.notifier)
             .onDataDeleted(conversationId);

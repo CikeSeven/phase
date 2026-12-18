@@ -15,6 +15,7 @@ import 'features/tools/run_recovery_controller.dart';
 import 'features/chat/tool_confirmation_host.dart';
 import 'features/tasks/command_task_controller.dart';
 import 'features/chat/chat_controller.dart';
+import 'features/chat/composer_draft_controller.dart';
 import 'features/chat/context/request_debug_store.dart';
 import 'features/memory/dreaming/dreaming_scheduler.dart';
 
@@ -55,6 +56,12 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
       );
       unawaited(
         ref
+            .read(composerDraftControllerProvider.notifier)
+            .initialize()
+            .catchError((Object _) {}),
+      );
+      unawaited(
+        ref
             .read(commandTaskControllerProvider.notifier)
             .initialize()
             .catchError((Object _) {}),
@@ -77,6 +84,17 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(
+        ref
+            .read(composerDraftControllerProvider.notifier)
+            .flushAll()
+            .catchError((Object _) {}),
+      );
+    }
     ref.read(requestDebugStoreProvider.notifier).onAppLifecycleChanged(state);
     unawaited(
       ref

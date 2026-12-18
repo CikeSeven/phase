@@ -21850,6 +21850,276 @@ class QueuedChatMessagesCompanion
   }
 }
 
+class $ComposerDraftsTable extends ComposerDrafts
+    with TableInfo<$ComposerDraftsTable, ComposerDraftRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ComposerDraftsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _scopeKeyMeta = const VerificationMeta(
+    'scopeKey',
+  );
+  @override
+  late final GeneratedColumn<String> scopeKey = GeneratedColumn<String>(
+    'scope_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [scopeKey, content, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'composer_drafts';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ComposerDraftRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('scope_key')) {
+      context.handle(
+        _scopeKeyMeta,
+        scopeKey.isAcceptableOrUnknown(data['scope_key']!, _scopeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeKeyMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {scopeKey};
+  @override
+  ComposerDraftRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ComposerDraftRow(
+      scopeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_key'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ComposerDraftsTable createAlias(String alias) {
+    return $ComposerDraftsTable(attachedDatabase, alias);
+  }
+}
+
+class ComposerDraftRow extends DataClass
+    implements Insertable<ComposerDraftRow> {
+  final String scopeKey;
+  final String content;
+  final DateTime updatedAt;
+  const ComposerDraftRow({
+    required this.scopeKey,
+    required this.content,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['scope_key'] = Variable<String>(scopeKey);
+    map['content'] = Variable<String>(content);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  ComposerDraftsCompanion toCompanion(bool nullToAbsent) {
+    return ComposerDraftsCompanion(
+      scopeKey: Value(scopeKey),
+      content: Value(content),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ComposerDraftRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ComposerDraftRow(
+      scopeKey: serializer.fromJson<String>(json['scopeKey']),
+      content: serializer.fromJson<String>(json['content']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'scopeKey': serializer.toJson<String>(scopeKey),
+      'content': serializer.toJson<String>(content),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  ComposerDraftRow copyWith({
+    String? scopeKey,
+    String? content,
+    DateTime? updatedAt,
+  }) => ComposerDraftRow(
+    scopeKey: scopeKey ?? this.scopeKey,
+    content: content ?? this.content,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ComposerDraftRow copyWithCompanion(ComposerDraftsCompanion data) {
+    return ComposerDraftRow(
+      scopeKey: data.scopeKey.present ? data.scopeKey.value : this.scopeKey,
+      content: data.content.present ? data.content.value : this.content,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ComposerDraftRow(')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('content: $content, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(scopeKey, content, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ComposerDraftRow &&
+          other.scopeKey == this.scopeKey &&
+          other.content == this.content &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ComposerDraftsCompanion extends UpdateCompanion<ComposerDraftRow> {
+  final Value<String> scopeKey;
+  final Value<String> content;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const ComposerDraftsCompanion({
+    this.scopeKey = const Value.absent(),
+    this.content = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ComposerDraftsCompanion.insert({
+    required String scopeKey,
+    required String content,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : scopeKey = Value(scopeKey),
+       content = Value(content),
+       updatedAt = Value(updatedAt);
+  static Insertable<ComposerDraftRow> custom({
+    Expression<String>? scopeKey,
+    Expression<String>? content,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (scopeKey != null) 'scope_key': scopeKey,
+      if (content != null) 'content': content,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ComposerDraftsCompanion copyWith({
+    Value<String>? scopeKey,
+    Value<String>? content,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ComposerDraftsCompanion(
+      scopeKey: scopeKey ?? this.scopeKey,
+      content: content ?? this.content,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (scopeKey.present) {
+      map['scope_key'] = Variable<String>(scopeKey.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ComposerDraftsCompanion(')
+          ..write('scopeKey: $scopeKey, ')
+          ..write('content: $content, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -21907,6 +22177,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $WritingBlockStatesTable(this);
   late final $QueuedChatMessagesTable queuedChatMessages =
       $QueuedChatMessagesTable(this);
+  late final $ComposerDraftsTable composerDrafts = $ComposerDraftsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -21944,6 +22215,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     conversationBranches,
     writingBlockStates,
     queuedChatMessages,
+    composerDrafts,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -37853,6 +38125,183 @@ typedef $$QueuedChatMessagesTableProcessedTableManager =
       QueuedChatMessageRow,
       PrefetchHooks Function({bool conversationId})
     >;
+typedef $$ComposerDraftsTableCreateCompanionBuilder =
+    ComposerDraftsCompanion Function({
+      required String scopeKey,
+      required String content,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ComposerDraftsTableUpdateCompanionBuilder =
+    ComposerDraftsCompanion Function({
+      Value<String> scopeKey,
+      Value<String> content,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ComposerDraftsTableFilterComposer
+    extends Composer<_$AppDatabase, $ComposerDraftsTable> {
+  $$ComposerDraftsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ComposerDraftsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ComposerDraftsTable> {
+  $$ComposerDraftsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get scopeKey => $composableBuilder(
+    column: $table.scopeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ComposerDraftsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ComposerDraftsTable> {
+  $$ComposerDraftsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get scopeKey =>
+      $composableBuilder(column: $table.scopeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ComposerDraftsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ComposerDraftsTable,
+          ComposerDraftRow,
+          $$ComposerDraftsTableFilterComposer,
+          $$ComposerDraftsTableOrderingComposer,
+          $$ComposerDraftsTableAnnotationComposer,
+          $$ComposerDraftsTableCreateCompanionBuilder,
+          $$ComposerDraftsTableUpdateCompanionBuilder,
+          (
+            ComposerDraftRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ComposerDraftsTable,
+              ComposerDraftRow
+            >,
+          ),
+          ComposerDraftRow,
+          PrefetchHooks Function()
+        > {
+  $$ComposerDraftsTableTableManager(
+    _$AppDatabase db,
+    $ComposerDraftsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ComposerDraftsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ComposerDraftsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ComposerDraftsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> scopeKey = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ComposerDraftsCompanion(
+                scopeKey: scopeKey,
+                content: content,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String scopeKey,
+                required String content,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ComposerDraftsCompanion.insert(
+                scopeKey: scopeKey,
+                content: content,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ComposerDraftsTable, ComposerDraftRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ComposerDraftsTable,
+                    ComposerDraftRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ComposerDraftsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ComposerDraftsTable,
+      ComposerDraftRow,
+      $$ComposerDraftsTableFilterComposer,
+      $$ComposerDraftsTableOrderingComposer,
+      $$ComposerDraftsTableAnnotationComposer,
+      $$ComposerDraftsTableCreateCompanionBuilder,
+      $$ComposerDraftsTableUpdateCompanionBuilder,
+      (
+        ComposerDraftRow,
+        BaseReferences<_$AppDatabase, $ComposerDraftsTable, ComposerDraftRow>,
+      ),
+      ComposerDraftRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -37931,6 +38380,8 @@ class $AppDatabaseManager {
       $$WritingBlockStatesTableTableManager(_db, _db.writingBlockStates);
   $$QueuedChatMessagesTableTableManager get queuedChatMessages =>
       $$QueuedChatMessagesTableTableManager(_db, _db.queuedChatMessages);
+  $$ComposerDraftsTableTableManager get composerDrafts =>
+      $$ComposerDraftsTableTableManager(_db, _db.composerDrafts);
 }
 
 // **************************************************************************

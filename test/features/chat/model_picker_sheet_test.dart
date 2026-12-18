@@ -195,6 +195,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('面板内切换带默认模型的助手后同步选中模型，再调推理等级不会误写回旧模型', (tester) async {
+    final host = await _pumpHost(
+      tester,
+      assistants: [
+        Assistant(
+          id: 'default-assistant',
+          name: '相月',
+          systemPrompt: '',
+          createdAt: DateTime(2026),
+        ),
+        Assistant(
+          id: 'think-assistant',
+          name: '思考专家',
+          systemPrompt: '',
+          defaultModelSelection: const model.ModelSelection(
+            profileId: 'workspace',
+            modelId: 'think-model',
+            reasoningEffort: ReasoningEffort.medium,
+          ),
+          createdAt: DateTime(2026, 2),
+        ),
+      ],
+    );
+    await _openPicker(tester);
+    expect(
+      tester
+          .widget<Semantics>(_option('daily', 'chat-basic'))
+          .properties
+          .selected,
+      isTrue,
+    );
+
+    await _tapVisible(
+      tester,
+      find.descendant(
+        of: find.byKey(const ValueKey('model-picker-assistant')),
+        matching: find.text('思考专家'),
+      ),
+    );
+    expect(_selectedEffort(tester), ReasoningEffort.medium);
+    expect(
+      tester
+          .widget<Semantics>(_option('workspace', 'think-model'))
+          .properties
+          .selected,
+      isTrue,
+    );
+
+    await _setEffort(tester, ReasoningEffort.high);
+    final updated = await host.container.read(modelSelectionProvider.future);
+    expect(updated!.profile.id, 'workspace');
+    expect(updated.model, 'think-model');
+    expect(updated.effort, ReasoningEffort.high);
+    await _tapVisible(tester, find.byTooltip('关闭'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('推理等级统一为全部五个，不按模型收窄', (tester) async {
     final host = await _pumpHost(
       tester,

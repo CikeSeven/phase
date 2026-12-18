@@ -181,8 +181,10 @@ class ActiveConversation extends _$ActiveConversation {
   }
 
   void draftModel(model.ModelSelection selection) {
+    if (state.conversationId != null) {
+      throw StateError('Not a draft conversation');
+    }
     state = ActiveConversationState(
-      conversationId: state.conversationId,
       projectId: state.projectId,
       draftAssistantId: state.draftAssistantId,
       draftModelSelection: selection,

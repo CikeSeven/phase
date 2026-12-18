@@ -63,7 +63,7 @@ final class ModelSelectionProvider
   ModelSelection create() => ModelSelection();
 }
 
-String _$modelSelectionHash() => r'ba4f898ffa50e7aa817b51e2f3cd69ad62024e03';
+String _$modelSelectionHash() => r'fd19d67b346ea42c86d3fc595019f8a3f77759cd';
 
 /// 模型选择：会话显式覆盖优先于助手默认，再取「最近使用」，
 /// 否则回退到第一个服务商的默认模型 / 候选模型第一个。

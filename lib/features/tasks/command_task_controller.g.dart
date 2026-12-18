@@ -42,7 +42,7 @@ final class CommandTaskControllerProvider
 }
 
 String _$commandTaskControllerHash() =>
-    r'12da291cb694103ff168df4db40c77b31280fd58';
+    r'854dfd6fc70164d97502150a5ee05c0c5c03dfa1';
 
 abstract class _$CommandTaskController extends $Notifier<CommandTaskState> {
   CommandTaskState build();
