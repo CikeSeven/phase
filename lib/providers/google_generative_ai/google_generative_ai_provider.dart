@@ -53,9 +53,17 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
 
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
+  ProviderTimeoutConfig get _timeouts => _profile.gatewayConfig.timeouts;
+
   Dio get _dio =>
       _injectedDio ??
-      (_fallbackDio ??= createAppDio(baseUrl: _profile.baseUrl, proxy: _proxy));
+      (_fallbackDio ??= createAppDio(
+        baseUrl: _profile.baseUrl,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      ));
 
   @override
   void close() {
@@ -103,6 +111,9 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
         payload: payload,
         headers: headers,
         proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
       return;
     }
@@ -113,6 +124,8 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
       headers: headers,
       // 协议状态块写入当次模型 id，与后续请求绑定。
       decode: GoogleSseDecoder.decode,
+      receiveTimeout: _timeouts.firstByteTimeout,
+      chunkTimeout: _timeouts.chunkIdleTimeout,
     );
   }
 
@@ -124,6 +137,9 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
         uri,
         headers: _headers,
         proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
       final models = json?['models'];
       if (models is! List) return const [];
@@ -142,7 +158,10 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
         uri,
-        options: Options(headers: _headers),
+        options: Options(
+          headers: _headers,
+          receiveTimeout: _timeouts.firstByteTimeout,
+        ),
       );
       final models = response.data?['models'];
       if (models is! List) {

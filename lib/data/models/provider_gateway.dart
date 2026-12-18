@@ -2,7 +2,9 @@ import 'dart:convert';
 
 export 'gateway_validation.dart';
 export 'native_search_config.dart';
+export 'provider_timeout_config.dart';
 import 'native_search_config.dart';
+import 'provider_timeout_config.dart';
 
 /// Anthropic Messages 显式 Prompt Caching 保留策略。
 enum AnthropicCacheRetention {
@@ -314,6 +316,7 @@ class ProviderGatewayConfig {
     this.activeApiKeyId,
     this.apiKeyRotationMode = ApiKeyRotationMode.manual,
     this.nativeSearch = const ProviderNativeSearchConfig(),
+    this.timeouts = const ProviderTimeoutConfig(),
   });
 
   final PromptCacheRouting promptCacheRouting;
@@ -324,6 +327,7 @@ class ProviderGatewayConfig {
   final String? activeApiKeyId;
   final ApiKeyRotationMode apiKeyRotationMode;
   final ProviderNativeSearchConfig nativeSearch;
+  final ProviderTimeoutConfig timeouts;
 
   bool get isDefault =>
       promptCacheRouting == PromptCacheRouting.auto &&
@@ -333,7 +337,8 @@ class ProviderGatewayConfig {
       apiKeys.isEmpty &&
       activeApiKeyId == null &&
       apiKeyRotationMode == ApiKeyRotationMode.manual &&
-      nativeSearch.isDefault;
+      nativeSearch.isDefault &&
+      timeouts.isDefault;
 
   List<ProviderApiKeyMeta> get enabledApiKeys => [
     for (final key in apiKeys)
@@ -350,6 +355,7 @@ class ProviderGatewayConfig {
     bool clearActiveApiKeyId = false,
     ApiKeyRotationMode? apiKeyRotationMode,
     ProviderNativeSearchConfig? nativeSearch,
+    ProviderTimeoutConfig? timeouts,
   }) => ProviderGatewayConfig(
     promptCacheRouting: promptCacheRouting ?? this.promptCacheRouting,
     anthropicCacheRetention:
@@ -362,6 +368,7 @@ class ProviderGatewayConfig {
         : activeApiKeyId ?? this.activeApiKeyId,
     apiKeyRotationMode: apiKeyRotationMode ?? this.apiKeyRotationMode,
     nativeSearch: nativeSearch ?? this.nativeSearch,
+    timeouts: timeouts ?? this.timeouts,
   );
 
   Map<String, dynamic> toJson() => {
@@ -376,6 +383,7 @@ class ProviderGatewayConfig {
     if (apiKeyRotationMode != ApiKeyRotationMode.manual)
       'apiKeyRotationMode': apiKeyRotationMode.name,
     if (!nativeSearch.isDefault) 'nativeSearch': nativeSearch.toJson(),
+    if (!timeouts.isDefault) 'timeouts': timeouts.toJson(),
   };
 
   factory ProviderGatewayConfig.fromJson(Map<String, dynamic> json) {
@@ -383,6 +391,7 @@ class ProviderGatewayConfig {
     final rawHeaders = json['customHeaders'];
     final rawKeys = json['apiKeys'];
     final rawNativeSearch = json['nativeSearch'];
+    final rawTimeouts = json['timeouts'];
     return ProviderGatewayConfig(
       promptCacheRouting:
           PromptCacheRouting.values.asNameMap()[json['promptCacheRouting']] ??
@@ -419,6 +428,9 @@ class ProviderGatewayConfig {
       nativeSearch: rawNativeSearch is Map<String, dynamic>
           ? ProviderNativeSearchConfig.fromJson(rawNativeSearch)
           : const ProviderNativeSearchConfig(),
+      timeouts: rawTimeouts is Map<String, dynamic>
+          ? ProviderTimeoutConfig.fromJson(rawTimeouts)
+          : const ProviderTimeoutConfig(),
     );
   }
 

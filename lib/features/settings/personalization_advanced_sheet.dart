@@ -258,14 +258,13 @@ class _PersonalizationAdvancedPageState
     final limitOptions = _withCurrentIntOption(
       _draft.recall.recentConversationLimit,
       const {
-        1: '1 个',
-        3: '3 个',
         5: '5 个',
-        8: '8 个',
         10: '10 个',
-        12: '12 个',
-        15: '15 个',
         20: '20 个',
+        40: '40 个',
+        60: '60 个',
+        80: '80 个',
+        100: '100 个',
       },
       suffix: ' 个',
     );
@@ -506,10 +505,10 @@ class _PersonalizationAdvancedPageState
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const QiaoyueFieldLabel('近期会话条数'),
+                        const QiaoyueFieldLabel('近期会话候选数'),
                         AppDropdown<int>(
                           key: const ValueKey('personalization-recall-limit'),
-                          label: '近期会话条数',
+                          label: '近期会话候选数',
                           value: _draft.recall.recentConversationLimit,
                           options: limitOptions,
                           onChanged: enabled

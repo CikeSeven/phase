@@ -8,6 +8,7 @@ import '../../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
 import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/repositories/agent_context_repository.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
@@ -37,7 +38,12 @@ class DreamingScheduler {
     required this.conversations,
     this.onBeginRun,
     this.onEndRun,
+    this.clock = DateTime.now,
+    this.switchCheckDelay = defaultSwitchCheckDelay,
   });
+
+  /// 新建或切换会话时对上一会话设置的默认延迟检查窗口（防连切多会话刷屏，短时间切回可重置）。
+  static const Duration defaultSwitchCheckDelay = Duration(seconds: 90);
 
   final MemoryConsolidator consolidator;
   final PersonalizationRepository personalization;
@@ -45,6 +51,8 @@ class DreamingScheduler {
   final ConversationRepository conversations;
   final void Function()? onBeginRun;
   final void Function()? onEndRun;
+  final DateTime Function() clock;
+  final Duration switchCheckDelay;
 
   final Map<String, Timer> _idleTimers = {};
   final Set<String> _recentActiveConversationIds = {};
@@ -83,7 +91,7 @@ class DreamingScheduler {
     return run();
   }
 
-  /// 应用启动时将上次中断残留的 `running` 任务恢复为 `queued`，并按当前策略决定是否继续消化。
+  /// 应用启动时将上次中断残留的 `running` 任务恢复为 `queued`，并补查持久化到期的待整理会话。
   ///
   /// 仅在进程冷启动首次调用时重置遗留 `running` 任务，避免前后台恢复误重置进程内正在执行的任务。
   Future<void> recoverOnStartup() async {
@@ -98,15 +106,150 @@ class DreamingScheduler {
         await consolidation.cancelPendingJobs(reason: '自动记忆整理已关闭');
         return;
       }
-      unawaited(_drainSafe());
+      await checkDueConversations();
     } catch (error) {
       AppLogger.warning('启动恢复自动记忆整理队列失败 (${error.runtimeType})');
     }
   }
 
-  /// 主对话回合结束后通知调度器：先过滤临时会话，再按消息阈值即刻入队或刷新该会话独立空闲计时器。
-  Future<void> notifyTurnCompleted(String conversationId) async {
+  /// 扫描持久化的待整理水位与到期时间：已到期会话立即检查入队并排水，未到期会话恢复剩余时长计时器。
+  Future<void> checkDueConversations({DateTime? now}) async {
     if (_disposed) return;
+    final current = now ?? clock();
+    try {
+      final global = await personalization.load();
+      if (!_isBackgroundConsolidationEnabled(global)) {
+        _cancelAllIdleTimers();
+        return;
+      }
+      final pending = await consolidation.listPendingCheckpoints();
+      var anyEnqueued = false;
+      for (final cp in pending) {
+        final dueAt = cp.dueAt;
+        if (dueAt == null) continue;
+        if (cp.isInRetryCooldown(current)) {
+          _scheduleIdleCheck(
+            cp.conversationId,
+            cp.nextRetryAt!.difference(current),
+          );
+          continue;
+        }
+        if (!dueAt.isAfter(current)) {
+          final job = await consolidator.enqueueConversationIfEligible(
+            cp.conversationId,
+            ignoreThreshold: true,
+            respectBackoff: true,
+            now: current,
+          );
+          if (job != null) {
+            _cancelIdleTimer(cp.conversationId);
+            anyEnqueued = true;
+          }
+        } else {
+          _scheduleIdleCheck(cp.conversationId, dueAt.difference(current));
+        }
+      }
+      final queued = await consolidation.listQueuedJobs(limit: 1);
+      if (anyEnqueued || queued.isNotEmpty) {
+        unawaited(_drainSafe());
+      }
+    } catch (error) {
+      AppLogger.warning('补查到期记忆整理任务失败 (${error.runtimeType})');
+    }
+  }
+
+  /// 新建或切换会话时的纯本地调度事件（切换页面本身绝不直接触发模型调用）。
+  ///
+  /// - 离开 [fromConversationId] 时若存在未整理增量，缩短持久化到期时间为延迟窗口等待聚合检查；
+  /// - 切回 [toConversationId] 时若仍有待整理增量，重置为空闲阈值避免打断继续对话。
+  Future<void> notifyConversationSwitched({
+    String? fromConversationId,
+    String? toConversationId,
+    DateTime? now,
+  }) async {
+    if (_disposed) return;
+    if (fromConversationId == toConversationId) return;
+    final current = now ?? clock();
+    try {
+      final global = await personalization.load();
+      if (!_isBackgroundConsolidationEnabled(global)) return;
+
+      if (fromConversationId != null && fromConversationId.isNotEmpty) {
+        final pending = await consolidator.inspectPendingIncremental(
+          fromConversationId,
+        );
+        if (pending.hasIncremental) {
+          final idleDuration = Duration(minutes: global.dreaming.idleMinutes);
+          final delay = switchCheckDelay < idleDuration
+              ? switchCheckDelay
+              : idleDuration;
+          final targetDue = current.add(delay);
+          await consolidation.rescheduleDueAt(
+            fromConversationId,
+            dueAt: targetDue,
+            onlyIfEarlier: true,
+            pendingLastMessageId: pending.latestMessageId,
+            now: current,
+          );
+          _rememberActiveConversation(fromConversationId);
+          _scheduleIdleCheck(fromConversationId, delay);
+        }
+      }
+
+      if (toConversationId != null && toConversationId.isNotEmpty) {
+        final existing = await consolidation.getScheduleState(toConversationId);
+        if (existing != null &&
+            existing.hasPendingWork &&
+            !existing.isInRetryCooldown(current)) {
+          final idleDelay = Duration(minutes: global.dreaming.idleMinutes);
+          await consolidation.rescheduleDueAt(
+            toConversationId,
+            dueAt: current.add(idleDelay),
+            onlyIfEarlier: false,
+            now: current,
+          );
+          _scheduleIdleCheck(toConversationId, idleDelay);
+        }
+      }
+    } catch (error) {
+      AppLogger.warning('处理会话切换整理调度失败 (${error.runtimeType})');
+    }
+  }
+
+  /// 主动压缩长对话完成后检查尚未处理的增量（复用刚落库的压缩摘要，避免重复付费）。
+  Future<void> notifyCompactionCompleted(
+    String conversationId, {
+    DateTime? now,
+  }) async {
+    if (_disposed) return;
+    final current = now ?? clock();
+    try {
+      final thread = await conversations.getThread(conversationId);
+      if (thread == null || thread.conversation.isTemporary) return;
+      final global = await personalization.load();
+      if (!_isBackgroundConsolidationEnabled(global)) return;
+      final job = await consolidator.enqueueConversationIfEligible(
+        conversationId,
+        ignoreThreshold: true,
+        respectBackoff: true,
+        now: current,
+      );
+      if (job != null) {
+        _cancelIdleTimer(conversationId);
+        unawaited(_drainSafe());
+      }
+    } catch (error) {
+      AppLogger.warning('长对话压缩后触发记忆整理失败 (${error.runtimeType})');
+    }
+  }
+
+  /// 主对话回合结束后通知调度器：先过滤临时会话，再按消息阈值即刻入队或持久化并刷新空闲计时器。
+  Future<void> notifyTurnCompleted(
+    String conversationId, {
+    DateTime? now,
+  }) async {
+    if (_disposed) return;
+    final current = now ?? clock();
     try {
       final thread = await conversations.getThread(conversationId);
       if (thread == null || thread.conversation.isTemporary) {
@@ -123,22 +266,36 @@ class DreamingScheduler {
       final job = await consolidator.enqueueConversationIfEligible(
         conversationId,
         ignoreThreshold: false,
+        respectBackoff: true,
+        now: current,
       );
       if (job != null) {
         _cancelIdleTimer(conversationId);
         unawaited(_drainSafe());
         return;
       }
-      _scheduleIdleCheck(
+      final pending = await consolidator.inspectPendingIncremental(
         conversationId,
-        Duration(minutes: global.dreaming.idleMinutes),
       );
+      if (!pending.hasIncremental) {
+        _cancelIdleTimer(conversationId);
+        return;
+      }
+      final idleDelay = Duration(minutes: global.dreaming.idleMinutes);
+      await consolidation.rescheduleDueAt(
+        conversationId,
+        dueAt: current.add(idleDelay),
+        onlyIfEarlier: false,
+        pendingLastMessageId: pending.latestMessageId,
+        now: current,
+      );
+      _scheduleIdleCheck(conversationId, idleDelay);
     } catch (error) {
       AppLogger.warning('评估自动记忆整理触发失败 (${error.runtimeType})');
     }
   }
 
-  /// 响应应用前后台生命周期切换（Android 优先在重新打开或进入空闲时执行，不启常驻服务）。
+  /// 响应应用前后台生命周期切换（Android 优先在重新打开或进入空闲时补查，不启常驻服务）。
   Future<void> onAppLifecycleChanged(AppLifecycleState state) async {
     if (_disposed) return;
     if (state == AppLifecycleState.resumed) {
@@ -152,7 +309,7 @@ class DreamingScheduler {
         await consolidation.cancelPendingJobs(reason: '自动记忆整理已关闭');
         return;
       }
-      unawaited(_drainSafe());
+      await checkDueConversations();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       final candidates = _recentActiveConversationIds.toList(growable: false);
@@ -160,10 +317,13 @@ class DreamingScheduler {
       final global = await personalization.load();
       if (!_isBackgroundConsolidationEnabled(global)) return;
       var anyEnqueued = false;
+      final current = clock();
       for (final convId in candidates) {
         final job = await consolidator.enqueueConversationIfEligible(
           convId,
           ignoreThreshold: false,
+          respectBackoff: true,
+          now: current,
         );
         if (job != null) {
           _cancelIdleTimer(convId);
@@ -237,24 +397,104 @@ class DreamingScheduler {
             );
           }
 
+          final current = clock();
           if (conversationId != null) {
             final job = await consolidator.enqueueConversationIfEligible(
               conversationId,
               ignoreThreshold: true,
+              respectBackoff: false,
+              clearFailureCooldown: true,
+              now: current,
             );
             if (job != null) _cancelIdleTimer(conversationId);
           } else {
+            final candidateIds = <String>{};
+            final failedIds = await consolidation
+                .listFailedRetryableConversationIds(limit: 10);
+            candidateIds.addAll(failedIds);
+            final dueCheckpoints = await consolidation.listPendingCheckpoints(
+              limit: 10,
+            );
+            for (final cp in dueCheckpoints) {
+              candidateIds.add(cp.conversationId);
+            }
             final recent = await conversations.watchConversations().first;
             for (final conv in recent.take(5)) {
-              if (conv.isTemporary) continue;
+              if (!conv.isTemporary) candidateIds.add(conv.id);
+            }
+            for (final convId in candidateIds) {
               final job = await consolidator.enqueueConversationIfEligible(
-                conv.id,
+                convId,
                 ignoreThreshold: true,
+                respectBackoff: false,
+                clearFailureCooldown: true,
+                now: current,
               );
-              if (job != null) _cancelIdleTimer(conv.id);
+              if (job != null) _cancelIdleTimer(convId);
             }
           }
-          return await consolidator.drainQueue(maxJobs: 5);
+          return await consolidator.drainQueue(maxJobs: 8);
+        } finally {
+          onEndRun?.call();
+        }
+      });
+    } finally {
+      _manualPending--;
+    }
+  }
+
+  /// 手动恢复指定失败/冷却中的会话并按序消化完其全部积压增量。
+  Future<ConsolidationRunSummary> retryFailedConversation(
+    String conversationId,
+  ) async {
+    if (_disposed) {
+      return const ConsolidationRunSummary(
+        processedJobs: 0,
+        committedOps: 0,
+        awaitingApprovalOps: 0,
+        skippedOrFailedJobs: 0,
+        message: '记忆整理调度器已停止',
+      );
+    }
+    _manualPending++;
+    try {
+      return await _runExclusive(() async {
+        if (_disposed) {
+          return const ConsolidationRunSummary(
+            processedJobs: 0,
+            committedOps: 0,
+            awaitingApprovalOps: 0,
+            skippedOrFailedJobs: 0,
+            message: '记忆整理调度器已停止',
+          );
+        }
+        onBeginRun?.call();
+        try {
+          final global = await personalization.load();
+          if (!global.personalizationEnabled || !global.memoryEnabled) {
+            return const ConsolidationRunSummary(
+              processedJobs: 0,
+              committedOps: 0,
+              awaitingApprovalOps: 0,
+              skippedOrFailedJobs: 0,
+              message: '先开启个性化与长期记忆开关',
+            );
+          }
+          if (global.memoryWriteDisabled ||
+              global.dreaming.updateMode == MemoryUpdateMode.explicitOnly) {
+            return const ConsolidationRunSummary(
+              processedJobs: 0,
+              committedOps: 0,
+              awaitingApprovalOps: 0,
+              skippedOrFailedJobs: 0,
+              message: '当前已关闭自动记忆整理',
+            );
+          }
+          _cancelIdleTimer(conversationId);
+          return await consolidator.retryFailedConversation(
+            conversationId,
+            now: clock(),
+          );
         } finally {
           onEndRun?.call();
         }
@@ -303,6 +543,7 @@ class DreamingScheduler {
           conversationId,
           ignoreThreshold: true,
           respectBackoff: true,
+          now: clock(),
         );
         if (job != null) {
           await _drainSafe();
@@ -330,7 +571,7 @@ class DreamingScheduler {
           while (!_disposed && passes < maxPasses) {
             _drainRequested = false;
             passes++;
-            final summary = await consolidator.drainQueue(maxJobs: 3);
+            final summary = await consolidator.drainQueue(maxJobs: 6);
             if (_disposed) break;
             if (_manualPending > 0) {
               // 让等待中的手动触发尽快获得锁，剩余任务在之后继续消费。
@@ -380,6 +621,7 @@ Future<MemoryConsolidator> memoryConsolidator(
   consolidation: await ref.watch(memoryConsolidationRepositoryProvider.future),
   requests: await ref.watch(modelRequestRepositoryProvider.future),
   runs: await ref.watch(agentRunRepositoryProvider.future),
+  contextSummaries: await ref.watch(agentContextRepositoryProvider.future),
   profiles: await ref.watch(providerProfileRepositoryProvider.future),
   keys: ref.watch(secureKeyStorageProvider),
   credentials: ref.watch(providerCredentialResolverProvider),

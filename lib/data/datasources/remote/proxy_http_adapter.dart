@@ -12,9 +12,15 @@ import '../../models/provider_gateway.dart';
 final class PhaseRustHttpClientAdapter implements HttpClientAdapter {
   PhaseRustHttpClientAdapter({
     this.proxy = const ResolvedProxyConfig.system(),
-    this.defaultConnectTimeout = const Duration(seconds: 12),
-    this.defaultFirstByteTimeout = const Duration(seconds: 60),
-    this.defaultChunkIdleTimeout = const Duration(seconds: 120),
+    this.defaultConnectTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+    ),
+    this.defaultFirstByteTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+    ),
+    this.defaultChunkIdleTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+    ),
   });
 
   final ResolvedProxyConfig proxy;
@@ -54,6 +60,13 @@ final class PhaseRustHttpClientAdapter implements HttpClientAdapter {
       }
     });
 
+    final effectiveFirstByte =
+        options.receiveTimeout ?? defaultFirstByteTimeout;
+    final effectiveChunkIdle =
+        options.receiveTimeout != null &&
+            options.receiveTimeout != defaultFirstByteTimeout
+        ? options.receiveTimeout!
+        : defaultChunkIdleTimeout;
     try {
       final resp = await PhaseNetClient.sendRequest(
         method: options.method,
@@ -62,8 +75,8 @@ final class PhaseRustHttpClientAdapter implements HttpClientAdapter {
         body: bodyBytes.takeBytes(),
         proxy: proxy,
         connectTimeout: options.connectTimeout ?? defaultConnectTimeout,
-        firstByteTimeout: options.receiveTimeout ?? defaultFirstByteTimeout,
-        chunkIdleTimeout: options.receiveTimeout ?? defaultChunkIdleTimeout,
+        firstByteTimeout: effectiveFirstByte,
+        chunkIdleTimeout: effectiveChunkIdle,
         cancelFuture: cancelFuture,
       );
       return ResponseBody.fromBytes(
@@ -103,10 +116,20 @@ final class PhaseRustHttpClientAdapter implements HttpClientAdapter {
 /// Constructs a Rust-backed [HttpClientAdapter] sharing the process-wide HTTP/2 hedged pool.
 HttpClientAdapter createProxyHttpAdapter({
   ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
-  Duration connectionTimeout = const Duration(seconds: 12),
+  Duration connectionTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+  ),
+  Duration firstByteTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+  ),
+  Duration chunkIdleTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+  ),
 }) {
   return PhaseRustHttpClientAdapter(
     proxy: proxy,
     defaultConnectTimeout: connectionTimeout,
+    defaultFirstByteTimeout: firstByteTimeout,
+    defaultChunkIdleTimeout: chunkIdleTimeout,
   );
 }

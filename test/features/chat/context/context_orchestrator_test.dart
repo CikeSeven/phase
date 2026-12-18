@@ -33,6 +33,7 @@ import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/project_repository.dart';
+import 'package:phase/features/memory/memory_retrieval_service.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/chat_model_selection.dart';
 import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
@@ -1792,4 +1793,176 @@ void main() {
       }
     },
   );
+
+  test('个人摘要失效后本地增量回退保持偏好不缺席、三层按来源 ID 仅出现一次，更正遗忘撤权后旧值立即消失', () async {
+    final now = DateTime(2026, 12, 18, 12, 0);
+    final pref = await memories.add(
+      content: '平时回答简短，架构评审时讲详细些',
+      topic: '回复风格',
+      category: MemoryCategory.preference,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    final projectPref = await memories.add(
+      content: '在 Phase 项目中优先保持 Riverpod 3 注解写法',
+      scopeType: MemoryScopeType.project,
+      ownerId: 'proj-phase',
+      topic: '工程规范',
+      category: MemoryCategory.project,
+      sourceType: MemorySourceType.userExplicit,
+    );
+
+    // 先落库一份结构化全局摘要，再新增一条无关记忆使其 valid=false。
+    final savedBefore = await memories.saveSummary(
+      scopeType: MemoryScopeType.global,
+      content: '- [回复风格·架构评审] 平时回答简短，架构评审时讲详细些',
+      sourceEntries: [pref],
+      structuredItems: [
+        MemorySummaryItem(
+          id: 'ai-style-item',
+          topic: '回复风格',
+          condition: '架构评审',
+          text: '平时回答简短，架构评审时讲详细些',
+          sourceEntryIds: [pref.id],
+          sourceRevisions: {pref.id: pref.revision},
+        ),
+      ],
+      sourceModel: 'consolidation-model',
+    );
+    expect(savedBefore.valid, isTrue);
+
+    final unrelated = await memories.add(
+      content: '上周五买了新的咖啡豆，味道偏酸',
+      topic: '日常记录',
+      category: MemoryCategory.experience,
+      sourceType: MemorySourceType.userExplicit,
+    );
+    // 写入无关记忆使数据库中的摘要失效，且不开启后台整理也不手动重建。
+    final storedAfterWrite = await memories.getStoredSummary(
+      scopeType: MemoryScopeType.global,
+    );
+    expect(storedAfterWrite, isNotNull);
+    expect(storedAfterWrite!.valid, isFalse);
+
+    final globalOffDreaming = GlobalPersonalizationSettings(
+      dreaming: const DreamingConfig(updateMode: MemoryUpdateMode.explicitOnly),
+    );
+    final policy = resolveEffectiveContextPolicy(
+      global: globalOffDreaming,
+      assistantPolicy: const AssistantContextPolicy(),
+      hasProject: false,
+    );
+    final orchestrator = ContextOrchestrator(
+      sources: [
+        UserProfileAndSummarySource(memories),
+        LongTermMemorySource(memories),
+      ],
+    );
+
+    // 新开对话说「帮我审一下这个方案」：无需重建，偏好仍通过本地增量回退注入，且三层间仅出现一次。
+    final snap = await orchestrator.assemble(
+      conversationId: 'c-review-new',
+      policy: policy,
+      globalSettings: globalOffDreaming,
+      currentInput: '帮我审一下这个架构评审方案',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 100000,
+      executionIntent: RetrievalExecutionIntent.preview,
+      now: now,
+    );
+    expect(snap.dynamicMessage, isNotNull);
+    final text = (snap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(text, contains('架构评审时讲详细些'));
+    expect(
+      '架构评审时讲详细些'.allMatches(text).length,
+      1,
+      reason: '同一条偏好跨核心信息、摘要与详细记忆只应注入一次',
+    );
+    // 项目偏好绝不提升到无项目的全局摘要中。
+    expect(text, isNot(contains(projectPref.content)));
+
+    // 预览与装配不得写库修改已保存摘要状态。
+    final storedAfterPreview = await memories.getStoredSummary(
+      scopeType: MemoryScopeType.global,
+    );
+    expect(storedAfterPreview!.valid, isFalse);
+    expect(storedAfterPreview.version, savedBefore.version);
+
+    // 调试轨迹清楚标明摘要为本地增量回退，且记录来源 ID 与跨层去重胜出者。
+    final summaryTrace = snap.diagnostics.traces.firstWhere(
+      (t) => t.candidateId == 'summary:global:global',
+    );
+    expect(summaryTrace.selected, isTrue);
+    expect(summaryTrace.metadata['summaryOrigin'], 'localIncrementalFallback');
+    expect(summaryTrace.metadata['summarySourceLabel'], '本地增量回退');
+    expect(summaryTrace.metadata['reusedItemCount'], 1);
+    expect(summaryTrace.metadata['patchedItemCount'], 0);
+    expect(summaryTrace.metadata['sourceEntryIds'], [pref.id]);
+    expect(text, isNot(contains(unrelated.content)));
+
+    final dedupMemoryTrace = snap.diagnostics.traces
+        .where(
+          (t) =>
+              t.candidateId == 'memory:${pref.id}' &&
+              t.status == ContextTraceStatus.deduplicated,
+        )
+        .firstOrNull;
+    if (dedupMemoryTrace != null) {
+      expect(dedupMemoryTrace.winnerId, 'summary:global:global');
+    }
+
+    // 更正偏好后旧值立即消失、新值生效。
+    await memories.update(
+      pref.id,
+      content: '平时保持简短，架构评审时只给核心风险清单',
+      actor: 'user',
+    );
+    final updatedSnap = await orchestrator.assemble(
+      conversationId: 'c-review-updated',
+      policy: policy,
+      globalSettings: globalOffDreaming,
+      currentInput: '帮我审一下这个方案',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 100000,
+      now: now,
+    );
+    final updatedText =
+        (updatedSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(updatedText, contains('架构评审时只给核心风险清单'));
+    expect(updatedText, isNot(contains('架构评审时讲详细些')));
+
+    // 删除/遗忘后旧值彻底消失。
+    await memories.delete(pref.id, actor: 'user');
+    final deletedSnap = await orchestrator.assemble(
+      conversationId: 'c-review-deleted',
+      policy: policy,
+      globalSettings: globalOffDreaming,
+      currentInput: '帮我审一下这个方案',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 100000,
+      now: now,
+    );
+    final deletedText = deletedSnap.dynamicMessage == null
+        ? ''
+        : (deletedSnap.dynamicMessage!.parts.single as ResolvedText).text;
+    expect(deletedText, isNot(contains('核心风险清单')));
+
+    // 关闭主动注入开关时，绝不走本地回退绕过限制。
+    final noProactiveGlobal = globalOffDreaming.copyWith(
+      proactiveInjectionEnabled: false,
+    );
+    final noProactivePolicy = resolveEffectiveContextPolicy(
+      global: noProactiveGlobal,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final noProactiveSnap = await orchestrator.assemble(
+      conversationId: 'c-no-proactive',
+      policy: noProactivePolicy,
+      globalSettings: noProactiveGlobal,
+      currentInput: '帮我审一下这个方案',
+      effectiveInputWindow: 128000,
+      availableRemainingTokens: 100000,
+      now: now,
+    );
+    expect(noProactiveSnap.dynamicMessage, isNull);
+  });
 }

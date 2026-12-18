@@ -17266,6 +17266,94 @@ class $MemoryConsolidationCheckpointsTable
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _pendingLastMessageIdMeta =
+      const VerificationMeta('pendingLastMessageId');
+  @override
+  late final GeneratedColumn<String> pendingLastMessageId =
+      GeneratedColumn<String>(
+        'pending_last_message_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _pendingMessageCountMeta =
+      const VerificationMeta('pendingMessageCount');
+  @override
+  late final GeneratedColumn<int> pendingMessageCount = GeneratedColumn<int>(
+    'pending_message_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _dueAtMeta = const VerificationMeta('dueAt');
+  @override
+  late final GeneratedColumn<DateTime> dueAt = GeneratedColumn<DateTime>(
+    'due_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastActivityAtMeta = const VerificationMeta(
+    'lastActivityAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastActivityAt =
+      GeneratedColumn<DateTime>(
+        'last_activity_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _failedBatchHashMeta = const VerificationMeta(
+    'failedBatchHash',
+  );
+  @override
+  late final GeneratedColumn<String> failedBatchHash = GeneratedColumn<String>(
+    'failed_batch_hash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _consecutiveFailuresMeta =
+      const VerificationMeta('consecutiveFailures');
+  @override
+  late final GeneratedColumn<int> consecutiveFailures = GeneratedColumn<int>(
+    'consecutive_failures',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _nextRetryAtMeta = const VerificationMeta(
+    'nextRetryAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> nextRetryAt = GeneratedColumn<DateTime>(
+    'next_retry_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastFailureReasonMeta = const VerificationMeta(
+    'lastFailureReason',
+  );
+  @override
+  late final GeneratedColumn<String> lastFailureReason =
+      GeneratedColumn<String>(
+        'last_failure_reason',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
   );
@@ -17284,6 +17372,14 @@ class $MemoryConsolidationCheckpointsTable
     lastMessageAt,
     messageCount,
     versionHash,
+    pendingLastMessageId,
+    pendingMessageCount,
+    dueAt,
+    lastActivityAt,
+    failedBatchHash,
+    consecutiveFailures,
+    nextRetryAt,
+    lastFailureReason,
     updatedAt,
   ];
   @override
@@ -17345,6 +17441,75 @@ class $MemoryConsolidationCheckpointsTable
         ),
       );
     }
+    if (data.containsKey('pending_last_message_id')) {
+      context.handle(
+        _pendingLastMessageIdMeta,
+        pendingLastMessageId.isAcceptableOrUnknown(
+          data['pending_last_message_id']!,
+          _pendingLastMessageIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('pending_message_count')) {
+      context.handle(
+        _pendingMessageCountMeta,
+        pendingMessageCount.isAcceptableOrUnknown(
+          data['pending_message_count']!,
+          _pendingMessageCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('due_at')) {
+      context.handle(
+        _dueAtMeta,
+        dueAt.isAcceptableOrUnknown(data['due_at']!, _dueAtMeta),
+      );
+    }
+    if (data.containsKey('last_activity_at')) {
+      context.handle(
+        _lastActivityAtMeta,
+        lastActivityAt.isAcceptableOrUnknown(
+          data['last_activity_at']!,
+          _lastActivityAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('failed_batch_hash')) {
+      context.handle(
+        _failedBatchHashMeta,
+        failedBatchHash.isAcceptableOrUnknown(
+          data['failed_batch_hash']!,
+          _failedBatchHashMeta,
+        ),
+      );
+    }
+    if (data.containsKey('consecutive_failures')) {
+      context.handle(
+        _consecutiveFailuresMeta,
+        consecutiveFailures.isAcceptableOrUnknown(
+          data['consecutive_failures']!,
+          _consecutiveFailuresMeta,
+        ),
+      );
+    }
+    if (data.containsKey('next_retry_at')) {
+      context.handle(
+        _nextRetryAtMeta,
+        nextRetryAt.isAcceptableOrUnknown(
+          data['next_retry_at']!,
+          _nextRetryAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_failure_reason')) {
+      context.handle(
+        _lastFailureReasonMeta,
+        lastFailureReason.isAcceptableOrUnknown(
+          data['last_failure_reason']!,
+          _lastFailureReasonMeta,
+        ),
+      );
+    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -17385,6 +17550,38 @@ class $MemoryConsolidationCheckpointsTable
         DriftSqlType.string,
         data['${effectivePrefix}version_hash'],
       )!,
+      pendingLastMessageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pending_last_message_id'],
+      ),
+      pendingMessageCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}pending_message_count'],
+      )!,
+      dueAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}due_at'],
+      ),
+      lastActivityAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_activity_at'],
+      ),
+      failedBatchHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}failed_batch_hash'],
+      ),
+      consecutiveFailures: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}consecutive_failures'],
+      )!,
+      nextRetryAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}next_retry_at'],
+      ),
+      lastFailureReason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_failure_reason'],
+      ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated_at'],
@@ -17405,6 +17602,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
   final DateTime? lastMessageAt;
   final int messageCount;
   final String versionHash;
+  final String? pendingLastMessageId;
+  final int pendingMessageCount;
+  final DateTime? dueAt;
+  final DateTime? lastActivityAt;
+  final String? failedBatchHash;
+  final int consecutiveFailures;
+  final DateTime? nextRetryAt;
+  final String? lastFailureReason;
   final DateTime updatedAt;
   const MemoryConsolidationCheckpointRow({
     required this.conversationId,
@@ -17412,6 +17617,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
     this.lastMessageAt,
     required this.messageCount,
     required this.versionHash,
+    this.pendingLastMessageId,
+    required this.pendingMessageCount,
+    this.dueAt,
+    this.lastActivityAt,
+    this.failedBatchHash,
+    required this.consecutiveFailures,
+    this.nextRetryAt,
+    this.lastFailureReason,
     required this.updatedAt,
   });
   @override
@@ -17426,6 +17639,26 @@ class MemoryConsolidationCheckpointRow extends DataClass
     }
     map['message_count'] = Variable<int>(messageCount);
     map['version_hash'] = Variable<String>(versionHash);
+    if (!nullToAbsent || pendingLastMessageId != null) {
+      map['pending_last_message_id'] = Variable<String>(pendingLastMessageId);
+    }
+    map['pending_message_count'] = Variable<int>(pendingMessageCount);
+    if (!nullToAbsent || dueAt != null) {
+      map['due_at'] = Variable<DateTime>(dueAt);
+    }
+    if (!nullToAbsent || lastActivityAt != null) {
+      map['last_activity_at'] = Variable<DateTime>(lastActivityAt);
+    }
+    if (!nullToAbsent || failedBatchHash != null) {
+      map['failed_batch_hash'] = Variable<String>(failedBatchHash);
+    }
+    map['consecutive_failures'] = Variable<int>(consecutiveFailures);
+    if (!nullToAbsent || nextRetryAt != null) {
+      map['next_retry_at'] = Variable<DateTime>(nextRetryAt);
+    }
+    if (!nullToAbsent || lastFailureReason != null) {
+      map['last_failure_reason'] = Variable<String>(lastFailureReason);
+    }
     map['updated_at'] = Variable<DateTime>(updatedAt);
     return map;
   }
@@ -17441,6 +17674,26 @@ class MemoryConsolidationCheckpointRow extends DataClass
           : Value(lastMessageAt),
       messageCount: Value(messageCount),
       versionHash: Value(versionHash),
+      pendingLastMessageId: pendingLastMessageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pendingLastMessageId),
+      pendingMessageCount: Value(pendingMessageCount),
+      dueAt: dueAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(dueAt),
+      lastActivityAt: lastActivityAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastActivityAt),
+      failedBatchHash: failedBatchHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(failedBatchHash),
+      consecutiveFailures: Value(consecutiveFailures),
+      nextRetryAt: nextRetryAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextRetryAt),
+      lastFailureReason: lastFailureReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastFailureReason),
       updatedAt: Value(updatedAt),
     );
   }
@@ -17456,6 +17709,22 @@ class MemoryConsolidationCheckpointRow extends DataClass
       lastMessageAt: serializer.fromJson<DateTime?>(json['lastMessageAt']),
       messageCount: serializer.fromJson<int>(json['messageCount']),
       versionHash: serializer.fromJson<String>(json['versionHash']),
+      pendingLastMessageId: serializer.fromJson<String?>(
+        json['pendingLastMessageId'],
+      ),
+      pendingMessageCount: serializer.fromJson<int>(
+        json['pendingMessageCount'],
+      ),
+      dueAt: serializer.fromJson<DateTime?>(json['dueAt']),
+      lastActivityAt: serializer.fromJson<DateTime?>(json['lastActivityAt']),
+      failedBatchHash: serializer.fromJson<String?>(json['failedBatchHash']),
+      consecutiveFailures: serializer.fromJson<int>(
+        json['consecutiveFailures'],
+      ),
+      nextRetryAt: serializer.fromJson<DateTime?>(json['nextRetryAt']),
+      lastFailureReason: serializer.fromJson<String?>(
+        json['lastFailureReason'],
+      ),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
   }
@@ -17468,6 +17737,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
       'lastMessageAt': serializer.toJson<DateTime?>(lastMessageAt),
       'messageCount': serializer.toJson<int>(messageCount),
       'versionHash': serializer.toJson<String>(versionHash),
+      'pendingLastMessageId': serializer.toJson<String?>(pendingLastMessageId),
+      'pendingMessageCount': serializer.toJson<int>(pendingMessageCount),
+      'dueAt': serializer.toJson<DateTime?>(dueAt),
+      'lastActivityAt': serializer.toJson<DateTime?>(lastActivityAt),
+      'failedBatchHash': serializer.toJson<String?>(failedBatchHash),
+      'consecutiveFailures': serializer.toJson<int>(consecutiveFailures),
+      'nextRetryAt': serializer.toJson<DateTime?>(nextRetryAt),
+      'lastFailureReason': serializer.toJson<String?>(lastFailureReason),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
   }
@@ -17478,6 +17755,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
     Value<DateTime?> lastMessageAt = const Value.absent(),
     int? messageCount,
     String? versionHash,
+    Value<String?> pendingLastMessageId = const Value.absent(),
+    int? pendingMessageCount,
+    Value<DateTime?> dueAt = const Value.absent(),
+    Value<DateTime?> lastActivityAt = const Value.absent(),
+    Value<String?> failedBatchHash = const Value.absent(),
+    int? consecutiveFailures,
+    Value<DateTime?> nextRetryAt = const Value.absent(),
+    Value<String?> lastFailureReason = const Value.absent(),
     DateTime? updatedAt,
   }) => MemoryConsolidationCheckpointRow(
     conversationId: conversationId ?? this.conversationId,
@@ -17489,6 +17774,22 @@ class MemoryConsolidationCheckpointRow extends DataClass
         : this.lastMessageAt,
     messageCount: messageCount ?? this.messageCount,
     versionHash: versionHash ?? this.versionHash,
+    pendingLastMessageId: pendingLastMessageId.present
+        ? pendingLastMessageId.value
+        : this.pendingLastMessageId,
+    pendingMessageCount: pendingMessageCount ?? this.pendingMessageCount,
+    dueAt: dueAt.present ? dueAt.value : this.dueAt,
+    lastActivityAt: lastActivityAt.present
+        ? lastActivityAt.value
+        : this.lastActivityAt,
+    failedBatchHash: failedBatchHash.present
+        ? failedBatchHash.value
+        : this.failedBatchHash,
+    consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
+    nextRetryAt: nextRetryAt.present ? nextRetryAt.value : this.nextRetryAt,
+    lastFailureReason: lastFailureReason.present
+        ? lastFailureReason.value
+        : this.lastFailureReason,
     updatedAt: updatedAt ?? this.updatedAt,
   );
   MemoryConsolidationCheckpointRow copyWithCompanion(
@@ -17510,6 +17811,28 @@ class MemoryConsolidationCheckpointRow extends DataClass
       versionHash: data.versionHash.present
           ? data.versionHash.value
           : this.versionHash,
+      pendingLastMessageId: data.pendingLastMessageId.present
+          ? data.pendingLastMessageId.value
+          : this.pendingLastMessageId,
+      pendingMessageCount: data.pendingMessageCount.present
+          ? data.pendingMessageCount.value
+          : this.pendingMessageCount,
+      dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
+      lastActivityAt: data.lastActivityAt.present
+          ? data.lastActivityAt.value
+          : this.lastActivityAt,
+      failedBatchHash: data.failedBatchHash.present
+          ? data.failedBatchHash.value
+          : this.failedBatchHash,
+      consecutiveFailures: data.consecutiveFailures.present
+          ? data.consecutiveFailures.value
+          : this.consecutiveFailures,
+      nextRetryAt: data.nextRetryAt.present
+          ? data.nextRetryAt.value
+          : this.nextRetryAt,
+      lastFailureReason: data.lastFailureReason.present
+          ? data.lastFailureReason.value
+          : this.lastFailureReason,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
@@ -17522,6 +17845,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
           ..write('lastMessageAt: $lastMessageAt, ')
           ..write('messageCount: $messageCount, ')
           ..write('versionHash: $versionHash, ')
+          ..write('pendingLastMessageId: $pendingLastMessageId, ')
+          ..write('pendingMessageCount: $pendingMessageCount, ')
+          ..write('dueAt: $dueAt, ')
+          ..write('lastActivityAt: $lastActivityAt, ')
+          ..write('failedBatchHash: $failedBatchHash, ')
+          ..write('consecutiveFailures: $consecutiveFailures, ')
+          ..write('nextRetryAt: $nextRetryAt, ')
+          ..write('lastFailureReason: $lastFailureReason, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
@@ -17534,6 +17865,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
     lastMessageAt,
     messageCount,
     versionHash,
+    pendingLastMessageId,
+    pendingMessageCount,
+    dueAt,
+    lastActivityAt,
+    failedBatchHash,
+    consecutiveFailures,
+    nextRetryAt,
+    lastFailureReason,
     updatedAt,
   );
   @override
@@ -17545,6 +17884,14 @@ class MemoryConsolidationCheckpointRow extends DataClass
           other.lastMessageAt == this.lastMessageAt &&
           other.messageCount == this.messageCount &&
           other.versionHash == this.versionHash &&
+          other.pendingLastMessageId == this.pendingLastMessageId &&
+          other.pendingMessageCount == this.pendingMessageCount &&
+          other.dueAt == this.dueAt &&
+          other.lastActivityAt == this.lastActivityAt &&
+          other.failedBatchHash == this.failedBatchHash &&
+          other.consecutiveFailures == this.consecutiveFailures &&
+          other.nextRetryAt == this.nextRetryAt &&
+          other.lastFailureReason == this.lastFailureReason &&
           other.updatedAt == this.updatedAt);
 }
 
@@ -17555,6 +17902,14 @@ class MemoryConsolidationCheckpointsCompanion
   final Value<DateTime?> lastMessageAt;
   final Value<int> messageCount;
   final Value<String> versionHash;
+  final Value<String?> pendingLastMessageId;
+  final Value<int> pendingMessageCount;
+  final Value<DateTime?> dueAt;
+  final Value<DateTime?> lastActivityAt;
+  final Value<String?> failedBatchHash;
+  final Value<int> consecutiveFailures;
+  final Value<DateTime?> nextRetryAt;
+  final Value<String?> lastFailureReason;
   final Value<DateTime> updatedAt;
   final Value<int> rowid;
   const MemoryConsolidationCheckpointsCompanion({
@@ -17563,6 +17918,14 @@ class MemoryConsolidationCheckpointsCompanion
     this.lastMessageAt = const Value.absent(),
     this.messageCount = const Value.absent(),
     this.versionHash = const Value.absent(),
+    this.pendingLastMessageId = const Value.absent(),
+    this.pendingMessageCount = const Value.absent(),
+    this.dueAt = const Value.absent(),
+    this.lastActivityAt = const Value.absent(),
+    this.failedBatchHash = const Value.absent(),
+    this.consecutiveFailures = const Value.absent(),
+    this.nextRetryAt = const Value.absent(),
+    this.lastFailureReason = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -17572,6 +17935,14 @@ class MemoryConsolidationCheckpointsCompanion
     this.lastMessageAt = const Value.absent(),
     this.messageCount = const Value.absent(),
     this.versionHash = const Value.absent(),
+    this.pendingLastMessageId = const Value.absent(),
+    this.pendingMessageCount = const Value.absent(),
+    this.dueAt = const Value.absent(),
+    this.lastActivityAt = const Value.absent(),
+    this.failedBatchHash = const Value.absent(),
+    this.consecutiveFailures = const Value.absent(),
+    this.nextRetryAt = const Value.absent(),
+    this.lastFailureReason = const Value.absent(),
     required DateTime updatedAt,
     this.rowid = const Value.absent(),
   }) : conversationId = Value(conversationId),
@@ -17582,6 +17953,14 @@ class MemoryConsolidationCheckpointsCompanion
     Expression<DateTime>? lastMessageAt,
     Expression<int>? messageCount,
     Expression<String>? versionHash,
+    Expression<String>? pendingLastMessageId,
+    Expression<int>? pendingMessageCount,
+    Expression<DateTime>? dueAt,
+    Expression<DateTime>? lastActivityAt,
+    Expression<String>? failedBatchHash,
+    Expression<int>? consecutiveFailures,
+    Expression<DateTime>? nextRetryAt,
+    Expression<String>? lastFailureReason,
     Expression<DateTime>? updatedAt,
     Expression<int>? rowid,
   }) {
@@ -17591,6 +17970,17 @@ class MemoryConsolidationCheckpointsCompanion
       if (lastMessageAt != null) 'last_message_at': lastMessageAt,
       if (messageCount != null) 'message_count': messageCount,
       if (versionHash != null) 'version_hash': versionHash,
+      if (pendingLastMessageId != null)
+        'pending_last_message_id': pendingLastMessageId,
+      if (pendingMessageCount != null)
+        'pending_message_count': pendingMessageCount,
+      if (dueAt != null) 'due_at': dueAt,
+      if (lastActivityAt != null) 'last_activity_at': lastActivityAt,
+      if (failedBatchHash != null) 'failed_batch_hash': failedBatchHash,
+      if (consecutiveFailures != null)
+        'consecutive_failures': consecutiveFailures,
+      if (nextRetryAt != null) 'next_retry_at': nextRetryAt,
+      if (lastFailureReason != null) 'last_failure_reason': lastFailureReason,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -17602,6 +17992,14 @@ class MemoryConsolidationCheckpointsCompanion
     Value<DateTime?>? lastMessageAt,
     Value<int>? messageCount,
     Value<String>? versionHash,
+    Value<String?>? pendingLastMessageId,
+    Value<int>? pendingMessageCount,
+    Value<DateTime?>? dueAt,
+    Value<DateTime?>? lastActivityAt,
+    Value<String?>? failedBatchHash,
+    Value<int>? consecutiveFailures,
+    Value<DateTime?>? nextRetryAt,
+    Value<String?>? lastFailureReason,
     Value<DateTime>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -17611,6 +18009,14 @@ class MemoryConsolidationCheckpointsCompanion
       lastMessageAt: lastMessageAt ?? this.lastMessageAt,
       messageCount: messageCount ?? this.messageCount,
       versionHash: versionHash ?? this.versionHash,
+      pendingLastMessageId: pendingLastMessageId ?? this.pendingLastMessageId,
+      pendingMessageCount: pendingMessageCount ?? this.pendingMessageCount,
+      dueAt: dueAt ?? this.dueAt,
+      lastActivityAt: lastActivityAt ?? this.lastActivityAt,
+      failedBatchHash: failedBatchHash ?? this.failedBatchHash,
+      consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
+      nextRetryAt: nextRetryAt ?? this.nextRetryAt,
+      lastFailureReason: lastFailureReason ?? this.lastFailureReason,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -17634,6 +18040,32 @@ class MemoryConsolidationCheckpointsCompanion
     if (versionHash.present) {
       map['version_hash'] = Variable<String>(versionHash.value);
     }
+    if (pendingLastMessageId.present) {
+      map['pending_last_message_id'] = Variable<String>(
+        pendingLastMessageId.value,
+      );
+    }
+    if (pendingMessageCount.present) {
+      map['pending_message_count'] = Variable<int>(pendingMessageCount.value);
+    }
+    if (dueAt.present) {
+      map['due_at'] = Variable<DateTime>(dueAt.value);
+    }
+    if (lastActivityAt.present) {
+      map['last_activity_at'] = Variable<DateTime>(lastActivityAt.value);
+    }
+    if (failedBatchHash.present) {
+      map['failed_batch_hash'] = Variable<String>(failedBatchHash.value);
+    }
+    if (consecutiveFailures.present) {
+      map['consecutive_failures'] = Variable<int>(consecutiveFailures.value);
+    }
+    if (nextRetryAt.present) {
+      map['next_retry_at'] = Variable<DateTime>(nextRetryAt.value);
+    }
+    if (lastFailureReason.present) {
+      map['last_failure_reason'] = Variable<String>(lastFailureReason.value);
+    }
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
@@ -17651,6 +18083,14 @@ class MemoryConsolidationCheckpointsCompanion
           ..write('lastMessageAt: $lastMessageAt, ')
           ..write('messageCount: $messageCount, ')
           ..write('versionHash: $versionHash, ')
+          ..write('pendingLastMessageId: $pendingLastMessageId, ')
+          ..write('pendingMessageCount: $pendingMessageCount, ')
+          ..write('dueAt: $dueAt, ')
+          ..write('lastActivityAt: $lastActivityAt, ')
+          ..write('failedBatchHash: $failedBatchHash, ')
+          ..write('consecutiveFailures: $consecutiveFailures, ')
+          ..write('nextRetryAt: $nextRetryAt, ')
+          ..write('lastFailureReason: $lastFailureReason, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -36632,6 +37072,14 @@ typedef $$MemoryConsolidationCheckpointsTableCreateCompanionBuilder =
       Value<DateTime?> lastMessageAt,
       Value<int> messageCount,
       Value<String> versionHash,
+      Value<String?> pendingLastMessageId,
+      Value<int> pendingMessageCount,
+      Value<DateTime?> dueAt,
+      Value<DateTime?> lastActivityAt,
+      Value<String?> failedBatchHash,
+      Value<int> consecutiveFailures,
+      Value<DateTime?> nextRetryAt,
+      Value<String?> lastFailureReason,
       required DateTime updatedAt,
       Value<int> rowid,
     });
@@ -36642,6 +37090,14 @@ typedef $$MemoryConsolidationCheckpointsTableUpdateCompanionBuilder =
       Value<DateTime?> lastMessageAt,
       Value<int> messageCount,
       Value<String> versionHash,
+      Value<String?> pendingLastMessageId,
+      Value<int> pendingMessageCount,
+      Value<DateTime?> dueAt,
+      Value<DateTime?> lastActivityAt,
+      Value<String?> failedBatchHash,
+      Value<int> consecutiveFailures,
+      Value<DateTime?> nextRetryAt,
+      Value<String?> lastFailureReason,
       Value<DateTime> updatedAt,
       Value<int> rowid,
     });
@@ -36708,6 +37164,46 @@ class $$MemoryConsolidationCheckpointsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get pendingLastMessageId => $composableBuilder(
+    column: $table.pendingLastMessageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pendingMessageCount => $composableBuilder(
+    column: $table.pendingMessageCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get dueAt => $composableBuilder(
+    column: $table.dueAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastActivityAt => $composableBuilder(
+    column: $table.lastActivityAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get failedBatchHash => $composableBuilder(
+    column: $table.failedBatchHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get consecutiveFailures => $composableBuilder(
+    column: $table.consecutiveFailures,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get nextRetryAt => $composableBuilder(
+    column: $table.nextRetryAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastFailureReason => $composableBuilder(
+    column: $table.lastFailureReason,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
@@ -36766,6 +37262,46 @@ class $$MemoryConsolidationCheckpointsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get pendingLastMessageId => $composableBuilder(
+    column: $table.pendingLastMessageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pendingMessageCount => $composableBuilder(
+    column: $table.pendingMessageCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get dueAt => $composableBuilder(
+    column: $table.dueAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastActivityAt => $composableBuilder(
+    column: $table.lastActivityAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get failedBatchHash => $composableBuilder(
+    column: $table.failedBatchHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get consecutiveFailures => $composableBuilder(
+    column: $table.consecutiveFailures,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get nextRetryAt => $composableBuilder(
+    column: $table.nextRetryAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastFailureReason => $composableBuilder(
+    column: $table.lastFailureReason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
@@ -36821,6 +37357,44 @@ class $$MemoryConsolidationCheckpointsTableAnnotationComposer
 
   GeneratedColumn<String> get versionHash => $composableBuilder(
     column: $table.versionHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get pendingLastMessageId => $composableBuilder(
+    column: $table.pendingLastMessageId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get pendingMessageCount => $composableBuilder(
+    column: $table.pendingMessageCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get dueAt =>
+      $composableBuilder(column: $table.dueAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastActivityAt => $composableBuilder(
+    column: $table.lastActivityAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get failedBatchHash => $composableBuilder(
+    column: $table.failedBatchHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get consecutiveFailures => $composableBuilder(
+    column: $table.consecutiveFailures,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get nextRetryAt => $composableBuilder(
+    column: $table.nextRetryAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastFailureReason => $composableBuilder(
+    column: $table.lastFailureReason,
     builder: (column) => column,
   );
 
@@ -36898,6 +37472,14 @@ class $$MemoryConsolidationCheckpointsTableTableManager
                 Value<DateTime?> lastMessageAt = const Value.absent(),
                 Value<int> messageCount = const Value.absent(),
                 Value<String> versionHash = const Value.absent(),
+                Value<String?> pendingLastMessageId = const Value.absent(),
+                Value<int> pendingMessageCount = const Value.absent(),
+                Value<DateTime?> dueAt = const Value.absent(),
+                Value<DateTime?> lastActivityAt = const Value.absent(),
+                Value<String?> failedBatchHash = const Value.absent(),
+                Value<int> consecutiveFailures = const Value.absent(),
+                Value<DateTime?> nextRetryAt = const Value.absent(),
+                Value<String?> lastFailureReason = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MemoryConsolidationCheckpointsCompanion(
@@ -36906,6 +37488,14 @@ class $$MemoryConsolidationCheckpointsTableTableManager
                 lastMessageAt: lastMessageAt,
                 messageCount: messageCount,
                 versionHash: versionHash,
+                pendingLastMessageId: pendingLastMessageId,
+                pendingMessageCount: pendingMessageCount,
+                dueAt: dueAt,
+                lastActivityAt: lastActivityAt,
+                failedBatchHash: failedBatchHash,
+                consecutiveFailures: consecutiveFailures,
+                nextRetryAt: nextRetryAt,
+                lastFailureReason: lastFailureReason,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),
@@ -36916,6 +37506,14 @@ class $$MemoryConsolidationCheckpointsTableTableManager
                 Value<DateTime?> lastMessageAt = const Value.absent(),
                 Value<int> messageCount = const Value.absent(),
                 Value<String> versionHash = const Value.absent(),
+                Value<String?> pendingLastMessageId = const Value.absent(),
+                Value<int> pendingMessageCount = const Value.absent(),
+                Value<DateTime?> dueAt = const Value.absent(),
+                Value<DateTime?> lastActivityAt = const Value.absent(),
+                Value<String?> failedBatchHash = const Value.absent(),
+                Value<int> consecutiveFailures = const Value.absent(),
+                Value<DateTime?> nextRetryAt = const Value.absent(),
+                Value<String?> lastFailureReason = const Value.absent(),
                 required DateTime updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => MemoryConsolidationCheckpointsCompanion.insert(
@@ -36924,6 +37522,14 @@ class $$MemoryConsolidationCheckpointsTableTableManager
                 lastMessageAt: lastMessageAt,
                 messageCount: messageCount,
                 versionHash: versionHash,
+                pendingLastMessageId: pendingLastMessageId,
+                pendingMessageCount: pendingMessageCount,
+                dueAt: dueAt,
+                lastActivityAt: lastActivityAt,
+                failedBatchHash: failedBatchHash,
+                consecutiveFailures: consecutiveFailures,
+                nextRetryAt: nextRetryAt,
+                lastFailureReason: lastFailureReason,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),

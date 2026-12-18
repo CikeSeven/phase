@@ -68,9 +68,15 @@ abstract final class PhaseNetClient {
     required Map<String, dynamic> payload,
     required Map<String, String> headers,
     ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
-    Duration connectTimeout = const Duration(seconds: 12),
-    Duration firstByteTimeout = const Duration(seconds: 60),
-    Duration chunkIdleTimeout = const Duration(seconds: 120),
+    Duration connectTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+    ),
+    Duration firstByteTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+    ),
+    Duration chunkIdleTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+    ),
     Duration coalesceWindow = const Duration(milliseconds: 16),
     Duration? hedge1Delay,
     Duration? hedge2Delay,
@@ -175,9 +181,15 @@ abstract final class PhaseNetClient {
     Map<String, String> headers = const {},
     Uint8List? body,
     ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
-    Duration connectTimeout = const Duration(seconds: 12),
-    Duration firstByteTimeout = const Duration(seconds: 60),
-    Duration chunkIdleTimeout = const Duration(seconds: 120),
+    Duration connectTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+    ),
+    Duration firstByteTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+    ),
+    Duration chunkIdleTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+    ),
     Duration? hedge1Delay,
     Duration? hedge2Delay,
     Future<void>? cancelFuture,
@@ -246,12 +258,24 @@ abstract final class PhaseNetClient {
     Uri uri, {
     required Map<String, String> headers,
     ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
+    Duration connectTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+    ),
+    Duration firstByteTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+    ),
+    Duration chunkIdleTimeout = const Duration(
+      seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+    ),
   }) async {
     final resp = await sendRequest(
       method: 'GET',
       uri: uri,
       headers: headers,
       proxy: proxy,
+      connectTimeout: connectTimeout,
+      firstByteTimeout: firstByteTimeout,
+      chunkIdleTimeout: chunkIdleTimeout,
     );
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw _mapStatusError(resp);

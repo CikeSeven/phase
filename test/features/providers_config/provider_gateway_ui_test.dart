@@ -257,6 +257,79 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('$themeLabel 320dp 窄屏大字号下配置自定义服务商超时并恢复默认无溢出', (tester) async {
+      final harness = ProviderTestHarness();
+      addTearDown(harness.dispose);
+      await harness.seed(
+        tester,
+        id: 'p-timeout',
+        name: '超时测试网关',
+        baseUrl: 'https://api.example.com/v1',
+        presetId: 'openai',
+        protocol: ApiProtocol.openaiCompletions,
+        models: const [ProfileModel(id: 'gpt-4o')],
+        defaultModel: 'gpt-4o',
+        apiKey: 'sk-timeout',
+      );
+      await harness.pump(
+        tester,
+        theme: dark ? AppTheme.dark() : AppTheme.light(),
+        size: const Size(320, 760),
+        scale: 1.5,
+      );
+      await tapProviderControl(tester, find.text('超时测试网关'));
+
+      expect(find.text('默认 · 首字 600 秒'), findsOneWidget);
+      await tapProviderControl(tester, keyed('provider-timeout-row'));
+
+      // 非法数值被拦截，不关闭弹窗。
+      await tester.enterText(keyed('timeout-first-byte-input'), '0');
+      await tester.tap(keyed('confirm-timeout-config'));
+      await tester.pumpAndSettle();
+      expect(find.text('首字超时须在 1–3600 秒之间'), findsOneWidget);
+
+      await tester.enterText(keyed('timeout-first-byte-input'), '3600');
+      await tester.enterText(keyed('timeout-chunk-idle-input'), '3600');
+      await tester.enterText(keyed('timeout-connect-input'), '500');
+      await tester.tap(keyed('confirm-timeout-config'));
+      await tester.pumpAndSettle();
+      expect(find.text('连接超时须在 1–300 秒之间'), findsOneWidget);
+
+      // 4 位极值与合法上限组合正常应用并落库，且大字号窄屏无溢出。
+      await tester.enterText(keyed('timeout-connect-input'), '300');
+      await tester.tap(keyed('confirm-timeout-config'));
+      await settleProviderAutoSave(tester);
+      expect(find.text('首字 3600 秒 · 空闲 3600 秒 · 连接 300 秒'), findsOneWidget);
+
+      final saved = await tester.runAsync(
+        () => harness.repository.getProfile('p-timeout'),
+      );
+      expect(
+        saved!.gatewayConfig.timeouts,
+        const ProviderTimeoutConfig(
+          connectTimeoutSeconds: 300,
+          firstByteTimeoutSeconds: 3600,
+          chunkIdleTimeoutSeconds: 3600,
+        ),
+      );
+
+      // 再次打开弹窗验证回显并一键恢复默认。
+      await tapProviderControl(tester, keyed('provider-timeout-row'));
+      expect(find.text('3600'), findsNWidgets(2));
+      expect(find.text('300'), findsOneWidget);
+      await tester.tap(keyed('reset-timeout-config'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('confirm-timeout-config'));
+      await settleProviderAutoSave(tester);
+      expect(find.text('默认 · 首字 600 秒'), findsOneWidget);
+
+      final reset = await tester.runAsync(
+        () => harness.repository.getProfile('p-timeout'),
+      );
+      expect(reset!.gatewayConfig.timeouts.isDefault, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('ModelBudgetDialog 校验非法 JSON 与受保护核心字段，并正确保存温度/Top P/扩展参数', (

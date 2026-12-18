@@ -270,6 +270,8 @@ class ConversationDigestCache {
     required ConversationRecallAuthorizer isConversationAuthorized,
     bool allowCrossAssistant = true,
     bool allowWriteCache = true,
+    int? maxColdComputes,
+    DateTime? deadline,
     DateTime? now,
     List<MemorySuppression> suppressions = const [],
   }) async {
@@ -303,14 +305,24 @@ class ConversationDigestCache {
 
     final toolCallCache = <String, ToolCallRecord?>{};
     final result = <String, ConversationDigestRecord>{};
+    final misses =
+        <
+          ({
+            Conversation conv,
+            String titleHash,
+            List<ContextSummary> summaries,
+            String appliedSig,
+            bool skipWriteBack,
+          })
+        >[];
 
+    // 2. 第一轮优先消化全部缓存命中（零 CTE 扫描），确保大候选池（40~100）在热缓存下毫秒级全量参与精排。
     for (final conv in conversations) {
       final convSummaries = summariesByConvId[conv.id] ?? const [];
       final appliedSig = _appliedSummariesSignature(convSummaries);
       final titleHash = computeTitleHash(conv.title);
       final cachedRow = cachedById[conv.id];
 
-      // 2. 校验缓存命中：版本、分支头、标题指纹、摘要状态与敏感工具实时授权全部匹配才采信。
       final cacheLookup = cachedRow == null
           ? const _CacheLookupResult.miss()
           : await _tryUseCachedRow(
@@ -332,25 +344,42 @@ class ConversationDigestCache {
         if (!cacheLookup.hit!.isEmpty) result[conv.id] = cacheLookup.hit!;
         continue;
       }
-
-      // 3. 缓存缺失或失效：仅对当前会话执行活跃分支递归 CTE 懒查并重算概览与尾指纹。
-      final computed = await _computeAndMaybeCache(
+      misses.add((
         conv: conv,
         titleHash: titleHash,
         summaries: convSummaries,
-        appliedSummarySig: appliedSig,
+        appliedSig: appliedSig,
+        skipWriteBack: cacheLookup.skipWriteBack,
+      ));
+    }
+
+    // 3. 第二轮对未命中会话按调用方预排序执行有界活跃分支 CTE 懒计算，避免冷启动大候选池触发编排超时。
+    var coldComputed = 0;
+    for (final miss in misses) {
+      if (maxColdComputes != null && coldComputed >= maxColdComputes) break;
+      if (deadline != null &&
+          coldComputed >= 4 &&
+          deadline.difference(DateTime.now()).inMilliseconds < 80) {
+        break;
+      }
+      coldComputed++;
+      final computed = await _computeAndMaybeCache(
+        conv: miss.conv,
+        titleHash: miss.titleHash,
+        summaries: miss.summaries,
+        appliedSummarySig: miss.appliedSig,
         currentConversationId: currentConversationId,
         currentAssistantId: currentAssistantId,
         currentProjectId: currentProjectId,
         accessScope: accessScope,
         isConversationAuthorized: isConversationAuthorized,
         toolCallCache: toolCallCache,
-        allowWriteCache: allowWriteCache && !cacheLookup.skipWriteBack,
+        allowWriteCache: allowWriteCache && !miss.skipWriteBack,
         now: current,
         suppressions: suppressions,
       );
       if (computed != null && !computed.isEmpty) {
-        result[conv.id] = computed;
+        result[miss.conv.id] = computed;
       }
     }
 

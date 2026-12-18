@@ -1,5 +1,6 @@
 import '../../../../data/datasources/local/memory_search_fts.dart';
 import '../../../../data/models/memory_entry.dart';
+import '../../../../data/repositories/memory_summary_resolver.dart';
 import 'context_awareness_models.dart';
 
 /// 长期记忆与上下文候选的统一去重与冲突消歧器。
@@ -30,64 +31,17 @@ abstract final class MemoryDisambiguator {
   }
 
   /// 剥离主动注入行首的元数据前缀（如 `- [全局·长期事实·#m12·v2] `），返回纯事实正文。
-  static String stripLinePrefix(String raw) {
-    final trimmed = raw.trim();
-    final match = _injectedLinePrefixPattern.firstMatch(trimmed);
-    if (match != null) {
-      return trimmed.substring(match.end).trim();
-    }
-    return trimmed;
-  }
+  static String stripLinePrefix(String raw) =>
+      MemorySummaryResolver.stripInjectedMemoryLinePrefix(raw);
 
   /// 提取条目的规范化适用条件；默认/常规语境（如「通常」「平时」）返回 `null` 表示通用范围。
   static String? extractCondition(
     String rawContent, {
     String? explicitCondition,
-  }) {
-    final explicit = explicitCondition?.trim();
-    if (explicit != null && explicit.isNotEmpty) {
-      final normExplicit = _normalizeConditionKey(explicit);
-      if (normExplicit != null) return normExplicit;
-    }
-
-    final content = stripLinePrefix(rawContent);
-    if (content.isEmpty) return null;
-
-    // 1. 优先识别显式场景/项目/时机状语（如「在 Phase 项目中」「架构评审时」「写代码时」）。
-    final inScopeMatch = _inScopeConditionPattern.firstMatch(content);
-    if (inScopeMatch != null) {
-      final key = _normalizeConditionKey(inScopeMatch.group(1) ?? '');
-      if (key != null) return key;
-    }
-
-    final whenCnMatch = _whenCnConditionPattern.firstMatch(content);
-    if (whenCnMatch != null) {
-      final key = _normalizeConditionKey(whenCnMatch.group(1) ?? '');
-      if (key != null) return key;
-    }
-
-    final forTopicMatch = _forTopicConditionPattern.firstMatch(content);
-    if (forTopicMatch != null) {
-      final key = _normalizeConditionKey(forTopicMatch.group(1) ?? '');
-      if (key != null) return key;
-    }
-
-    final whenEnMatch = _whenEnConditionPattern.firstMatch(content);
-    if (whenEnMatch != null) {
-      final key = _normalizeConditionKey(whenEnMatch.group(1) ?? '');
-      if (key != null) return key;
-    }
-
-    // 2. 识别常见无「时」字的工作场景限定（如「架构评审要详细」「代码审查要严格」）。
-    final namedSceneMatch = _namedSceneConditionPattern.firstMatch(content);
-    if (namedSceneMatch != null) {
-      final key = _normalizeConditionKey(namedSceneMatch.group(1) ?? '');
-      if (key != null) return key;
-    }
-
-    // 3. 仅有「平时/通常/一般/默认」等修饰词时视为无特定条件的通用默认范围。
-    return null;
-  }
+  }) => MemorySummaryResolver.extractMemoryCondition(
+    rawContent,
+    explicitCondition: explicitCondition,
+  );
 
   /// 识别单值属性维度（如 `称呼`/`职业`/`所在地`/`常用时区`/`首选语言`/`回复详略`）。
   static String? inferSingleValuedDimension(
@@ -490,20 +444,6 @@ class _CandidateKey {
   final String? verbosityPolarity;
 }
 
-String? _normalizeConditionKey(String raw) {
-  var cleaned = raw
-      .trim()
-      .toLowerCase()
-      .replaceAll(_punctAndSpacePattern, '')
-      .replaceAll(RegExp(r'^(?:在|当|做|写|进行|处理|针对|对于|关于)'), '');
-  if (cleaned.isEmpty) return null;
-  if (_defaultConditionKeywords.contains(cleaned)) return null;
-  if (cleaned.length > 24) {
-    cleaned = String.fromCharCodes(cleaned.runes.take(24));
-  }
-  return cleaned;
-}
-
 String _normalizeText(String text) =>
     text.trim().toLowerCase().replaceAll(_punctAndSpacePattern, '');
 
@@ -555,53 +495,11 @@ String _extractSingleValueNormalized(
   return _normalizeText(value);
 }
 
-final _injectedLinePrefixPattern = RegExp(r'^-\s*\[[^\]]+\]\s*');
-
 final _punctAndSpacePattern = RegExp(
   r'[\s\u3000.,!?。，！？、；;：:~～…\-"'
   "'"
   r'()（）【】\[\]「」『』]+',
 );
-
-final _inScopeConditionPattern = RegExp(
-  r'在([\u4e00-\u9fffA-Za-z0-9_-]{1,16}(?:项目|仓库|模块|环境|系统|团队)?)中',
-);
-
-final _whenCnConditionPattern = RegExp(
-  r'(?:在|当|做|写|进行|处理)?([\u4e00-\u9fffA-Za-z0-9_-]{2,14})(?:时|的时候|期间|场景下?|阶段|模式下?)',
-);
-
-final _forTopicConditionPattern = RegExp(
-  r'^(?:针对|对于)([\u4e00-\u9fffA-Za-z0-9_-]{2,12})',
-);
-
-final _whenEnConditionPattern = RegExp(
-  r'\b(?:when|during|while|for|in)\s+([a-z0-9][a-z0-9_-]{1,20}(?:\s+[a-z0-9_-]{1,14})?)',
-  caseSensitive: false,
-);
-
-final _namedSceneConditionPattern = RegExp(
-  r'(架构评审|代码审查|代码评审|需求评审|技术方案|方案评审|写代码|编码|调试|排障|线上故障|紧急情况|紧急|写文档|写报告|周报|日报|汇报|开会|会议|面试|翻译|头脑风暴|code review|architecture review|debugging|coding|writing docs|incident|urgent)',
-  caseSensitive: false,
-);
-
-const _defaultConditionKeywords = <String>{
-  '平时',
-  '通常',
-  '一般',
-  '默认',
-  '常规',
-  '日常',
-  '大多数情况',
-  '大多情况',
-  '一般情况',
-  'normally',
-  'usually',
-  'default',
-  'bydefault',
-  'general',
-  'ingeneral',
-};
 
 final _nicknameValuePattern = RegExp(
   r'(?:^(?:称呼|名字|姓名|昵称|用户称呼|用户名字|用户叫|叫我|称呼我为?|my name is|call me)[:：\s]|(?:称呼|名字|姓名|昵称)(?:是|为|[:：]))',

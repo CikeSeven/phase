@@ -808,6 +808,23 @@ void main() {
         ),
         traces: const [
           ContextTraceItem(
+            candidateId: 'summary:global',
+            sourceKind: ContextSourceKind.userProfileAndSummary,
+            bucket: ContextBudgetBucket.profileAndSummary,
+            title: '个人记忆摘要',
+            version: 'sum:local_inc:2',
+            estimatedTokens: 120,
+            relevance: 0.96,
+            selected: true,
+            status: ContextTraceStatus.selected,
+            reason: '摘要部分失效，本地增量回退保底',
+            metadata: {
+              'summaryOrigin': 'localIncrementalFallback',
+              'summarySourceLabel': '本地增量回退',
+              'sourceEntryIds': ['m-pref-1', 'm-pref-2'],
+            },
+          ),
+          ContextTraceItem(
             candidateId: 'memory:m-selected',
             sourceKind: ContextSourceKind.longTermMemory,
             bucket: ContextBudgetBucket.longTermMemory,
@@ -1278,12 +1295,20 @@ void main() {
           expect(find.textContaining('read_conversation'), findsOneWidget);
           expect(find.textContaining('read_memory'), findsOneWidget);
 
-          // 授权记忆 ID 排查：命中已入选与冲突淘汰条目
+          // 校验摘要来源标签与来源 ID 展示（Issue #52 验收 #5）
+          expect(find.text('摘要：本地增量回退'), findsOneWidget);
+          expect(find.textContaining('来源 ID：m-pref-1, m-pref-2'), findsWidgets);
+
+          // 授权记忆 ID 排查：命中已入选与冲突淘汰条目，并支持按摘要来源 ID 反查
           final lookupField = find.byKey(
             const ValueKey('debug-memory-id-lookup'),
           );
           expect(lookupField, findsOneWidget);
           await tester.ensureVisible(lookupField);
+          await tester.enterText(lookupField, '#m-pref-2');
+          await tester.pumpAndSettle();
+          expect(find.textContaining('本地增量回退保底'), findsWidgets);
+
           await tester.enterText(lookupField, '#m-selected');
           await tester.pumpAndSettle();
           expect(find.textContaining('向量与全文混合检索命中'), findsWidgets);

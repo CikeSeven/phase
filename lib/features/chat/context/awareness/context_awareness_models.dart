@@ -65,6 +65,7 @@ class ContextCandidate {
     this.priority = 0,
     this.isSensitive = true,
     this.memoryEntryId,
+    this.sourceEntryIds = const [],
     this.memoryTopic,
     this.memoryCondition,
     this.memoryScopeType,
@@ -106,6 +107,16 @@ class ContextCandidate {
 
   /// 长期记忆统一消歧元数据（仅记忆来源填充）。
   final String? memoryEntryId;
+
+  /// 该候选聚合引用的底层记忆条目 ID 列表（核心信息、个人摘要与单条记忆均填充，用于跨层去重与调试归因）。
+  final List<String> sourceEntryIds;
+
+  /// 该候选覆盖的全部底层记忆条目 ID 集合。
+  Set<String> get effectiveSourceEntryIds => {
+    if (memoryEntryId != null && memoryEntryId!.isNotEmpty) memoryEntryId!,
+    for (final id in sourceEntryIds)
+      if (id.isNotEmpty) id,
+  };
   final String? memoryTopic;
   final String? memoryCondition;
   final MemoryScopeType? memoryScopeType;
@@ -146,6 +157,7 @@ class ContextCandidate {
     priority: priority ?? this.priority,
     isSensitive: isSensitive,
     memoryEntryId: memoryEntryId,
+    sourceEntryIds: sourceEntryIds,
     memoryTopic: memoryTopic,
     memoryCondition: memoryCondition,
     memoryScopeType: memoryScopeType,
@@ -431,6 +443,7 @@ class ContextGatherRequest {
     this.isPureChitChat = false,
     this.hasTopicShift = false,
     this.mentionsEnvironment = false,
+    this.bucketBudgets = const {},
     this.deadline,
   });
 
@@ -453,6 +466,7 @@ class ContextGatherRequest {
   final bool hasTopicShift;
   final bool mentionsEnvironment;
   final RetrievalExecutionIntent executionIntent;
+  final Map<ContextBudgetBucket, int> bucketBudgets;
   final DateTime? deadline;
   final DateTime now;
 

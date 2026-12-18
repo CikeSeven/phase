@@ -690,8 +690,9 @@ class ConversationRecallPolicy {
     this.lookbackDays = 30,
   });
 
-  /// 新配置默认试测 10 个获准会话（8～15 区间中值），旧配置在 JSON 中显式保留原上限。
-  static const int defaultRecentConversationLimit = 10;
+  /// 新配置默认从近 30 天最多 40 个获准会话中挑选（手动上限 100），旧配置在升级时显式保留原设置。
+  static const int defaultRecentConversationLimit = 40;
+  static const int maxRecentConversationLimit = 100;
 
   final bool recentConversationsEnabled;
   final bool crossConversationSearchEnabled;
@@ -709,7 +710,10 @@ class ConversationRecallPolicy {
     crossConversationSearchEnabled:
         crossConversationSearchEnabled ?? this.crossConversationSearchEnabled,
     recentConversationLimit:
-        (recentConversationLimit ?? this.recentConversationLimit).clamp(1, 20),
+        (recentConversationLimit ?? this.recentConversationLimit).clamp(
+          1,
+          maxRecentConversationLimit,
+        ),
     lookbackDays: (lookbackDays ?? this.lookbackDays).clamp(1, 365),
   );
 
@@ -729,7 +733,7 @@ class ConversationRecallPolicy {
         recentConversationLimit:
             ((json['recentConversationLimit'] as num?)?.toInt() ??
                     defaultRecentConversationLimit)
-                .clamp(1, 20),
+                .clamp(1, maxRecentConversationLimit),
         lookbackDays: ((json['lookbackDays'] as num?)?.toInt() ?? 30).clamp(
           1,
           365,
@@ -763,8 +767,8 @@ class PersonalizationBudgetConfig {
     this.maxAutoTokens = 32768,
     this.customMaxTokens,
     this.profileAndSummaryWeight = 0.25,
-    this.longTermMemoryWeight = 0.40,
-    this.recentConversationsWeight = 0.20,
+    this.longTermMemoryWeight = 0.25,
+    this.recentConversationsWeight = 0.35,
     this.projectAndEnvironmentWeight = 0.15,
   });
 

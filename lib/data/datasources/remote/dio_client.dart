@@ -8,16 +8,30 @@ import 'proxy_http_adapter.dart';
 Dio createAppDio({
   String? baseUrl,
   ResolvedProxyConfig proxy = const ResolvedProxyConfig.system(),
+  Duration connectTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultConnectTimeoutSeconds,
+  ),
+  Duration firstByteTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultFirstByteTimeoutSeconds,
+  ),
+  Duration chunkIdleTimeout = const Duration(
+    seconds: ProviderTimeoutConfig.defaultChunkIdleTimeoutSeconds,
+  ),
 }) {
   final dio = Dio(
     BaseOptions(
       baseUrl: baseUrl ?? '',
-      connectTimeout: const Duration(seconds: 12),
+      connectTimeout: connectTimeout,
       sendTimeout: const Duration(seconds: 60),
-      receiveTimeout: const Duration(seconds: 180),
+      receiveTimeout: firstByteTimeout,
     ),
   );
-  dio.httpClientAdapter = createProxyHttpAdapter(proxy: proxy);
+  dio.httpClientAdapter = createProxyHttpAdapter(
+    proxy: proxy,
+    connectionTimeout: connectTimeout,
+    firstByteTimeout: firstByteTimeout,
+    chunkIdleTimeout: chunkIdleTimeout,
+  );
   dio.interceptors.add(AppLogInterceptor());
   return dio;
 }

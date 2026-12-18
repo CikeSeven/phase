@@ -44,6 +44,22 @@ String? validateProxyEndpoint(ProxyMode mode, String host, String portText) {
   return null;
 }
 
+/// 解析并校验可选的服务商超时秒数；留空返回 null（沿用默认值）。
+({int? value, String? error}) parseProviderTimeoutSeconds(
+  String raw, {
+  required String label,
+  required int maxSeconds,
+  int minSeconds = ProviderTimeoutConfig.minTimeoutSeconds,
+}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return (value: null, error: null);
+  final parsed = int.tryParse(trimmed);
+  if (parsed == null || parsed < minSeconds || parsed > maxSeconds) {
+    return (value: null, error: '$label须在 $minSeconds–$maxSeconds 秒之间');
+  }
+  return (value: parsed, error: null);
+}
+
 /// 不允许 `extra_body` 覆盖的顶层协议核心结构键，防止破坏 SSE 流解析或消息体。
 const protectedExtraBodyKeys = <String>{
   'stream',

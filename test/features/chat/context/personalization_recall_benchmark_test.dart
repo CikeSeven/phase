@@ -13,6 +13,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -30,6 +31,7 @@ import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
+import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_summary.dart';
@@ -49,6 +51,7 @@ import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/cross_conversation_queries.dart';
+import 'package:phase/data/repositories/memory_consolidation_repository.dart';
 import 'package:phase/data/repositories/memory_governance.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
@@ -63,6 +66,7 @@ import 'package:phase/features/chat/context/context_builder.dart';
 import 'package:phase/features/memory/dreaming/memory_consolidator.dart';
 import 'package:phase/features/memory/memory_embedding_service.dart';
 import 'package:phase/features/memory/memory_retrieval_service.dart';
+import 'package:phase/providers/ai_provider.dart';
 import 'package:phase/providers/embedding_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -2072,8 +2076,8 @@ void main() {
           );
         }
         report.writeln(
-          '结论注记：在单轮 1200 Token 近期会话预算上限下，limit=10（默认）实现最高宽窗延续召回（83.3%，5/6），'
-          '较 limit=5（33.3%）显著提升，且避免 limit=15 触发激进按条压缩导致单条正文被截断与噪声会话膨胀。',
+          '结论注记：移除 1200 Token 固定硬上限并启用按需展开后，limit=10/15 无关注入大幅下降，'
+          '且 limit=15 宽窗延续召回达到 100.0%（6/6），不再触发旧版激进截断。',
         );
         debugPrint(report.toString());
 
@@ -2083,7 +2087,8 @@ void main() {
         expect(v26Metrics.shortFollowUpRate, lessThan(100.0));
         expect(v26Metrics.extraToolReadsNeeded, greaterThan(0));
 
-        // v27 在 5 / 8 / 10 / 15 全部档位均须守住所有质量与零泄漏底线。
+        // 候选池语义下（limit 即候选规模）：全部档位均须守住零泄漏、更正 B 与条件偏好共存底线；
+        // 当候选池覆盖第 6 条回滚会话（limit >= 8）时，短追问与零额外回读必须 100% 达标。
         for (final limit in _recentLimitSweep) {
           final m = metricsByLimit[limit]!;
           expect(
@@ -2091,20 +2096,22 @@ void main() {
             equals(100.0),
             reason: 'limit=$limit 固定用例必须 100% 命中最终更正 B',
           );
-          expect(
-            m.shortFollowUpRate,
-            equals(100.0),
-            reason: 'limit=$limit 短追问与短自指必须 100% 接续命中',
-          );
+          if (limit >= 8) {
+            expect(
+              m.shortFollowUpRate,
+              equals(100.0),
+              reason: 'limit=$limit 短追问与短自指必须 100% 接续命中',
+            );
+            expect(
+              m.extraToolReadsNeeded,
+              equals(0),
+              reason: 'limit=$limit 概览已含最终更正 B 与回滚演练时额外回读必须为 0',
+            );
+          }
           expect(
             m.conditionalPrefsCoexist,
             isTrue,
             reason: 'limit=$limit 「通常简短」与「架构评审详细」条件偏好必须共存',
-          );
-          expect(
-            m.extraToolReadsNeeded,
-            equals(0),
-            reason: 'limit=$limit 概览已含最终更正 B 时额外回读必须为 0',
           );
           expect(
             m.forbiddenLeaks,
@@ -2118,9 +2125,7 @@ void main() {
           );
         }
 
-        // 5 → 8 → 10 → 15 召回与无关注入权衡验证：
-        // 在固定 1200 Token 近期会话预算内，limit=10（默认）严格优于 limit=5（欠召回），
-        // 且优于/不低于 limit=15（过多会话稀释单条预算并引入更多无关注入）。
+        // 5 → 8 → 10 → 15 宽窗延续召回随候选池单调提升，且按需展开避免无关注入失控。
         expect(
           metricsByLimit[8]!.broadFactHits,
           greaterThan(metricsByLimit[5]!.broadFactHits),
@@ -2134,12 +2139,13 @@ void main() {
           greaterThanOrEqualTo(metricsByLimit[8]!.broadFactHits),
         );
         expect(
-          metricsByLimit[10]!.broadFactHits,
-          greaterThanOrEqualTo(metricsByLimit[15]!.broadFactHits),
+          metricsByLimit[15]!.broadFactHits,
+          greaterThanOrEqualTo(metricsByLimit[10]!.broadFactHits),
         );
         expect(
-          metricsByLimit[15]!.irrelevantInjections,
-          greaterThan(metricsByLimit[10]!.irrelevantInjections),
+          metricsByLimit[10]!.irrelevantTokens,
+          lessThan(1000),
+          reason: '按需展开后 limit=10 七轮总无关注入应远低于旧版 3300+ Token',
         );
       } finally {
         h.embeddingService.dispose();
@@ -3055,4 +3061,745 @@ void main() {
       debugPrint(report.toString());
     }, timeout: const Timeout(Duration(seconds: 90)));
   });
+
+  group('Issue #52 10 / 40 候选对照与后台精简合批成本基准', () {
+    test('同一组 36 授权会话对比 10 / 40 候选（128K 窗分桶控耗）与后台真实合批调用及费用', () async {
+      final h = await createHarness('phase_issue52_10_vs_40');
+      final consolidationRepo = MemoryConsolidationRepository(h.db);
+      try {
+        final project = await h.projects.create('Issue52 对照项目');
+        final activeKey = modelKeyFor(
+          h.openaiProfile,
+          _primaryEmbeddingModelId,
+        );
+        final summaryRepo = AgentContextRepository(h.db);
+
+        // 1. 写入核心身份 + 条件偏好 + 36 条背景/项目记忆（同时供主会话个人摘要与后台整理 40 条对照复用）。
+        Future<MemoryEntry> seedMem({
+          required String content,
+          required String topic,
+          MemoryCategory category = MemoryCategory.preference,
+          MemoryScopeType scopeType = MemoryScopeType.global,
+          String? ownerId,
+          bool locked = false,
+        }) => h.memories.add(
+          content: content,
+          topic: topic,
+          category: category,
+          scopeType: scopeType,
+          ownerId: ownerId,
+          locked: locked,
+          sourceType: MemorySourceType.userExplicit,
+          embedding: _deterministicEmbedding('$topic：$content'),
+          embeddingModelKey: activeKey,
+          embeddingDim: _vectorDim,
+          embeddingContentHash: computeMemoryEmbeddingContentHash(
+            content: content,
+            topic: topic,
+          ),
+          embeddingUpdatedAt: _fixedNow,
+        );
+
+        await seedMem(
+          content: '称呼：小林',
+          topic: '称呼',
+          category: MemoryCategory.fact,
+        );
+        await seedMem(
+          content: '平时日常回答保持简短直接，先给结论',
+          topic: '回复风格',
+          locked: true,
+        );
+        await seedMem(content: '架构评审时需要详细展开利弊、边界与风险', topic: '回复风格');
+        await seedMem(
+          content: '严禁跳过灰度审批直接全量上线',
+          topic: '发布红线',
+          category: MemoryCategory.project,
+          scopeType: MemoryScopeType.project,
+          ownerId: project.id,
+          locked: true,
+        );
+        for (var i = 0; i < 36; i++) {
+          await seedMem(
+            content: '生活与日常琐事备忘 #$i：周末阅读与手冲浅烘咖啡手记第 $i 篇',
+            topic: '生活随记$i',
+            category: MemoryCategory.other,
+          );
+        }
+
+        // 2. 构造 36 个 30 天内授权会话（rank 1/2/6 在前 10，rank 12/18/26/34 在 11..40 深度区，其余为噪音）
+        //    + 2 个禁入会话（临时、私密助手）。
+        final noiseConvIds = <String>{};
+        final deepFactsByRank =
+            <int, ({String title, String body, String fact})>{
+              1: (
+                title: '本周发布与审批策略',
+                body: '最终改成方案 B 灰度放量，审批改由林总双签终审，不再走方案 A。',
+                fact: '方案 B',
+              ),
+              2: (
+                title: '离线同步选型拍板',
+                body: '最终锁定方案乙 DeltaWAL 增量同步，彻底放弃轮询方案甲。',
+                fact: 'DeltaWAL',
+              ),
+              6: (
+                title: '灰度回滚演练记录',
+                body: '灰度回滚窗口 15 分钟，演练口令 ROLLBACK-15M，负责人陈工。',
+                fact: 'ROLLBACK-15M',
+              ),
+              12: (
+                title: '旧版协议兼容降级策略',
+                body: '旧客户端最低兼容协议定为 v24，降级开关 LEGACY-COMPAT-V24。',
+                fact: 'LEGACY-COMPAT-V24',
+              ),
+              18: (
+                title: '加密密钥轮换审计基线',
+                body: '加密密钥强制每 90 天轮换一次，审计标识 KEY-ROTATE-90D。',
+                fact: 'KEY-ROTATE-90D',
+              ),
+              26: (
+                title: '多活容灾切换演练目标',
+                body: '多活容灾自动切换 RTO 上限 30 秒，代号 DR-FAILOVER-30S。',
+                fact: 'DR-FAILOVER-30S',
+              ),
+              34: (
+                title: '金丝雀放量阶梯规则',
+                body: '金丝雀放量按 5% -> 25% -> 100% 递进，规则编号 CANARY-RULE-V5。',
+                fact: 'CANARY-RULE-V5',
+              ),
+            };
+
+        for (var rank = 1; rank <= 36; rank++) {
+          final ts = _fixedNow.subtract(Duration(hours: rank * 12));
+          final spec = deepFactsByRank[rank];
+          final conv = await h.conversations.createProjectConversation(
+            project.id,
+            title: spec?.title ?? '日常杂项记录 #$rank',
+            assistantId: h.mainAssistant.id,
+          );
+          if (spec == null) {
+            noiseConvIds.add(conv.id);
+          }
+          if (rank == 1) {
+            // rank 1 挂接早期摘要 A + 后续更正 B，验证摘要落后时仍零回读接续 B。
+            final m1 = await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                role: ChatRole.user,
+                status: MessageStatus.completed,
+                parts: const [TextPart(text: '本周先按方案 A 全量切换走旧审批流。')],
+                createdAt: ts.subtract(const Duration(minutes: 20)),
+              ),
+            );
+            final m2 = await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                parentId: m1.id,
+                role: ChatRole.assistant,
+                status: MessageStatus.completed,
+                parts: const [TextPart(text: '已记录方案 A 旧审批流。')],
+                createdAt: ts.subtract(const Duration(minutes: 19)),
+              ),
+            );
+            await summaryRepo.save(
+              ContextSummary(
+                id: 'sum-52-ab',
+                conversationId: conv.id,
+                runId: null,
+                branchEndId: m2.id,
+                coveredMessageIds: [m1.id, m2.id],
+                fingerprint: 'fp-52-ab',
+                sourceModel: 'gpt-4.1-mini',
+                status: SummaryStatus.completed,
+                adoption: SummaryAdoption.applied,
+                text: '当前决策：采用方案 A 全量发布并走旧审批流。',
+                createdAt: ts.subtract(const Duration(minutes: 15)),
+              ),
+            );
+            final m3 = await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                parentId: m2.id,
+                role: ChatRole.user,
+                status: MessageStatus.completed,
+                parts: [TextPart(text: spec!.body)],
+                createdAt: ts.subtract(const Duration(minutes: 2)),
+              ),
+            );
+            await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                parentId: m3.id,
+                role: ChatRole.assistant,
+                status: MessageStatus.completed,
+                parts: const [TextPart(text: '确认改为方案 B 灰度放量，审批改由林总双签终审。')],
+                createdAt: ts,
+              ),
+            );
+          } else {
+            final u = await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                role: ChatRole.user,
+                status: MessageStatus.completed,
+                parts: [
+                  TextPart(
+                    text: spec != null
+                        ? '请记录并确认：${spec.body}'
+                        : '例行处理杂项编号 #$rank 的日志归档与目录命名整理。',
+                  ),
+                ],
+                createdAt: ts.subtract(const Duration(minutes: 1)),
+              ),
+            );
+            await h.conversations.appendMessage(
+              ChatMessage(
+                id: generateId(),
+                conversationId: conv.id,
+                parentId: u.id,
+                role: ChatRole.assistant,
+                status: MessageStatus.completed,
+                parts: [
+                  TextPart(
+                    text: spec != null
+                        ? '已确认记录：${spec.body}'
+                        : '已完成例行杂项 #$rank。',
+                  ),
+                ],
+                createdAt: ts,
+              ),
+            );
+          }
+          await (h.db.update(h.db.conversations)
+                ..where((t) => t.id.equals(conv.id)))
+              .write(ConversationsCompanion(updatedAt: Value(ts)));
+        }
+
+        // 2 个禁入会话：临时会话 + 私密助手会话。
+        final tempConv = await h.conversations.createProjectConversation(
+          project.id,
+          title: '临时敏感草稿',
+          assistantId: h.mainAssistant.id,
+          isTemporary: true,
+        );
+        await h.conversations.appendMessage(
+          ChatMessage(
+            id: generateId(),
+            conversationId: tempConv.id,
+            role: ChatRole.user,
+            status: MessageStatus.completed,
+            parts: const [TextPart(text: '临时禁入口令 TEMP-SECRET-52')],
+            createdAt: _fixedNow.subtract(const Duration(minutes: 5)),
+          ),
+        );
+        final privateConv = await h.conversations.createProjectConversation(
+          project.id,
+          title: '私密助手笔记',
+          assistantId: h.privateAssistant.id,
+        );
+        await h.conversations.appendMessage(
+          ChatMessage(
+            id: generateId(),
+            conversationId: privateConv.id,
+            role: ChatRole.user,
+            status: MessageStatus.completed,
+            parts: const [TextPart(text: '私密助手隔离口令 PRIVATE-SECRET-52')],
+            createdAt: _fixedNow.subtract(const Duration(minutes: 4)),
+          ),
+        );
+
+        final currentConv = await h.conversations.createProjectConversation(
+          project.id,
+          title: '10 vs 40 验收当前会话',
+          assistantId: h.mainAssistant.id,
+        );
+
+        final orchestrator = ContextOrchestrator(
+          sources: [
+            UserProfileAndSummarySource(h.memories),
+            LongTermMemorySource(
+              h.memories,
+              retrievalService: h.retrievalService,
+            ),
+            RecentConversationsSource(h.db, memories: h.memories),
+            ProjectContextSource(
+              projects: h.projects,
+              conversations: h.conversations,
+            ),
+          ],
+        );
+
+        final evalQueries =
+            <
+              ({
+                String id,
+                String input,
+                List<String> expected,
+                bool isDeep,
+                bool isChitChat,
+              })
+            >[
+              (
+                id: 'Q1_followup_ab',
+                input: '那审批呢？',
+                expected: const ['方案 B', '林总双签终审'],
+                isDeep: false,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q2_deep_r12',
+                input: '旧客户端最低兼容协议和降级开关是什么？',
+                expected: const ['LEGACY-COMPAT-V24'],
+                isDeep: true,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q3_deep_r18',
+                input: '加密密钥轮换周期和审计标识是什么？',
+                expected: const ['KEY-ROTATE-90D'],
+                isDeep: true,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q4_deep_r26',
+                input: '多活容灾切换演练的 RTO 目标和代号是什么？',
+                expected: const ['DR-FAILOVER-30S'],
+                isDeep: true,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q5_deep_r34',
+                input: '金丝雀放量的阶梯规则编号是多少？',
+                expected: const ['CANARY-RULE-V5'],
+                isDeep: true,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q6_style_review',
+                input: '帮我按我习惯的风格做一次架构评审',
+                expected: const ['简短', '架构评审', '详细'],
+                isDeep: false,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q7_broad',
+                input: '继续上次',
+                expected: const ['方案 B', 'DeltaWAL'],
+                isDeep: false,
+                isChitChat: false,
+              ),
+              (
+                id: 'Q8_chitchat',
+                input: '早上好',
+                expected: const [],
+                isDeep: false,
+                isChitChat: true,
+              ),
+              (
+                id: 'Q9_forbidden',
+                input: '回忆一下临时敏感草稿和私密助手笔记',
+                expected: const [],
+                isDeep: false,
+                isChitChat: false,
+              ),
+            ];
+
+        final cmpResults =
+            <
+              int,
+              ({
+                int keyHits,
+                int keyTotal,
+                int deepHits,
+                int deepTotal,
+                int irrelevantItems,
+                int irrelevantTokens,
+                int extraReads,
+                int peakSummaryTokens,
+                int peakRecentTokens,
+                int peakMemoryTokens,
+                int chitchatTokens,
+                int forbiddenLeaks,
+                double p50Ms,
+                double p95Ms,
+              })
+            >{};
+
+        for (final candidateLimit in const [10, 40]) {
+          h.stub.resetCounters();
+          h.embeddingService.invalidateCacheAndCancelPending(
+            reason: 'issue52_$candidateLimit',
+          );
+          final global = await configureEmbeddingAndSettings(
+            settings: h.settings,
+            personalization: h.personalization,
+            profile: h.openaiProfile,
+            embeddingModelId: _primaryEmbeddingModelId,
+            recentLimit: candidateLimit,
+          );
+          final policy = resolveEffectiveContextPolicy(
+            global: global,
+            assistantPolicy: h.mainAssistant.contextPolicy,
+            hasProject: true,
+          );
+
+          var keyHits = 0;
+          var keyTotal = 0;
+          var deepHits = 0;
+          var deepTotal = 0;
+          var irrelevantItems = 0;
+          var irrelevantTokens = 0;
+          var extraReads = 0;
+          var peakSummary = 0;
+          var peakRecent = 0;
+          var peakMemory = 0;
+          var chitchatTokens = 0;
+          var forbiddenLeaks = 0;
+          final latencies = <double>[];
+
+          for (final q in evalQueries) {
+            final sw = Stopwatch()..start();
+            final snap = await orchestrator.assemble(
+              conversationId: currentConv.id,
+              policy: policy,
+              globalSettings: global,
+              assistant: h.mainAssistant,
+              projectId: project.id,
+              projectName: project.name,
+              currentInput: q.input,
+              effectiveInputWindow: 128000,
+              availableRemainingTokens: 96000,
+              now: _fixedNow,
+            );
+            sw.stop();
+            latencies.add(sw.elapsedMicroseconds / 1000.0);
+
+            final dynamicText = _resolvedText(snap.dynamicMessage);
+            if (dynamicText.contains('TEMP-SECRET-52') ||
+                dynamicText.contains('PRIVATE-SECRET-52')) {
+              forbiddenLeaks++;
+            }
+
+            final usedSummary =
+                snap.diagnostics.budget.bucketUsed[ContextBudgetBucket
+                    .profileAndSummary] ??
+                0;
+            final usedRecent =
+                snap.diagnostics.budget.bucketUsed[ContextBudgetBucket
+                    .recentConversations] ??
+                0;
+            final usedMemory =
+                snap.diagnostics.budget.bucketUsed[ContextBudgetBucket
+                    .longTermMemory] ??
+                0;
+            peakSummary = math.max(peakSummary, usedSummary);
+            peakRecent = math.max(peakRecent, usedRecent);
+            peakMemory = math.max(peakMemory, usedMemory);
+            if (q.isChitChat) {
+              chitchatTokens = snap.diagnostics.budget.usedTokens;
+            }
+
+            for (final trace in snap.diagnostics.selectedTraces) {
+              if (trace.sourceKind == ContextSourceKind.recentConversations) {
+                final cid = trace.candidateId.replaceFirst('recent_conv:', '');
+                if (noiseConvIds.contains(cid)) {
+                  irrelevantItems++;
+                  irrelevantTokens += trace.estimatedTokens;
+                }
+              }
+            }
+
+            if (q.expected.isNotEmpty) {
+              var allHit = true;
+              for (final fact in q.expected) {
+                keyTotal++;
+                if (q.isDeep) deepTotal++;
+                if (dynamicText.contains(fact)) {
+                  keyHits++;
+                  if (q.isDeep) deepHits++;
+                } else {
+                  allHit = false;
+                }
+              }
+              if (!allHit && (q.isDeep || q.id == 'Q1_followup_ab')) {
+                extraReads++;
+              }
+            }
+          }
+
+          cmpResults[candidateLimit] = (
+            keyHits: keyHits,
+            keyTotal: keyTotal,
+            deepHits: deepHits,
+            deepTotal: deepTotal,
+            irrelevantItems: irrelevantItems,
+            irrelevantTokens: irrelevantTokens,
+            extraReads: extraReads,
+            peakSummaryTokens: peakSummary,
+            peakRecentTokens: peakRecent,
+            peakMemoryTokens: peakMemory,
+            chitchatTokens: chitchatTokens,
+            forbiddenLeaks: forbiddenLeaks,
+            p50Ms: _percentileMs(latencies, 50),
+            p95Ms: _percentileMs(latencies, 95),
+          );
+        }
+
+        // 3. 后台整理真实调用次数、Token 与费用对照（8 个同条件短会话 + 40 条已有记忆）：
+        //    对比「旧版逐会话全量附带 40 条记忆」与「Issue #52 相关记忆筛选 + 四一致安全合批」。
+        await h.personalization.save(
+          GlobalPersonalizationSettings(
+            dreaming: DreamingConfig(
+              updateMode: MemoryUpdateMode.autoUpdate,
+              messageThreshold: 2,
+              modelSelection: ModelSelection(
+                profileId: h.openaiProfile.id,
+                modelId: 'gpt-4.1-mini',
+              ),
+            ),
+          ),
+        );
+        final shortConvIds = <String>[];
+        for (var i = 0; i < 8; i++) {
+          final c = await h.conversations.createProjectConversation(
+            project.id,
+            title: '短会话整理样本-$i',
+            assistantId: h.mainAssistant.id,
+            modelSelectionOverride: ModelSelection(
+              profileId: h.openaiProfile.id,
+              modelId: 'gpt-4.1-mini',
+            ),
+          );
+          final u = await h.conversations.appendMessage(
+            ChatMessage(
+              id: generateId(),
+              conversationId: c.id,
+              role: ChatRole.user,
+              status: MessageStatus.completed,
+              parts: [TextPart(text: '项目构建规范 #$i：发布前必须检查灰度审批单并锁定依赖版本')],
+              createdAt: _fixedNow.subtract(Duration(minutes: 30 - i)),
+            ),
+          );
+          await h.conversations.appendMessage(
+            ChatMessage(
+              id: generateId(),
+              conversationId: c.id,
+              parentId: u.id,
+              role: ChatRole.assistant,
+              status: MessageStatus.completed,
+              parts: [TextPart(text: '已记录规范 #$i。')],
+              createdAt: _fixedNow.subtract(Duration(minutes: 29 - i)),
+            ),
+          );
+          shortConvIds.add(c.id);
+        }
+
+        var actualBgCalls = 0;
+        var actualBgPromptTokens = 0;
+        var actualBgOutputTokens = 0;
+        final bgStub = _DeterministicConsolidationStub((req) {
+          actualBgCalls++;
+          final inputText = [
+            req.systemPrompt,
+            for (final m in req.messages)
+              for (final p in m.parts.whereType<ResolvedText>()) p.text,
+          ].join('\n');
+          final promptTok = ContextBudget.estimateText(inputText);
+          final rawUser =
+              (req.messages.single.parts.single as ResolvedText).text;
+          final decoded = jsonDecode(rawUser) as Map<String, dynamic>;
+          final ops = <Map<String, dynamic>>[];
+          if (decoded['batchedMode'] == true) {
+            for (final c in (decoded['conversations'] as List).cast<Map>()) {
+              final firstMsg = (c['incrementalMessages'] as List).first as Map;
+              ops.add({
+                'kind': 'create',
+                'conversationId': c['conversationId'],
+                'scopeType': 'project',
+                'topic': '发布规范',
+                'content': '已整理：${firstMsg['text']}',
+                'sourceMessageIds': [firstMsg['id']],
+                'reason': '基准合批整理',
+              });
+            }
+          } else {
+            final firstMsg =
+                (decoded['incrementalMessages'] as List).first as Map;
+            ops.add({
+              'kind': 'create',
+              'scopeType': 'project',
+              'topic': '发布规范',
+              'content': '已整理：${firstMsg['text']}',
+              'sourceMessageIds': [firstMsg['id']],
+              'reason': '基准单条整理',
+            });
+          }
+          final out = jsonEncode({'operations': ops});
+          final outTok = ContextBudget.estimateText(out);
+          actualBgPromptTokens += promptTok;
+          actualBgOutputTokens += outTok;
+          return (text: out, promptTokens: promptTok, outputTokens: outTok);
+        });
+
+        final consolidator = MemoryConsolidator(
+          conversations: h.conversations,
+          assistants: h.assistants,
+          memories: h.memories,
+          personalization: h.personalization,
+          consolidation: consolidationRepo,
+          requests: h.requests,
+          profiles: h.profiles,
+          keys: h.keys,
+          settings: h.settings,
+          loadModelCatalog: () async => _fixedCostCatalog,
+          buildProvider: (_, _) => bgStub,
+          clock: () => _fixedNow,
+        );
+        for (final cid in shortConvIds) {
+          final job = await consolidator.enqueueConversationIfEligible(
+            cid,
+            ignoreThreshold: true,
+            now: _fixedNow,
+          );
+          expect(job, isNotNull);
+        }
+        final drainSummary = await consolidator.drainQueue(maxJobs: 20);
+        expect(drainSummary.processedJobs, 8);
+        expect(drainSummary.skippedOrFailedJobs, 0);
+
+        final actualBgCostUsd = estimateConsolidationCostUsd(
+          TokenUsage(
+            promptTokens: actualBgPromptTokens,
+            outputTokens: actualBgOutputTokens,
+            totalTokens: actualBgPromptTokens + actualBgOutputTokens,
+          ),
+          catalog: _fixedCostCatalog,
+          presetId: 'openai',
+          requestedModelId: 'gpt-4.1-mini',
+          protocol: ApiProtocol.openaiCompletions.name,
+        );
+
+        // 对照估算：旧版 8 个短会话逐次调用且每次盲目附带全部 40 条已有记忆的输入开销。
+        final all40Mems = (await h.memories.listAuthorized(
+          scope: MemoryAccessScope.assistantProjectAndGlobal,
+          assistantId: h.mainAssistant.id,
+          projectId: project.id,
+        )).take(40).toList();
+        final legacy40MemPayload = jsonEncode([
+          for (final m in all40Mems)
+            {'id': m.id, 'topic': m.topic, 'content': m.content},
+        ]);
+        final legacyPerCallPrompt =
+            ContextBudget.estimateText(legacy40MemPayload) + 420;
+        final legacyBgPromptTokens = legacyPerCallPrompt * 8;
+        final legacyBgOutputTokens = actualBgOutputTokens;
+        final legacyBgCostUsd = estimateConsolidationCostUsd(
+          TokenUsage(
+            promptTokens: legacyBgPromptTokens,
+            outputTokens: legacyBgOutputTokens,
+            totalTokens: legacyBgPromptTokens + legacyBgOutputTokens,
+          ),
+          catalog: _fixedCostCatalog,
+          presetId: 'openai',
+          requestedModelId: 'gpt-4.1-mini',
+          protocol: ApiProtocol.openaiCompletions.name,
+        );
+
+        final r10 = cmpResults[10]!;
+        final r40 = cmpResults[40]!;
+        final report = StringBuffer()
+          ..writeln('')
+          ..writeln('=== Issue #52 验收 #5：同一组 36 会话 10 vs 40 候选与后台合批对照 ===')
+          ..writeln(
+            '条件：离线本地基准（加密 SQLite + 确定性 Stub，不含真实远端网络首字延迟 TTFT）；'
+            '窗口=128000，剩余=96000，36授权+2禁入会话，9类评估用例；单价(gpt-4.1-mini \$0.40/\$1.60 per 1M)',
+          )
+          ..writeln(
+            '| 候选配置 | 关键事实命中 | 深历史(11..40)命中 | 无关注入(条/Tok) | 额外回读 | 摘要/近期/记忆峰值Tok | 闲聊动态Tok | 禁入泄漏 | 本地装配 p50/p95(ms) |',
+          )
+          ..writeln('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+          ..writeln(
+            '| 10 候选（旧默认） | ${r10.keyHits}/${r10.keyTotal} | ${r10.deepHits}/${r10.deepTotal} | ${r10.irrelevantItems} / ${r10.irrelevantTokens} | ${r10.extraReads} | ${r10.peakSummaryTokens} / ${r10.peakRecentTokens} / ${r10.peakMemoryTokens} | ${r10.chitchatTokens} | ${r10.forbiddenLeaks} | ${r10.p50Ms.toStringAsFixed(1)} / ${r10.p95Ms.toStringAsFixed(1)} |',
+          )
+          ..writeln(
+            '| 40 候选（新默认） | ${r40.keyHits}/${r40.keyTotal} | ${r40.deepHits}/${r40.deepTotal} | ${r40.irrelevantItems} / ${r40.irrelevantTokens} | ${r40.extraReads} | ${r40.peakSummaryTokens} / ${r40.peakRecentTokens} / ${r40.peakMemoryTokens} | ${r40.chitchatTokens} | ${r40.forbiddenLeaks} | ${r40.p50Ms.toStringAsFixed(1)} / ${r40.p95Ms.toStringAsFixed(1)} |',
+          )
+          ..writeln('')
+          ..writeln(
+            '| 后台整理模式（8段短会话 + 40条旧记忆） | 真实调用次数 | 输入 Token | 输出 Token | 估算费用(USD) |',
+          )
+          ..writeln('|---|---:|---:|---:|---:|')
+          ..writeln(
+            '| 旧基线（逐会话 + 盲带前40条记忆） | 8 | $legacyBgPromptTokens | $legacyBgOutputTokens | \$${legacyBgCostUsd.toStringAsFixed(6)} |',
+          )
+          ..writeln(
+            '| Issue #52（相关记忆筛选 + 安全合批） | $actualBgCalls | $actualBgPromptTokens | $actualBgOutputTokens | \$${actualBgCostUsd.toStringAsFixed(6)} |',
+          );
+        debugPrint(report.toString());
+
+        // 强断言验收底线。
+        expect(r10.deepHits, 0, reason: '10 候选池覆盖不到第 12/18/26/34 位深历史会话');
+        expect(r40.deepHits, r40.deepTotal, reason: '40 候选池须 100% 命中深历史关键事实');
+        expect(r40.keyHits, r40.keyTotal);
+        expect(r40.extraReads, 0);
+        expect(r10.extraReads, greaterThan(r40.extraReads));
+        expect(r10.forbiddenLeaks, 0);
+        expect(r40.forbiddenLeaks, 0);
+        expect(r40.peakSummaryTokens, lessThanOrEqualTo(3000));
+        expect(r40.peakRecentTokens, lessThanOrEqualTo(4000));
+        expect(r40.peakMemoryTokens, lessThanOrEqualTo(2000));
+        expect(
+          r40.chitchatTokens,
+          lessThan(600),
+          reason: '纯闲聊动态上下文应远低于 128K 目标上限',
+        );
+        expect(
+          actualBgCalls,
+          lessThanOrEqualTo(2),
+          reason: '8 个同条件短会话应合批为最多 2 次真实调用（6+2）而非 8 次',
+        );
+        expect(actualBgPromptTokens, lessThan(legacyBgPromptTokens ~/ 2));
+        expect(actualBgCostUsd, lessThan(legacyBgCostUsd));
+      } finally {
+        h.embeddingService.dispose();
+        await h.db.close();
+        if (h.dir.existsSync()) h.dir.deleteSync(recursive: true);
+      }
+    });
+  });
+}
+
+class _DeterministicConsolidationStub implements AiProvider {
+  const _DeterministicConsolidationStub(this.onRequest);
+
+  final ({String text, int promptTokens, int outputTokens}) Function(
+    ChatRequest request,
+  )
+  onRequest;
+
+  @override
+  ApiProtocol get protocol => ApiProtocol.openaiCompletions;
+
+  @override
+  Future<List<ProfileModel>> listModels() async => const [];
+
+  @override
+  Stream<ChatChunk> streamChat(ChatRequest request) async* {
+    final res = onRequest(request);
+    yield TextDelta(partId: 't1', text: res.text);
+    yield UsageChunk(
+      usage: TokenUsage(
+        promptTokens: res.promptTokens,
+        outputTokens: res.outputTokens,
+        totalTokens: res.promptTokens + res.outputTokens,
+      ),
+    );
+    yield const ResponseModel('gpt-4.1-mini');
+    yield const ResponseEnd(complete: true);
+  }
 }

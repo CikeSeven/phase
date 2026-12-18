@@ -13,7 +13,7 @@ String anthropicCacheRetentionLabel(AnthropicCacheRetention retention) =>
       AnthropicCacheRetention.none => '关闭',
     };
 
-/// 服务商高级连接与多密钥分区：多 API Key 切换/轮询、代理、自定义加密请求头、Anthropic 缓存策略。
+/// 服务商高级连接与多密钥分区：多 API Key 切换/轮询、代理、自定义加密请求头、请求超时、Anthropic 缓存策略。
 class ProviderGatewaySection extends StatelessWidget {
   const ProviderGatewaySection({
     required this.protocol,
@@ -23,6 +23,7 @@ class ProviderGatewaySection extends StatelessWidget {
     required this.onEditApiKeys,
     required this.onEditProxy,
     required this.onEditHeaders,
+    required this.onEditTimeout,
     required this.onAnthropicCacheChanged,
     required this.onPromptCacheRoutingChanged,
     super.key,
@@ -35,6 +36,7 @@ class ProviderGatewaySection extends StatelessWidget {
   final VoidCallback onEditApiKeys;
   final VoidCallback onEditProxy;
   final VoidCallback onEditHeaders;
+  final VoidCallback onEditTimeout;
   final ValueChanged<PromptCacheRouting> onPromptCacheRoutingChanged;
   final ValueChanged<AnthropicCacheRetention> onAnthropicCacheChanged;
 
@@ -86,6 +88,13 @@ class ProviderGatewaySection extends StatelessWidget {
               title: '自定义请求头',
               subtitle: _headersSubtitle(),
               onTap: enabled ? onEditHeaders : null,
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('provider-timeout-row'),
+              icon: QiaoyueIcons.timedOut,
+              title: '请求超时',
+              subtitle: gatewayConfig.timeouts.summaryLabel(),
+              onTap: enabled ? onEditTimeout : null,
             ),
             if (protocol == ApiProtocol.openaiResponses ||
                 protocol == ApiProtocol.openaiCompletions)

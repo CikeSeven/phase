@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
+import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
@@ -13,8 +17,12 @@ import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/provider_credential_resolver.dart';
 import 'package:phase/providers/anthropic_messages/anthropic_decoder.dart';
+import 'package:phase/providers/anthropic_messages/anthropic_messages_provider.dart';
+import 'package:phase/providers/embedding_provider.dart';
 import 'package:phase/providers/google_generative_ai/google_decoder.dart';
+import 'package:phase/providers/google_generative_ai/google_generative_ai_provider.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
+import 'package:phase/providers/openai_responses/openai_responses_provider.dart';
 import 'package:phase/providers/openai_responses/responses_decoder.dart';
 import 'package:phase/providers/provider_headers.dart';
 import 'package:phase/providers/request_plan.dart';
@@ -350,4 +358,235 @@ void main() {
       expect(redacted, isNot(contains('proxy-secret-pw')));
     });
   });
+
+  group('服务商自定义超时模型、校验与协议透传', () {
+    test('默认首字超时为 600 秒，JSON 往返与非法值过滤正确', () {
+      const defaults = ProviderTimeoutConfig();
+      expect(defaults.isDefault, isTrue);
+      expect(defaults.firstByteTimeout, const Duration(seconds: 600));
+      expect(defaults.chunkIdleTimeout, const Duration(seconds: 120));
+      expect(defaults.connectTimeout, const Duration(seconds: 12));
+      expect(defaults.summaryLabel(), '默认 · 首字 600 秒');
+
+      const defaultGateway = ProviderGatewayConfig();
+      expect(defaultGateway.isDefault, isTrue);
+      expect(defaultGateway.encodeOrNull(), isNull);
+
+      const custom = ProviderTimeoutConfig(
+        connectTimeoutSeconds: 25,
+        firstByteTimeoutSeconds: 900,
+        chunkIdleTimeoutSeconds: 300,
+      );
+      expect(custom.isDefault, isFalse);
+      expect(custom.summaryLabel(), '首字 900 秒 · 空闲 300 秒 · 连接 25 秒');
+
+      final encoded = const ProviderGatewayConfig(timeouts: custom)
+          .encodeOrNull();
+      expect(encoded, isNotNull);
+      final decoded = ProviderGatewayConfig.decode(encoded);
+      expect(decoded.timeouts, custom);
+
+      // RunConnection 快照同步冻结自定义超时。
+      final conn = RunConnection(
+        profileId: 'p1',
+        protocol: ApiProtocol.openaiCompletions.name,
+        baseUrl: 'https://example.com/v1',
+        requiresKey: true,
+        gatewayConfig: const ProviderGatewayConfig(timeouts: custom),
+      );
+      final restoredConn = RunConnection.fromJson(conn.toJson());
+      expect(restoredConn.gatewayConfig.timeouts, custom);
+
+      // 越界与非法类型在反序列化时安全回退默认。
+      final sanitized = ProviderTimeoutConfig.fromJson(const {
+        'connectTimeoutSeconds': 999,
+        'firstByteTimeoutSeconds': 0,
+        'chunkIdleTimeoutSeconds': 'bad',
+      });
+      expect(sanitized.isDefault, isTrue);
+      expect(sanitized.firstByteTimeout, const Duration(seconds: 600));
+
+      // 输入解析校验边界。
+      expect(parseProviderTimeoutSeconds('', label: '首字超时', maxSeconds: 3600), (
+        value: null,
+        error: null,
+      ));
+      expect(
+        parseProviderTimeoutSeconds('0', label: '首字超时', maxSeconds: 3600).error,
+        '首字超时须在 1–3600 秒之间',
+      );
+      expect(
+        parseProviderTimeoutSeconds(
+          '3601',
+          label: '首字超时',
+          maxSeconds: 3600,
+        ).error,
+        '首字超时须在 1–3600 秒之间',
+      );
+      expect(
+        parseProviderTimeoutSeconds(
+          'abc',
+          label: '连接超时',
+          maxSeconds: 300,
+        ).error,
+        '连接超时须在 1–300 秒之间',
+      );
+      expect(
+        parseProviderTimeoutSeconds('180', label: '首字超时', maxSeconds: 3600),
+        (value: 180, error: null),
+      );
+    });
+
+    test('四协议与向量提供方均透传默认 600 秒与自定义超时至请求选项', () async {
+      final captured = <RequestOptions>[];
+      Dio makeDio({required String sseBody, String jsonBody = '{"data":[]}'}) {
+        final dio = Dio(BaseOptions(baseUrl: 'https://timeout.test/v1'));
+        dio.httpClientAdapter = _CapturingHttpAdapter((options) {
+          captured.add(options);
+          if (options.responseType == ResponseType.stream) {
+            return ResponseBody.fromString(
+              sseBody,
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['text/event-stream'],
+              },
+            );
+          }
+          return ResponseBody.fromString(
+            jsonBody,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+        return dio;
+      }
+
+      ProviderProfile profileFor(
+        ApiProtocol protocol, {
+        ProviderTimeoutConfig timeouts = const ProviderTimeoutConfig(),
+      }) => ProviderProfile(
+        id: 'p-${protocol.name}',
+        name: protocol.name,
+        protocol: protocol,
+        baseUrl: 'https://timeout.test/v1',
+        gatewayConfig: ProviderGatewayConfig(timeouts: timeouts),
+        createdAt: DateTime(2026),
+      );
+
+      const customTimeouts = ProviderTimeoutConfig(
+        connectTimeoutSeconds: 20,
+        firstByteTimeoutSeconds: 45,
+        chunkIdleTimeoutSeconds: 90,
+      );
+
+      // 1. 默认 600s 校验（OpenAI Completions）
+      final defaultProvider = OpenAiCompletionsProvider(
+        profile: profileFor(ApiProtocol.openaiCompletions),
+        apiKey: 'k',
+        dio: makeDio(
+          sseBody: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ),
+      );
+      await defaultProvider.streamChat(baseRequest()).drain<void>();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 600));
+
+      // 2. 四协议自定义超时（streamChat + listModels）
+      final completions = OpenAiCompletionsProvider(
+        profile: profileFor(
+          ApiProtocol.openaiCompletions,
+          timeouts: customTimeouts,
+        ),
+        apiKey: 'k',
+        dio: makeDio(
+          sseBody: 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ),
+      );
+      await completions.streamChat(baseRequest()).drain<void>();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+      await completions.listModels();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+
+      final responses = OpenAiResponsesProvider(
+        profile: profileFor(
+          ApiProtocol.openaiResponses,
+          timeouts: customTimeouts,
+        ),
+        apiKey: 'k',
+        dio: makeDio(
+          sseBody: 'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+        ),
+      );
+      await responses.streamChat(baseRequest()).drain<void>();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+      await responses.listModels();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+
+      final anthropic = AnthropicMessagesProvider(
+        profile: profileFor(
+          ApiProtocol.anthropicMessages,
+          timeouts: customTimeouts,
+        ),
+        apiKey: 'k',
+        dio: makeDio(sseBody: 'data: {"type":"message_stop"}\n\n'),
+      );
+      await anthropic.streamChat(baseRequest()).drain<void>();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+      await anthropic.listModels();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+
+      final google = GoogleGenerativeAiProvider(
+        profile: profileFor(
+          ApiProtocol.googleGenerativeAi,
+          timeouts: customTimeouts,
+        ),
+        apiKey: 'k',
+        dio: makeDio(
+          sseBody: 'data: {"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}\n\n',
+          jsonBody: '{"models":[]}',
+        ),
+      );
+      await google.streamChat(baseRequest()).drain<void>();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+      await google.listModels();
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+
+      // 3. 向量提供方自定义超时
+      final embedding = OpenAiEmbeddingProvider(
+        profile: profileFor(
+          ApiProtocol.openaiCompletions,
+          timeouts: customTimeouts,
+        ),
+        apiKey: 'k',
+        dio: makeDio(
+          sseBody: '',
+          jsonBody: '{"data":[{"index":0,"embedding":[0.5,0.5]}]}',
+        ),
+      );
+      await embedding.embed(
+        const EmbeddingRequest(
+          modelId: 'text-embedding-3-small',
+          inputs: ['a'],
+        ),
+      );
+      expect(captured.last.receiveTimeout, const Duration(seconds: 45));
+    });
+  });
+}
+
+class _CapturingHttpAdapter implements HttpClientAdapter {
+  _CapturingHttpAdapter(this._onFetch);
+
+  final ResponseBody Function(RequestOptions options) _onFetch;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => _onFetch(options);
+
+  @override
+  void close({bool force = false}) {}
 }

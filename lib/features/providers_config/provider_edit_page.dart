@@ -34,6 +34,7 @@ import 'provider_model_editor.dart';
 import 'provider_native_search_section.dart';
 import 'provider_preset_sheet.dart';
 import 'provider_proxy_dialog.dart';
+import 'provider_timeout_dialog.dart';
 import '../../core/widgets/icons/icons.dart';
 
 /// 服务商配置编辑页：新增确认后创建，已有配置的有效修改自动保存并支持显式保存。
@@ -301,6 +302,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                             onEditApiKeys: _editApiKeys,
                             onEditProxy: _editProxy,
                             onEditHeaders: _editHeaders,
+                            onEditTimeout: _editTimeout,
                             onPromptCacheRoutingChanged: (routing) {
                               if (_busy ||
                                   routing ==
@@ -582,6 +584,21 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       _gatewayDraft.applyProxy(result);
       _invalidateTest();
     });
+    _scheduleAutoSave();
+  }
+
+  Future<void> _editTimeout() async {
+    final result = await _showEditorModal(
+      () => showAppDialog<ProviderTimeoutConfig>(
+        context: context,
+        builder: (_) =>
+            ProviderTimeoutDialog(initialConfig: _gatewayDraft.config.timeouts),
+      ),
+    );
+    if (result == null || !mounted || result == _gatewayDraft.config.timeouts) {
+      return;
+    }
+    setState(() => _gatewayDraft.setTimeouts(result));
     _scheduleAutoSave();
   }
 

@@ -329,8 +329,19 @@ class DebugTraceViewData {
   String? get condition => metadata['condition'] as String?;
   String? get scoringPath => metadata['scoringPath'] as String?;
   String? get fallbackReason => metadata['fallbackReason'] as String?;
+  String? get summaryOrigin => metadata['summaryOrigin'] as String?;
+  String? get summarySourceLabel => metadata['summarySourceLabel'] as String?;
 
-  /// 判断是否匹配用户输入的授权记忆 ID（仅校验已出现在脱敏轨迹中的授权条目）。
+  List<String> get sourceEntryIds {
+    final raw = metadata['sourceEntryIds'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is String && item.isNotEmpty) item,
+    ];
+  }
+
+  /// 判断是否匹配用户输入的授权记忆 ID（覆盖单条记忆及核心信息/个人摘要聚合来源 ID）。
   bool matchesMemoryId(String normalizedMemoryId) {
     if (normalizedMemoryId.isEmpty) return false;
     if (id == normalizedMemoryId || id == 'memory:$normalizedMemoryId') {
@@ -341,6 +352,9 @@ class DebugTraceViewData {
       return true;
     }
     if (version.startsWith('m:$normalizedMemoryId:')) {
+      return true;
+    }
+    if (sourceEntryIds.contains(normalizedMemoryId)) {
       return true;
     }
     return false;
@@ -366,6 +380,10 @@ class DebugTraceRow extends StatelessWidget {
     final segment = trace.digestSegment;
     final coverage = trace.coverageLabel;
     final sourceRef = trace.sourceRef;
+    final summarySourceLabel = trace.summarySourceLabel;
+    final summaryIsFallback =
+        trace.summaryOrigin != null && trace.summaryOrigin != 'savedValid';
+    final sourceEntryIds = trace.sourceEntryIds;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -415,6 +433,14 @@ class DebugTraceRow extends StatelessWidget {
                 tone: meta.tone,
                 showDot: false,
               ),
+              if (summarySourceLabel != null && summarySourceLabel.isNotEmpty)
+                QiaoyueStatusPill(
+                  label: '摘要：$summarySourceLabel',
+                  tone: summaryIsFallback
+                      ? QiaoyuePillTone.progress
+                      : QiaoyuePillTone.ready,
+                  showDot: false,
+                ),
               if (segment != null && segment.isNotEmpty)
                 QiaoyueStatusPill(
                   label: formatDigestSegmentLabel(segment),
@@ -468,7 +494,8 @@ class DebugTraceRow extends StatelessWidget {
             ),
           ],
           if ((coverage != null && coverage.isNotEmpty) ||
-              (sourceRef != null && sourceRef.isNotEmpty)) ...[
+              (sourceRef != null && sourceRef.isNotEmpty) ||
+              sourceEntryIds.isNotEmpty) ...[
             const SizedBox(height: 3),
             Wrap(
               spacing: 8,
@@ -492,6 +519,15 @@ class DebugTraceRow extends StatelessWidget {
                       color: qy.ink2,
                     ),
                   ),
+                if (sourceEntryIds.isNotEmpty)
+                  Text(
+                    '来源 ID：${_formatSourceEntryIds(sourceEntryIds)}',
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11,
+                      height: 16,
+                      color: qy.ink2,
+                    ),
+                  ),
               ],
             ),
           ],
@@ -499,6 +535,11 @@ class DebugTraceRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _formatSourceEntryIds(List<String> ids) {
+  if (ids.length <= 4) return ids.join(', ');
+  return '${ids.take(4).join(', ')} 等 ${ids.length} 条';
 }
 
 /// 解析后的单次请求个性化脱敏视图（纯只读，零原文/向量/密钥）。

@@ -421,4 +421,166 @@ mod tests {
         ));
         server.abort();
     }
+
+    #[test]
+    fn timeout_config_defaults_to_600s_first_byte() {
+        let cfg = TimeoutConfig::default();
+        assert_eq!(cfg.connect, Duration::from_secs(12));
+        assert_eq!(cfg.first_byte, Duration::from_secs(600));
+        assert_eq!(cfg.chunk_idle, Duration::from_secs(120));
+    }
+
+    #[tokio::test]
+    async fn first_byte_timeout_covers_slow_first_token_after_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let _ = sock.write_all(head.as_bytes()).await;
+                // Wait longer than chunk_idle (120ms) but within first_byte (800ms).
+                tokio::time::sleep(Duration::from_millis(260)).await;
+                let chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                let framed = format!("{:x}\r\n{}\r\n0\r\n\r\n", chunk.len(), chunk);
+                let _ = sock.write_all(framed.as_bytes()).await;
+            }
+        });
+
+        let spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: format!("http://127.0.0.1:{}/v1/chat/completions", addr.port()),
+            headers: vec![],
+            body: b"{}".to_vec(),
+            proxy: ProxyConfig {
+                mode: ProxyMode::Direct,
+                ..Default::default()
+            },
+            timeouts: TimeoutConfig {
+                connect: Duration::from_secs(2),
+                first_byte: Duration::from_millis(800),
+                chunk_idle: Duration::from_millis(120),
+                total: None,
+            },
+            hedging: HedgingConfig::default(),
+        };
+
+        let mut received = String::new();
+        let res = run_chat_stream(
+            None,
+            ApiProtocol::OpenaiCompletions,
+            spec,
+            Duration::from_millis(1),
+            |batch| {
+                for ev in &batch.events {
+                    if let ProtoEvent::TextDelta { text, .. } = ev {
+                        received.push_str(text);
+                    }
+                }
+                true
+            },
+        )
+        .await;
+        assert!(res.is_ok(), "expected slow first token within first_byte to succeed: {res:?}");
+        assert_eq!(received, "ready");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn custom_first_byte_and_chunk_idle_timeouts_fire_distinctly() {
+        // 1. Server flushes headers + non-token meta chunk then stalls: must trip first_byte.
+        let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr1 = listener1.local_addr().unwrap();
+        let server1 = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener1.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let _ = sock.write_all(head.as_bytes()).await;
+                let meta = "data: {\"model\":\"r1\",\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+                let framed = format!("{:x}\r\n{}\r\n", meta.len(), meta);
+                let _ = sock.write_all(framed.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
+        let spec1 = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: format!("http://127.0.0.1:{}/v1/chat/completions", addr1.port()),
+            headers: vec![],
+            body: b"{}".to_vec(),
+            proxy: ProxyConfig {
+                mode: ProxyMode::Direct,
+                ..Default::default()
+            },
+            timeouts: TimeoutConfig {
+                connect: Duration::from_secs(2),
+                first_byte: Duration::from_millis(220),
+                chunk_idle: Duration::from_secs(5),
+                total: None,
+            },
+            hedging: HedgingConfig::default(),
+        };
+        let err1 = run_chat_stream(
+            None,
+            ApiProtocol::OpenaiCompletions,
+            spec1,
+            Duration::from_millis(1),
+            |_| true,
+        )
+        .await
+        .expect_err("expected first_byte timeout before first token");
+        assert_eq!(err1.category, NetErrorCategory::Timeout);
+        assert!(err1.message.contains("等待首字响应超时"), "got: {}", err1.message);
+        assert!(!err1.zero_byte_connect);
+        server1.abort();
+
+        // 2. Server emits first token then stalls: must trip chunk_idle.
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let server2 = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener2.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let _ = sock.write_all(head.as_bytes()).await;
+                let chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+                let framed = format!("{:x}\r\n{}\r\n", chunk.len(), chunk);
+                let _ = sock.write_all(framed.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+
+        let spec2 = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: format!("http://127.0.0.1:{}/v1/chat/completions", addr2.port()),
+            headers: vec![],
+            body: b"{}".to_vec(),
+            proxy: ProxyConfig {
+                mode: ProxyMode::Direct,
+                ..Default::default()
+            },
+            timeouts: TimeoutConfig {
+                connect: Duration::from_secs(2),
+                first_byte: Duration::from_secs(5),
+                chunk_idle: Duration::from_millis(200),
+                total: None,
+            },
+            hedging: HedgingConfig::default(),
+        };
+        let err2 = run_chat_stream(
+            None,
+            ApiProtocol::OpenaiCompletions,
+            spec2,
+            Duration::from_millis(1),
+            |_| true,
+        )
+        .await
+        .expect_err("expected chunk_idle timeout after first token");
+        assert_eq!(err2.category, NetErrorCategory::Timeout);
+        assert!(err2.message.contains("流式响应空闲超时"), "got: {}", err2.message);
+        assert!(!err2.zero_byte_connect);
+        server2.abort();
+    }
 }

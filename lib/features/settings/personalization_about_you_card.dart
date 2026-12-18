@@ -20,6 +20,7 @@ import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/repositories/memory_governance.dart';
 import '../../data/repositories/memory_repository.dart';
+import '../../data/repositories/memory_summary_resolver.dart';
 import '../chat/chat_controller.dart';
 import '../memory/memory_entries_view.dart';
 import '../memory/memory_ui_helpers.dart';
@@ -226,41 +227,16 @@ class _PersonalizationAboutYouCardState
 
   List<MemorySummaryItem> _resolveDisplayItems({
     required List<MemoryEntry> activeGlobal,
-    required Map<String, MemoryEntry> entryById,
     required MemorySummary? globalSummary,
   }) {
-    if (globalSummary != null &&
-        globalSummary.valid &&
-        globalSummary.structuredItems.isNotEmpty) {
-      final allValid = globalSummary.structuredItems.every((item) {
-        if (item.sourceEntryIds.isEmpty) return false;
-        for (final id in item.sourceEntryIds) {
-          final entry = entryById[id];
-          if (entry == null) return false;
-          final expectedRev = item.sourceRevisions[id];
-          if (expectedRev != null && entry.revision != expectedRev) {
-            return false;
-          }
-        }
-        return true;
-      });
-      if (allValid) return globalSummary.structuredItems;
-    }
-
-    // 摘要尚未生成或已失效时，纯本地按事实源优先级派生展示，不在 build() 写库。
-    final sorted = [...activeGlobal]..sort(_comparePriority);
-    return [
-      for (final entry in sorted.take(_maxVisibleItems))
-        MemorySummaryItem(
-          id: entry.id,
-          topic: entry.topic.trim().isNotEmpty
-              ? entry.topic.trim()
-              : entry.category.label,
-          text: entry.content.replaceAll(RegExp(r'\s+'), ' ').trim(),
-          sourceEntryIds: [entry.id],
-          sourceRevisions: {entry.id: entry.revision},
-        ),
-    ];
+    // 与聊天上下文装配共用纯本地增量回退逻辑：保留仍有效的要点、只补受影响部分，不在 build() 写库。
+    final resolved = MemorySummaryResolver.resolve(
+      scopeType: MemoryScopeType.global,
+      activeEntries: activeGlobal,
+      storedSummary: globalSummary,
+      maxItems: _maxVisibleItems,
+    );
+    return resolved?.items ?? const [];
   }
 
   @override
@@ -405,7 +381,6 @@ class _PersonalizationAboutYouCardState
     final qy = context.qy;
     final items = _resolveDisplayItems(
       activeGlobal: activeGlobal,
-      entryById: entryById,
       globalSummary: globalSummary,
     );
     final visible = items.take(_maxVisibleItems).toList();
@@ -1327,16 +1302,4 @@ class _MultiSourceDraftCard extends StatelessWidget {
       ),
     );
   }
-}
-
-int _comparePriority(MemoryEntry a, MemoryEntry b) {
-  if (a.locked != b.locked) return a.locked ? -1 : 1;
-  if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-  if (a.isUserConfirmed != b.isUserConfirmed) {
-    return a.isUserConfirmed ? -1 : 1;
-  }
-  if (a.legacyConfirmationUnknown != b.legacyConfirmationUnknown) {
-    return a.legacyConfirmationUnknown ? -1 : 1;
-  }
-  return b.updatedAt.compareTo(a.updatedAt);
 }
