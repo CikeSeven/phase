@@ -38,7 +38,7 @@ final class UiPerceptionControllerProvider
   }) : super(
          retry: null,
          name: r'uiPerceptionControllerProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -78,7 +78,7 @@ final class UiPerceptionControllerProvider
 }
 
 String _$uiPerceptionControllerHash() =>
-    r'927070849160bdb0637d331a663a1f4b37156d30';
+    r'9f92d396dd4a4053a974b592cf65ee0a80981cf0';
 
 /// 会话级输入栏界面状态感知控制器（Riverpod 3 Notifier）。
 ///
@@ -102,7 +102,7 @@ final class UiPerceptionControllerFamily extends $Family
         name: r'uiPerceptionControllerProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
   /// 会话级输入栏界面状态感知控制器（Riverpod 3 Notifier）。

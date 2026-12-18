@@ -12,6 +12,8 @@ import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/repositories/memory_consolidation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../memory/dreaming/dreaming_scheduler.dart';
+import '../../memory/memory_consolidation_records_sheet.dart';
 import 'awareness/context_awareness_models.dart';
 import 'awareness/context_orchestrator.dart';
 import 'chat_context_coordinator.dart';
@@ -72,6 +74,7 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
       inMemory: store.metadataFor(conversationId),
       persistedRecords: requests,
     );
+    final dreamingRunning = ref.watch(isDreamingRunningProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -94,10 +97,12 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
         switch (_tab) {
           _ContextDebugTab.preview => _buildPreviewTab(
             qy: qy,
+            conversationId: conversationId,
             previewAsync: previewAsync,
             live: live,
             persistedMeta: persistedMeta,
             statsAsync: statsAsync,
+            dreamingRunning: dreamingRunning,
           ),
           _ContextDebugTab.dispatched => DispatchedRequestsTab(
             history: dispatchedHistory,
@@ -140,10 +145,12 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
 
   Widget _buildPreviewTab({
     required QiaoyueColors qy,
+    required String conversationId,
     required AsyncValue<NextTurnContextPreview?> previewAsync,
     required ContextAssemblyDiagnostics? live,
     required Map<String, dynamic>? persistedMeta,
     required AsyncValue<MemoryConsolidationStats> statsAsync,
+    required bool dreamingRunning,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -213,7 +220,14 @@ class _ContextDebugPanelState extends ConsumerState<ContextDebugPanel> {
         statsAsync.when(
           loading: () => const DebugMutedCard(text: '正在读取整理统计…'),
           error: (_, _) => const DebugMutedCard(text: '暂时无法读取整理统计'),
-          data: (stats) => _DreamingStatsCard(stats: stats),
+          data: (stats) => _DreamingStatsCard(
+            stats: stats,
+            isRunning: dreamingRunning,
+            onOpenRecords: () => showMemoryConsolidationRecordsSheet(
+              context,
+              conversationId: conversationId,
+            ),
+          ),
         ),
       ],
     );
@@ -375,14 +389,32 @@ class _PersistedMetadataSection extends StatelessWidget {
 }
 
 class _DreamingStatsCard extends StatelessWidget {
-  const _DreamingStatsCard({required this.stats});
+  const _DreamingStatsCard({
+    required this.stats,
+    required this.isRunning,
+    required this.onOpenRecords,
+  });
 
   final MemoryConsolidationStats stats;
+  final bool isRunning;
+  final VoidCallback onOpenRecords;
 
   @override
   Widget build(BuildContext context) {
+    final active = isRunning || stats.activeJobs > 0;
     return QiaoyueGroupedCard(
       children: [
+        if (active)
+          DebugKeyValueRow(
+            label: '当前状态',
+            value: stats.queuedJobs > 0
+                ? '整理中 · 排队 ${stats.queuedJobs}'
+                : '正在整理…',
+            pill: const QiaoyueStatusPill(
+              label: '整理中',
+              tone: QiaoyuePillTone.progress,
+            ),
+          ),
         DebugKeyValueRow(
           label: '整理任务',
           value:
@@ -402,6 +434,15 @@ class _DreamingStatsCard extends StatelessWidget {
             label: '平均耗时',
             value: '${stats.averageLatencyMs} ms',
           ),
+        QiaoyueSettingsRow(
+          key: const ValueKey('context-debug-consolidation-records'),
+          icon: QiaoyueIcons.logs,
+          title: '查看整理记录',
+          subtitle: stats.totalJobs > 0
+              ? '共 ${stats.totalJobs} 条任务，查看每条状态与详情'
+              : '查看每次整理状态、产出与失败原因',
+          onTap: onOpenRecords,
+        ),
       ],
     );
   }

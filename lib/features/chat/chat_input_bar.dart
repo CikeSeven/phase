@@ -18,16 +18,9 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/message_part.dart';
-import '../../../data/models/personalization.dart';
 import '../../../data/models/writing_block.dart';
-import '../../../data/repositories/conversation_repository.dart';
-import '../../../data/repositories/generated_ui_repository.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
-import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/writing_block_repository.dart';
-import '../generative_ui/engine/ui_branch_topology.dart';
-import '../generative_ui/state/ui_perception_controller.dart';
-import '../generative_ui/widgets/ui_perception_chip.dart';
 import '../writing_block/writing_block_chat_scope.dart';
 import '../writing_block/writing_block_perception.dart';
 import '../writing_block/writing_block_session.dart';
@@ -49,6 +42,7 @@ import 'context/context_usage_indicator.dart';
 import 'extensions_picker_sheet.dart';
 import 'model_selection.dart';
 import 'permission_mode_menu.dart';
+import 'ui_perception_send_helper.dart';
 import 'workspace_picker_sheet.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -239,12 +233,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
     if (canSend != _canSend) {
       setState(() => _canSend = canSend);
-    }
-    final activeId = ref.read(activeConversationProvider).conversationId;
-    if (activeId != null) {
-      ref
-          .read(uiPerceptionControllerProvider(activeId).notifier)
-          .setDraftText(_controller.text);
     }
   }
 
@@ -548,8 +536,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
                     onTap: _openWorkspacePicker,
                     onReset: _resetWorkspace,
                   ),
-                if (conversationId != null && !isEditingHistory)
-                  _buildPerceptionChip(conversationId),
                 if (conversationId != null && !isEditingHistory)
                   _buildWritingBlockChip(conversationId),
                 if (_attachments.isNotEmpty)
@@ -885,7 +871,8 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       } else {
         if (editingTarget != null) _cancelEditing();
         final uiEvents = <UiEventPart>[
-          if (activeId != null) ..._freezePerceptionForSend(activeId),
+          if (activeId != null)
+            ...freezeUiPerceptionEventsForSend(ref, activeId),
         ];
         if (activeId != null) {
           final freezeResult = await _freezeWritingBlockForSubmit(
@@ -1032,73 +1019,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     return ref.read(modelSelectionProvider).value?.supportsImages ?? true;
   }
 
-  bool _isUiPerceptionEnabled(
-    ConversationThread thread, {
-    required bool watch,
-  }) {
-    final global = watch
-        ? ref.watch(personalizationSettingsProvider).value
-        : ref.read(personalizationSettingsProvider).value;
-    final active = watch
-        ? ref.watch(activeConversationProvider)
-        : ref.read(activeConversationProvider);
-    final assistant = watch
-        ? ref.watch(currentAssistantProvider(active))
-        : ref.read(currentAssistantProvider(active));
-    return resolveEffectiveContextPolicy(
-      global: global ?? const GlobalPersonalizationSettings(),
-      assistantPolicy: assistant?.contextPolicy,
-      legacyAssistantMemoryScope: assistant?.memoryScope,
-      isTemporarySession: thread.conversation.isTemporary,
-      sessionPolicy: thread.conversation.sessionContextPolicy,
-      hasProject: thread.conversation.projectId != null,
-    ).uiPerceptionEnabled;
-  }
-
-  Widget _buildPerceptionChip(String conversationId) {
-    final thread = ref.watch(conversationThreadProvider(conversationId)).value;
-    if (thread == null) return const SizedBox.shrink();
-    final hasAnyUi = thread.branch.any(
-      (m) => m.parts.any((p) => p is GeneratedUiPart),
-    );
-    if (!hasAnyUi) return const SizedBox.shrink();
-    if (!_isUiPerceptionEnabled(thread, watch: true)) {
-      return const SizedBox.shrink();
-    }
-
-    final uiStates =
-        ref
-            .watch(
-              conversationUiStatesProvider(
-                conversationId,
-                branchScopeKey: thread.activeBranchId,
-              ),
-            )
-            .value ??
-        const {};
-    // 监听草稿手动覆盖态触发芯片与相关性重算
-    ref.watch(uiPerceptionControllerProvider(conversationId));
-    final topology = UiBranchTopology.build(
-      branchMessages: thread.branch,
-      stateRecords: uiStates,
-    );
-    if (topology.perceptionCandidates.isEmpty) return const SizedBox.shrink();
-
-    final notifier = ref.read(
-      uiPerceptionControllerProvider(conversationId).notifier,
-    );
-    final evaluated = notifier.evaluate(topology.perceptionCandidates);
-    if (evaluated.isEmpty) return const SizedBox.shrink();
-
-    return UiPerceptionChip(
-      blocks: evaluated,
-      onToggleUi: notifier.setUiIncluded,
-      onToggleField: notifier.toggleFieldExcluded,
-      onDropAll: notifier.dropAll,
-      onUndoDropAll: notifier.undoDropAll,
-    );
-  }
-
   Widget _buildWritingBlockChip(String conversationId) {
     final thread = ref.watch(conversationThreadProvider(conversationId)).value;
     if (thread == null) return const SizedBox.shrink();
@@ -1180,65 +1100,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
           composerText: composerText,
           registerPendingPolish: registerPendingPolish,
         );
-  }
-
-  List<UiEventPart> _freezePerceptionForSend(String conversationId) {
-    final thread = ref.read(conversationThreadProvider(conversationId)).value;
-    if (thread == null) return const [];
-    final hasAnyUi = thread.branch.any(
-      (m) => m.parts.any((p) => p is GeneratedUiPart),
-    );
-    if (!hasAnyUi) return const [];
-    if (!_isUiPerceptionEnabled(thread, watch: false)) return const [];
-    final uiStates =
-        ref
-            .read(
-              conversationUiStatesProvider(
-                conversationId,
-                branchScopeKey: thread.activeBranchId,
-              ),
-            )
-            .value ??
-        const {};
-    final topology = UiBranchTopology.build(
-      branchMessages: thread.branch,
-      stateRecords: uiStates,
-    );
-    if (topology.perceptionCandidates.isEmpty) return const [];
-    final frozen = ref
-        .read(uiPerceptionControllerProvider(conversationId).notifier)
-        .freezeAndReset(topology.perceptionCandidates);
-    if (frozen.isEmpty) return const [];
-    final label = frozen.uiCount == 1
-        ? '${frozen.blocks.first.title} · ${frozen.fieldCount} 项'
-        : '${frozen.uiCount} 个界面 · ${frozen.fieldCount} 项';
-    return [
-      UiEventPart(
-        kind: UiEventKind.stateSnapshot,
-        uiId: frozen.blocks.first.uiId,
-        title: label,
-        fields: [
-          for (final b in frozen.blocks)
-            for (final f in b.fields)
-              if (!f.excluded)
-                UiEventField(
-                  label: frozen.uiCount > 1
-                      ? '${b.title} · ${f.label}'
-                      : f.label,
-                  value: f.currentText,
-                  initialValue: f.initialText,
-                  uiTitle: b.title,
-                  uiId: b.uiId,
-                  revision: b.revision,
-                  derived: f.derived,
-                ),
-        ],
-        observationText: frozen.observationText,
-        frozenAt: frozen.frozenAt,
-        uiCount: frozen.uiCount,
-        fieldCount: frozen.fieldCount,
-      ),
-    ];
   }
 
   static String _shortWorkspaceLabel(String path) {

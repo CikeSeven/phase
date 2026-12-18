@@ -93,6 +93,83 @@ final class ConsolidationJobsProvider
 
 String _$consolidationJobsHash() => r'a7d469199d1d71a3003eb59f9c5a6f4003ba417e';
 
+@ProviderFor(consolidationJob)
+final consolidationJobProvider = ConsolidationJobFamily._();
+
+final class ConsolidationJobProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<MemoryConsolidationJob?>,
+          MemoryConsolidationJob?,
+          Stream<MemoryConsolidationJob?>
+        >
+    with
+        $FutureModifier<MemoryConsolidationJob?>,
+        $StreamProvider<MemoryConsolidationJob?> {
+  ConsolidationJobProvider._({
+    required ConsolidationJobFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'consolidationJobProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$consolidationJobHash();
+
+  @override
+  String toString() {
+    return r'consolidationJobProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $StreamProviderElement<MemoryConsolidationJob?> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<MemoryConsolidationJob?> create(Ref ref) {
+    final argument = this.argument as String;
+    return consolidationJob(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ConsolidationJobProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$consolidationJobHash() => r'804435b83c8fbe44fca40a2f92b18af01f8768c6';
+
+final class ConsolidationJobFamily extends $Family
+    with $FunctionalFamilyOverride<Stream<MemoryConsolidationJob?>, String> {
+  ConsolidationJobFamily._()
+    : super(
+        retry: null,
+        name: r'consolidationJobProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  ConsolidationJobProvider call(String jobId) =>
+      ConsolidationJobProvider._(argument: jobId, from: this);
+
+  @override
+  String toString() => r'consolidationJobProvider';
+}
+
 @ProviderFor(awaitingApprovalConsolidationJobs)
 final awaitingApprovalConsolidationJobsProvider =
     AwaitingApprovalConsolidationJobsProvider._();

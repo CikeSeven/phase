@@ -14,6 +14,7 @@ class UiPerceptionDraftState {
     this.droppedAll = false,
     this.previousOverridesBeforeDropAll = const {},
     this.previousExcludedBeforeDropAll = const {},
+    this.liveStateRecords = const {},
   });
 
   final String draftText;
@@ -30,6 +31,9 @@ class UiPerceptionDraftState {
   final Map<String, bool> previousOverridesBeforeDropAll;
   final Set<String> previousExcludedBeforeDropAll;
 
+  /// 内存中的实时最新 UI 状态（消除 160ms 防抖落库窗口，确保拖完滑块立刻发送也能读取最新值）。
+  final Map<String, GeneratedUiStateRecord> liveStateRecords;
+
   UiPerceptionDraftState copyWith({
     String? draftText,
     Map<String, bool>? manualOverrides,
@@ -37,6 +41,7 @@ class UiPerceptionDraftState {
     bool? droppedAll,
     Map<String, bool>? previousOverridesBeforeDropAll,
     Set<String>? previousExcludedBeforeDropAll,
+    Map<String, GeneratedUiStateRecord>? liveStateRecords,
   }) => UiPerceptionDraftState(
     draftText: draftText ?? this.draftText,
     manualOverrides: manualOverrides ?? this.manualOverrides,
@@ -46,6 +51,7 @@ class UiPerceptionDraftState {
         previousOverridesBeforeDropAll ?? this.previousOverridesBeforeDropAll,
     previousExcludedBeforeDropAll:
         previousExcludedBeforeDropAll ?? this.previousExcludedBeforeDropAll,
+    liveStateRecords: liveStateRecords ?? this.liveStateRecords,
   );
 }
 
@@ -55,7 +61,7 @@ class UiPerceptionDraftState {
 /// - 输入：输入框草稿文本、用户点按「引用此界面」/ 浮层勾选 / 删字段 / 全部不带 / 撤销
 /// - 输出：[UiPerceptionDraftState]，配合 [UiStatePerceptionEngine] 实时计算芯片与浮层数据
 /// - 副作用：无持久化副作用；仅在内存维持本次待发送草稿的手动覆盖，发送后重置
-@riverpod
+@Riverpod(keepAlive: true)
 class UiPerceptionController extends _$UiPerceptionController {
   @override
   UiPerceptionDraftState build(String conversationId) =>
@@ -109,9 +115,32 @@ class UiPerceptionController extends _$UiPerceptionController {
     );
   }
 
-  /// 用户点击发送并冻结快照后清空本次手动覆盖（保留默认感知能力给下一轮）。
+  /// 同步记录某个 UI 块的最新交互状态，确保未完成防抖落库前点发送也能读取实时值。
+  void recordLiveState(GeneratedUiStateRecord record) {
+    final next = Map<String, GeneratedUiStateRecord>.of(state.liveStateRecords);
+    next[record.blockId] = record;
+    state = state.copyWith(liveStateRecords: next);
+  }
+
+  /// 将数据库持久化状态与内存实时状态合并（同 blockId 取更新更晚者）。
+  Map<String, GeneratedUiStateRecord> mergeStateRecords(
+    Map<String, GeneratedUiStateRecord> persisted,
+  ) {
+    if (state.liveStateRecords.isEmpty) return persisted;
+    final merged = Map<String, GeneratedUiStateRecord>.of(persisted);
+    for (final entry in state.liveStateRecords.entries) {
+      final existing = merged[entry.key];
+      if (existing == null ||
+          !entry.value.updatedAt.isBefore(existing.updatedAt)) {
+        merged[entry.key] = entry.value;
+      }
+    }
+    return merged;
+  }
+
+  /// 用户点击发送并冻结快照后清空本次手动覆盖（保留实时状态缓存与默认感知能力给下一轮）。
   void resetAfterSend() {
-    state = const UiPerceptionDraftState();
+    state = UiPerceptionDraftState(liveStateRecords: state.liveStateRecords);
   }
 
   /// 基于当前候选集评估全部界面状态列表。
@@ -127,6 +156,25 @@ class UiPerceptionController extends _$UiPerceptionController {
       droppedAll: state.droppedAll,
       now: now,
     );
+  }
+
+  /// 在发送瞬间冻结「自上次发送后有新更新」或「手动引用」的界面状态，并重置本次手动覆盖。
+  UiFrozenSnapshot freezeUpdatesAndReset(
+    List<UiPerceptionCandidate> candidates, {
+    DateTime? updatedAfter,
+    DateTime? now,
+  }) {
+    final engine = UiStatePerceptionEngine();
+    final evaluated = engine.evaluateUpdatesForSend(
+      candidates: candidates,
+      updatedAfter: updatedAfter,
+      manualOverrides: state.manualOverrides,
+      excludedFieldKeys: state.excludedFieldKeys,
+      now: now,
+    );
+    final frozen = engine.freeze(evaluated, now: now);
+    resetAfterSend();
+    return frozen;
   }
 
   /// 在发送瞬间冻结当前选中的界面状态，并重置草稿覆盖态。

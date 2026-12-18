@@ -9,6 +9,7 @@ import '../../core/widgets/app_elastic_switch.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/memory_consolidation.dart';
 import '../../data/models/model_cost.dart';
 import '../../data/models/personalization.dart';
 import '../../data/models/tool_policy.dart';
@@ -429,6 +430,7 @@ class PersonalizationDreamingSection extends ConsumerWidget {
     required this.onPickModel,
     required this.onClearModel,
     required this.onRunNow,
+    required this.onOpenRecords,
     super.key,
   });
 
@@ -439,6 +441,7 @@ class PersonalizationDreamingSection extends ConsumerWidget {
   final VoidCallback onPickModel;
   final VoidCallback onClearModel;
   final VoidCallback onRunNow;
+  final VoidCallback onOpenRecords;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -666,28 +669,19 @@ class PersonalizationDreamingSection extends ConsumerWidget {
                 )
               : null,
         ),
-        if (stats != null) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: qy.surface,
-              borderRadius: AppRadius.panelAll,
-              border: Border.all(color: qy.line),
+        const SizedBox(height: 12),
+        QiaoyueGroupedCard(
+          children: [
+            QiaoyueSettingsRow(
+              key: const ValueKey('personalization-dreaming-records'),
+              icon: QiaoyueIcons.logs,
+              title: '整理记录',
+              subtitle: _recordsSubtitle(stats, runningNow: runningNow),
+              trailing: _recordsTrailingPill(stats, runningNow: runningNow),
+              onTap: onOpenRecords,
             ),
-            child: Text(
-              '累计完成 ${stats.completedJobs} 次整理 · 待审批 ${stats.pendingCandidateOps} 条 · '
-              '今日 ${stats.todayPromptTokens + stats.todayOutputTokens} token'
-              '（约 ${formatUsdCost(stats.todayEstimatedCostUsd)}）',
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 18 / 12.5,
-                color: qy.ink2,
-                fontFeatures: QiaoyueTypography.tabularFeatures,
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
           key: const ValueKey('personalization-run-dreaming-now'),
@@ -696,11 +690,55 @@ class PersonalizationDreamingSection extends ConsumerWidget {
           icon: runningNow
               ? const AppLoadingIndicator.small()
               : const QiaoyueIcon(QiaoyueIcons.refresh, size: 16),
-          label: Text(runningNow ? '正在整理…' : '立即整理'),
+          label: Text(
+            runningNow
+                ? ((stats?.queuedJobs ?? 0) > 0
+                      ? '正在整理…（排队 ${stats!.queuedJobs}）'
+                      : '正在整理…')
+                : '立即整理',
+          ),
         ),
       ],
     );
   }
+}
+
+String _recordsSubtitle(
+  MemoryConsolidationStats? stats, {
+  required bool runningNow,
+}) {
+  if (stats == null || stats.totalJobs == 0) {
+    return runningNow ? '正在检查增量消息并执行整理…' : '查看每次整理的状态、详情与未完成原因';
+  }
+  final prefix = runningNow ? '正在整理中 · ' : '';
+  return '$prefix完成 ${stats.completedJobs} · 失败 ${stats.failedJobs} · '
+      '待审 ${stats.pendingCandidateOps} 条 · '
+      '今日 ${stats.todayTotalTokens} token（约 ${formatUsdCost(stats.todayEstimatedCostUsd)}）';
+}
+
+Widget? _recordsTrailingPill(
+  MemoryConsolidationStats? stats, {
+  required bool runningNow,
+}) {
+  if (runningNow || (stats?.activeJobs ?? 0) > 0) {
+    return const QiaoyueStatusPill(
+      label: '整理中',
+      tone: QiaoyuePillTone.progress,
+    );
+  }
+  if ((stats?.pendingCandidateOps ?? 0) > 0) {
+    return QiaoyueStatusPill(
+      label: '待审 ${stats!.pendingCandidateOps}',
+      tone: QiaoyuePillTone.progress,
+    );
+  }
+  if ((stats?.failedJobs ?? 0) > 0) {
+    return QiaoyueStatusPill(
+      label: '失败 ${stats!.failedJobs}',
+      tone: QiaoyuePillTone.warning,
+    );
+  }
+  return null;
 }
 
 int _closestOption(int value, List<int> options) {

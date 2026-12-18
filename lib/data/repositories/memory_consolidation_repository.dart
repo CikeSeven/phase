@@ -319,7 +319,7 @@ class MemoryConsolidationRepository {
   }
 
   Stream<List<MemoryConsolidationJob>> watchRecentJobs({
-    int limit = 30,
+    int limit = 50,
   }) async* {
     try {
       yield* (db.select(db.memoryConsolidationJobs)
@@ -331,6 +331,19 @@ class MemoryConsolidationRepository {
       rethrow;
     } on Exception catch (error) {
       throw StorageFailure('读取记忆整理任务失败', cause: error);
+    }
+  }
+
+  Stream<MemoryConsolidationJob?> watchJob(String id) async* {
+    try {
+      yield* (db.select(db.memoryConsolidationJobs)
+            ..where((t) => t.id.equals(id)))
+          .watchSingleOrNull()
+          .map((row) => row == null ? null : _jobFromRow(row));
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取记忆整理任务详情失败', cause: error);
     }
   }
 
@@ -405,6 +418,8 @@ class MemoryConsolidationRepository {
         final rows = await db.select(db.memoryConsolidationJobs).get();
         var completed = 0;
         var failed = 0;
+        var running = 0;
+        var queued = 0;
         var awaitingJobs = 0;
         var awaitingOps = 0;
         var todayPrompt = 0;
@@ -423,6 +438,8 @@ class MemoryConsolidationRepository {
           }
           if (job.status == ConsolidationJobStatus.completed) completed++;
           if (job.status == ConsolidationJobStatus.failed) failed++;
+          if (job.status == ConsolidationJobStatus.running) running++;
+          if (job.status == ConsolidationJobStatus.queued) queued++;
           if (job.status == ConsolidationJobStatus.awaitingApproval) {
             awaitingJobs++;
             awaitingOps += job.pendingOps.length;
@@ -445,6 +462,8 @@ class MemoryConsolidationRepository {
           totalJobs: rows.length,
           completedJobs: completed,
           failedJobs: failed,
+          runningJobs: running,
+          queuedJobs: queued,
           pendingApprovalJobs: awaitingJobs,
           pendingCandidateOps: awaitingOps,
           todayPromptTokens: todayPrompt,
@@ -569,6 +588,12 @@ Future<MemoryConsolidationRepository> memoryConsolidationRepository(
 Stream<List<MemoryConsolidationJob>> consolidationJobs(Ref ref) async* {
   yield* (await ref.watch(memoryConsolidationRepositoryProvider.future))
       .watchRecentJobs();
+}
+
+@riverpod
+Stream<MemoryConsolidationJob?> consolidationJob(Ref ref, String jobId) async* {
+  yield* (await ref.watch(memoryConsolidationRepositoryProvider.future))
+      .watchJob(jobId);
 }
 
 @riverpod
