@@ -166,12 +166,9 @@ String? _manageSkillDetail(ToolCallRecord record) {
 }
 
 String? _toolSearchDetail(Map<String, dynamic> args) {
-  final rawTool = stringOrNull(args['tool']);
-  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
-  final rawQuery = stringOrNull(args['query']);
-  final query = rawQuery == null ? null : redactToolDisplayText(rawQuery);
-  final rawServer = stringOrNull(args['server']);
-  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
+  final tool = stringOrNull(args['tool']);
+  final query = stringOrNull(args['query']);
+  final server = stringOrNull(args['server']);
   final category = switch (stringOrNull(args['category'])?.toLowerCase()) {
     'builtin' => '内置工具',
     'mcp' => 'MCP 工具',
@@ -184,22 +181,17 @@ String? _toolSearchDetail(Map<String, dynamic> args) {
 }
 
 String? _mcpSearchDetail(Map<String, dynamic> args) {
-  final rawTool = stringOrNull(args['tool']);
-  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
-  final rawQuery = stringOrNull(args['query']);
-  final query = rawQuery == null ? null : redactToolDisplayText(rawQuery);
-  final rawServer = stringOrNull(args['server']);
-  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
+  final tool = stringOrNull(args['tool']);
+  final query = stringOrNull(args['query']);
+  final server = stringOrNull(args['server']);
   final target = tool ?? query;
   if (server != null && target != null) return '$server · $target';
   return target ?? server ?? '全部工具';
 }
 
 String? _mcpCallDetail(Map<String, dynamic> args) {
-  final rawServer = stringOrNull(args['server']);
-  final server = rawServer == null ? null : redactToolDisplayText(rawServer);
-  final rawTool = stringOrNull(args['tool']);
-  final tool = rawTool == null ? null : redactToolDisplayText(rawTool);
+  final server = stringOrNull(args['server']);
+  final tool = stringOrNull(args['tool']);
   if (server != null && tool != null) return '$server · $tool';
   return server ?? tool;
 }

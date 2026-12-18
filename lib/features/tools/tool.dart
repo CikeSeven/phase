@@ -73,7 +73,6 @@ class ToolContext {
     this.permissionGrant,
     this.checkPermission,
     this.remainingContextBudgetBytes,
-    this.markExternalActionDispatched,
   });
 
   final bool confirmed;
@@ -82,10 +81,6 @@ class ToolContext {
 
   /// 当前请求剩余的可用上下文字节预算（供 `mcp_search` / `tool_search` 做超大 Schema 预算保护）。
   final int? remainingContextBudgetBytes;
-
-  /// 由支持精确派发上报的工具（如 MCP / HTTP）在真正发出外部请求前调用，
-  /// 用于将「鉴权/建连前取消」与「已派发外部动作后结果不明」严格区分。
-  final void Function()? markExternalActionDispatched;
   final String conversationId;
   final String runId;
 
@@ -197,9 +192,6 @@ abstract class Tool {
 
   /// 确认页展示给用户的一句话动作摘要。
   String describeAction(Map<String, dynamic> arguments);
-
-  /// 是否由工具自身在真正发出不可逆外部动作（RPC/HTTP）前主动调用 [ToolContext.markExternalActionDispatched]。
-  bool get reportsExternalDispatch => false;
 
   /// Additional semantic validation before confirmation and platform preparation.
   String? validateArguments(Map<String, dynamic> arguments) => null;

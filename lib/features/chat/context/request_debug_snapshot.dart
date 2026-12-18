@@ -5,15 +5,7 @@ import '../../../data/models/token_usage.dart';
 import '../../../providers/request_plan.dart';
 import 'context_budget_governance.dart';
 
-/// 随请求发出的非图片文档附件原文标记（仅用于调试脱敏视图以占位符替换原文）。
-class RedactedAttachmentText {
-  const RedactedAttachmentText({required this.name, required this.content});
-
-  final String name;
-  final String content;
-}
-
-/// 请求载荷脱敏器：仅移除凭据、鉴权头、URL 敏感参数、文档附件原文与二进制 base64 正文，严格保留结构键序。
+/// 请求载荷脱敏器：仅移除凭据、鉴权头、URL 敏感参数与二进制 base64 正文，严格保留结构键序。
 abstract final class RequestRedactor {
   static const _sensitiveHeaderOrKeyTokens = [
     'authorization',
@@ -51,11 +43,6 @@ abstract final class RequestRedactor {
 
   static final _inlineSecretPattern = RegExp(
     r'(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,})',
-  );
-
-  static final _inlineSensitivePairPattern = RegExp(
-    r'''(["']?[A-Za-z0-9_.\-]*(?:access_token|refresh_token|id_token|api[_-]?key|apikey|private_key|authorization|credential|password|passwd|secret|cookie|bearer|token)["']?\s*[:=]\s*)(?:(?:Bearer|Basic|Token|Digest)\s+)?(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,}\]]+)''',
-    caseSensitive: false,
   );
 
   static Map<String, String> redactHeaders(
@@ -103,19 +90,12 @@ abstract final class RequestRedactor {
   static Map<String, dynamic> redactPayload(
     Map<String, dynamic> payload, {
     Iterable<String> extraSecrets = const [],
-    Iterable<RedactedAttachmentText> redactedAttachments = const [],
   }) {
     final normalizedSecrets = _normalizeSecrets(extraSecrets);
-    final normalizedAttachments = [
-      for (final item in redactedAttachments)
-        if (item.content.isNotEmpty) item,
-    ]..sort((a, b) => b.content.length.compareTo(a.content.length));
     final result = _redactValue(
       payload,
       parentKey: null,
       normalizedSecrets: normalizedSecrets,
-      redactedAttachments: normalizedAttachments,
-      inToolResult: false,
     );
     return result is Map<String, dynamic> ? result : const {};
   }
@@ -124,37 +104,16 @@ abstract final class RequestRedactor {
     Object? value, {
     required String? parentKey,
     required List<String> normalizedSecrets,
-    required List<RedactedAttachmentText> redactedAttachments,
-    required bool inToolResult,
   }) {
     if (value == null || value is num || value is bool) return value;
     if (value is String) {
       if (parentKey != null && _isSensitiveKey(parentKey)) {
         return '[REDACTED]';
       }
-      if (parentKey == 'arguments') {
-        return _redactJsonArgumentsString(value, normalizedSecrets);
-      }
       if (_looksLikeLargeBase64(value)) {
         return '[REDACTED_BINARY:${value.length}B]';
       }
-      if (inToolResult &&
-          (parentKey == 'content' ||
-              parentKey == 'output' ||
-              parentKey == 'text' ||
-              parentKey == 'result')) {
-        return _redactToolResultString(value, normalizedSecrets);
-      }
-      var text = value;
-      if (redactedAttachments.isNotEmpty &&
-          (parentKey == 'text' || parentKey == 'content')) {
-        text = _redactAttachmentTexts(
-          text,
-          redactedAttachments,
-          normalizedSecrets,
-        );
-      }
-      return _redactStringNormalized(text, normalizedSecrets);
+      return _redactStringNormalized(value, normalizedSecrets);
     }
     if (value is List) {
       return [
@@ -163,18 +122,10 @@ abstract final class RequestRedactor {
             item,
             parentKey: parentKey,
             normalizedSecrets: normalizedSecrets,
-            redactedAttachments: redactedAttachments,
-            inToolResult: inToolResult,
           ),
       ];
     }
     if (value is Map) {
-      final isToolResultNode =
-          inToolResult ||
-          parentKey == 'functionResponse' ||
-          value['role'] == 'tool' ||
-          value['type'] == 'tool_result' ||
-          value['type'] == 'function_call_output';
       final out = <String, dynamic>{};
       for (final entry in value.entries) {
         final key = entry.key.toString();
@@ -189,32 +140,12 @@ abstract final class RequestRedactor {
             entry.value,
             parentKey: key,
             normalizedSecrets: normalizedSecrets,
-            redactedAttachments: redactedAttachments,
-            inToolResult: isToolResultNode,
           );
         }
       }
       return out;
     }
     return _redactStringNormalized(value.toString(), normalizedSecrets);
-  }
-
-  static String _redactAttachmentTexts(
-    String input,
-    List<RedactedAttachmentText> attachments,
-    List<String> normalizedSecrets,
-  ) {
-    var out = input;
-    for (final item in attachments) {
-      if (!out.contains(item.content)) continue;
-      final safeName = _redactStringNormalized(item.name, normalizedSecrets);
-      final bytes = utf8.encode(item.content).length;
-      final placeholder = '[REDACTED_ATTACHMENT_TEXT:$safeName:${bytes}B]';
-      out = out == item.content
-          ? placeholder
-          : out.replaceAll(item.content, placeholder);
-    }
-    return out;
   }
 
   static String redactString(
@@ -234,83 +165,6 @@ abstract final class RequestRedactor {
     final sorted = unique.toList()
       ..sort((a, b) => b.length.compareTo(a.length));
     return sorted;
-  }
-
-  /// OpenAI Completions / Responses 的 `function.arguments` 为 JSON 字符串：
-  /// 先递归按敏感键与已知凭据脱敏再重新编码；若为截断/非合法 JSON 且疑似含敏感字段则整体遮蔽。
-  static String _redactJsonArgumentsString(
-    String raw,
-    List<String> normalizedSecrets,
-  ) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return raw;
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        final redacted = _redactValue(
-          decoded,
-          parentKey: null,
-          normalizedSecrets: normalizedSecrets,
-          redactedAttachments: const [],
-          inToolResult: false,
-        );
-        return jsonEncode(redacted);
-      } on FormatException {
-        // 无法安全解析 JSON 时，若包含敏感键词或已知凭据则整体遮蔽，避免半截凭据泄漏。
-      }
-    }
-    final lower = trimmed.toLowerCase();
-    for (final token in _sensitiveHeaderOrKeyTokens) {
-      if (lower.contains(token)) return '[REDACTED_ARGUMENTS]';
-    }
-    for (final secret in normalizedSecrets) {
-      if (trimmed.contains(secret)) return '[REDACTED_ARGUMENTS]';
-    }
-    return _redactStringNormalized(raw, normalizedSecrets);
-  }
-
-  /// 对各协议序列化后的工具回执文本执行结构化脱敏：
-  /// 1. 合法 JSON 对象/数组先解析并递归脱敏全部敏感键与嵌套 JSON；
-  /// 2. 非法/截断 JSON 若含敏感键则整体遮蔽，普通文本按敏感键值对正则遮蔽。
-  static String _redactToolResultString(
-    String raw,
-    List<String> normalizedSecrets,
-  ) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return raw;
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        final redacted = _redactValue(
-          decoded,
-          parentKey: null,
-          normalizedSecrets: normalizedSecrets,
-          redactedAttachments: const [],
-          inToolResult: true,
-        );
-        return jsonEncode(redacted);
-      } on FormatException {
-        // 截断或非法 JSON 回落至下方的安全遮蔽路径。
-      }
-    }
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      final lower = trimmed.toLowerCase();
-      for (final token in _sensitiveHeaderOrKeyTokens) {
-        if (lower.contains(token)) return '[REDACTED_TOOL_OUTPUT]';
-      }
-      for (final secret in normalizedSecrets) {
-        if (trimmed.contains(secret)) return '[REDACTED_TOOL_OUTPUT]';
-      }
-    }
-    // 先执行内联凭据（Bearer / sk- / URL / 已知密钥）脱敏，再遮蔽通用敏感键值对，避免先拆碎 Bearer 前缀漏出后续令牌。
-    var out = _redactStringNormalized(raw, normalizedSecrets);
-    out = out.replaceAllMapped(
-      _inlineSensitivePairPattern,
-      (m) => '${m.group(1)}"[REDACTED]"',
-    );
-    return out;
   }
 
   static String _redactStringNormalized(

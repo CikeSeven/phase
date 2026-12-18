@@ -120,39 +120,6 @@ class ToolSearchTool extends Tool {
   }
 
   @override
-  String? validateArguments(Map<String, dynamic> arguments) {
-    for (final key in const [
-      'query',
-      'category',
-      'tool',
-      'server',
-      'propertyPath',
-    ]) {
-      final raw = arguments[key];
-      if (raw != null && raw is! String) {
-        return '参数「$key」必须为字符串';
-      }
-    }
-    final rawLimit = arguments['limit'];
-    if (rawLimit != null) {
-      if (rawLimit is! int) return '参数「limit」必须为整数';
-      if (rawLimit < 1) return '参数「limit」必须大于等于 1';
-    }
-    final rawOffset = arguments['offset'];
-    if (rawOffset != null) {
-      if (rawOffset is! int) return '参数「offset」必须为整数';
-      if (rawOffset < 0) return '参数「offset」不能为负数';
-    }
-    for (final key in const ['includeSchema', 'activate']) {
-      final raw = arguments[key];
-      if (raw != null && raw is! bool) {
-        return '参数「$key」必须为布尔值';
-      }
-    }
-    return null;
-  }
-
-  @override
   String describeAction(Map<String, dynamic> arguments) {
     final exactTool = _optionalTrimmedString(arguments, 'tool');
     final query = _optionalTrimmedString(arguments, 'query');
@@ -214,17 +181,10 @@ class ToolSearchTool extends Tool {
     final mcpProxied = isMcpProxied?.call() ?? true;
     final sortedMcpEntries = mcp == null
         ? const <McpServerEntry>[]
-        : ([...await mcp.authorizedActiveEntries()]
+        : ([...mcp.activeEntries]
             ..sort((a, b) => a.profile.id.compareTo(b.profile.id)));
-    final authorizedServerIds = {
-      for (final entry in sortedMcpEntries) entry.profile.id,
-    };
     final directMcpTools = (!mcpProxied && mcp != null)
-        ? (mcp
-              .tools()
-              .where((tool) => authorizedServerIds.contains(tool.source.id))
-              .toList()
-            ..sort((a, b) => a.name.compareTo(b.name)))
+        ? (mcp.tools()..sort((a, b) => a.name.compareTo(b.name)))
         : const <Tool>[];
     final serverNameById = {
       for (final entry in sortedMcpEntries)
@@ -274,25 +234,6 @@ class ToolSearchTool extends Tool {
           'toolCount': entry.tools.length,
         },
     ];
-    final wrapperOverheadBytes =
-        utf8
-            .encode(
-              jsonEncode({
-                'category': category,
-                if (serverSummaries.isNotEmpty) 'servers': serverSummaries,
-                'totalMatches': catalogEntries.length,
-                'offset': offset,
-                'hasMore': true,
-                'nextOffset': catalogEntries.length,
-                'oversizedSingleEntry': true,
-                'activatedBuiltInTools': [
-                  for (final tool in authorizedBuiltIns) tool.name,
-                ],
-                'tools': const [],
-              }),
-            )
-            .length +
-        256;
 
     final result = ToolCatalogSearchEngine.search(
       entries: catalogEntries,
@@ -304,7 +245,6 @@ class ToolSearchTool extends Tool {
       includeSchema: includeSchema,
       propertyPath: propertyPath,
       remainingContextBudgetBytes: context.remainingContextBudgetBytes,
-      wrapperOverheadBytes: wrapperOverheadBytes,
       includeMcpAliases: true,
     );
 

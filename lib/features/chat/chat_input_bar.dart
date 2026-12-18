@@ -666,108 +666,73 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         (!hasNonWhitespaceText(text) && attachments.isEmpty)) {
       return;
     }
-    final initialBranchId =
+    final freezeResult = await _freezeWritingBlockForSubmit(
+      activeId,
+      text,
+      registerPendingPolish: false,
+    );
+    if (!mounted) return;
+    if (ref.read(activeConversationProvider).conversationId != activeId) {
+      return;
+    }
+    if (freezeResult case WritingBlockFreezeInvalid(:final reason)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(buildAppSnackBar(content: Text(reason)));
+      return;
+    }
+    final frozenDraft = freezeResult is WritingBlockFreezeSuccess
+        ? freezeResult.snapshot
+        : null;
+    final activeBranchId =
         ref.read(conversationThreadProvider(activeId)).value?.activeBranchId ??
         '';
-    setState(() => _acceptingCount++);
+    _controller.clearInstant();
+    setState(() {
+      _attachments = const [];
+      _canSend = false;
+    });
     try {
-      final freezeResult = await _freezeWritingBlockForSubmit(
-        activeId,
-        text,
-        registerPendingPolish: false,
-      );
-      if (!mounted) return;
-      // 异步刷盘与冻结草稿期间若用户已切走会话或分支，中止本次入队/插话避免跨会话/跨分支误投。
-      if (ref.read(activeConversationProvider).conversationId != activeId) {
-        return;
-      }
-      if (freezeResult case WritingBlockFreezeInvalid(:final reason)) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(buildAppSnackBar(content: Text(reason)));
-        return;
-      }
-      final frozenDraft = freezeResult is WritingBlockFreezeSuccess
-          ? freezeResult.snapshot
-          : null;
-      final activeBranchId =
-          ref
-              .read(conversationThreadProvider(activeId))
-              .value
-              ?.activeBranchId ??
-          initialBranchId;
-      if (frozenDraft != null &&
-          activeBranchId != frozenDraft.target.branchId) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            buildAppSnackBar(content: const Text('当前分支已切换，请重新确认后再发送')),
+      final notifier = ref.read(chatControllerProvider.notifier);
+      switch (action) {
+        case GeneratingSendAction.queue:
+          notifier.enqueueMessage(
+            conversationId: activeId,
+            branchId: activeBranchId,
+            text: text,
+            attachments: attachments,
+            frozenDraftSnapshot: frozenDraft,
           );
-        return;
+        case GeneratingSendAction.steer:
+          await notifier.steerMessage(
+            conversationId: activeId,
+            branchId: activeBranchId,
+            text: text,
+            attachments: attachments,
+            frozenDraftSnapshot: frozenDraft,
+          );
       }
-      void clearSubmittedInput() {
-        if (!mounted) return;
-        // 仅清理本次实际提交且未被用户在异步冻结/持久化期间修改的内容与附件，避免覆盖新输入。
-        if (_controller.text == text) _controller.clearInstant();
-        final sentIds = attachments.map((attachment) => attachment.id).toSet();
+    } catch (error) {
+      if (!mounted) return;
+      if (_controller.text.isEmpty && _attachments.isEmpty) {
+        _controller.setValueInstant(
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          ),
+        );
         setState(() {
-          _attachments = [
-            for (final attachment in _attachments)
-              if (!sentIds.contains(attachment.id)) attachment,
-          ];
-          _canSend =
-              hasNonWhitespaceText(_controller.text) || _attachments.isNotEmpty;
+          _attachments = List<Attachment>.of(attachments);
+          _canSend = hasNonWhitespaceText(text) || attachments.isNotEmpty;
         });
       }
-
-      try {
-        final notifier = ref.read(chatControllerProvider.notifier);
-        switch (action) {
-          case GeneratingSendAction.queue:
-            // 先提交持久化写入确认成功再清空输入框，存储失败时保留用户输入并提示重试。
-            await notifier.enqueueMessage(
-              conversationId: activeId,
-              branchId: activeBranchId,
-              text: text,
-              attachments: attachments,
-              frozenDraftSnapshot: frozenDraft,
-            );
-            clearSubmittedInput();
-          case GeneratingSendAction.steer:
-            clearSubmittedInput();
-            await notifier.steerMessage(
-              conversationId: activeId,
-              branchId: activeBranchId,
-              text: text,
-              attachments: attachments,
-              frozenDraftSnapshot: frozenDraft,
-            );
-        }
-      } catch (error) {
-        if (!mounted) return;
-        if (_controller.text.isEmpty && _attachments.isEmpty) {
-          _controller.setValueInstant(
-            TextEditingValue(
-              text: text,
-              selection: TextSelection.collapsed(offset: text.length),
-            ),
-          );
-          setState(() {
-            _attachments = List<Attachment>.of(attachments);
-            _canSend = hasNonWhitespaceText(text) || attachments.isNotEmpty;
-          });
-        }
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            buildAppSnackBar(
-              content: Text(error is Failure ? error.userMessage : '发送失败，稍后重试'),
-            ),
-          );
-      }
-    } finally {
-      if (_acceptingCount > 0) _acceptingCount--;
-      if (mounted) setState(() {});
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(error is Failure ? error.userMessage : '发送失败，稍后重试'),
+          ),
+        );
     }
   }
 
@@ -919,16 +884,9 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             );
       } else {
         if (editingTarget != null) _cancelEditing();
-        final expectedBranchId = activeId == null
-            ? null
-            : ref
-                  .read(conversationThreadProvider(activeId))
-                  .value
-                  ?.activeBranchId;
         final uiEvents = <UiEventPart>[
           if (activeId != null) ..._freezePerceptionForSend(activeId),
         ];
-        FrozenWritingDraftSnapshot? frozenDraft;
         if (activeId != null) {
           final freezeResult = await _freezeWritingBlockForSubmit(
             activeId,
@@ -936,14 +894,7 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             registerPendingPolish: false,
           );
           if (!mounted) return;
-          // 冻结草稿期间若已切换会话、分支或该会话开始生成，立即中止避免跨会话/跨分支误投。
           if (ref.read(activeConversationProvider).conversationId != activeId) {
-            return;
-          }
-          if (ref
-              .read(chatControllerProvider)
-              .conversationPhase(activeId)
-              .isGenerating) {
             return;
           }
           if (freezeResult case WritingBlockFreezeInvalid(:final reason)) {
@@ -953,20 +904,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             return;
           }
           if (freezeResult case WritingBlockFreezeSuccess(:final snapshot)) {
-            frozenDraft = snapshot;
-            final currentBranchId = ref
-                .read(conversationThreadProvider(activeId))
-                .value
-                ?.activeBranchId;
-            if (currentBranchId != null &&
-                currentBranchId != snapshot.target.branchId) {
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  buildAppSnackBar(content: const Text('当前分支已切换，请重新确认后再发送')),
-                );
-              return;
-            }
             uiEvents.add(
               WritingBlockSessionController.buildSnapshotEventPart(snapshot),
             );
@@ -978,9 +915,6 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
               text,
               attachments: attachments,
               uiEvents: uiEvents,
-              expectedConversationId: activeId,
-              expectedBranchId:
-                  frozenDraft?.target.branchId ?? expectedBranchId,
               onAccepted: () => handleAccepted(clearEdit: false),
             );
       }

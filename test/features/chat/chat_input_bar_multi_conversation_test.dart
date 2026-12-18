@@ -131,8 +131,6 @@ class _StagedSendController extends ChatController {
     String text, {
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
-    String? expectedConversationId,
-    String? expectedBranchId,
     void Function()? onAccepted,
   }) async {
     final failure = _recorder.nextFailureBeforeAccept;

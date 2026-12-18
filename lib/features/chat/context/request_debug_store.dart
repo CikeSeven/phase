@@ -95,7 +95,6 @@ class RequestDebugStore extends _$RequestDebugStore {
     required ContextTokenBreakdown breakdown,
     Set<String> secretHeaderNames = const {},
     Iterable<String> extraSecrets = const [],
-    Iterable<RedactedAttachmentText> redactedAttachments = const [],
   }) {
     final modules = DispatchedRequestMetadataView.extractModuleHashes(
       event.protocol,
@@ -139,7 +138,6 @@ class RequestDebugStore extends _$RequestDebugStore {
         rawPayloadSha256: rawSha,
         secretHeaderNames: secretHeaderNames,
         extraSecrets: extraSecrets,
-        redactedAttachments: redactedAttachments,
       );
     }
 
@@ -237,7 +235,6 @@ class RequestDebugStore extends _$RequestDebugStore {
     required String rawPayloadSha256,
     Set<String> secretHeaderNames = const {},
     Iterable<String> extraSecrets = const [],
-    Iterable<RedactedAttachmentText> redactedAttachments = const [],
   }) {
     final redactedHeaders = RequestRedactor.redactHeaders(
       event.headers,
@@ -251,7 +248,6 @@ class RequestDebugStore extends _$RequestDebugStore {
     var redactedPayload = RequestRedactor.redactPayload(
       event.payload,
       extraSecrets: extraSecrets,
-      redactedAttachments: redactedAttachments,
     );
     var estimatedBytes = _estimateRecordBytes(
       redactedUri,

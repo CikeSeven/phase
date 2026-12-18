@@ -49,8 +49,7 @@ class HistoryResolver {
     final sourceRuns = neededRunIds.isEmpty
         ? const <String, AgentRun>{}
         : await runs.getByIds(neededRunIds);
-    final attachmentTextCache =
-        <String, ({String text, String? extractedAttachmentName})?>{};
+    final attachmentTextCache = <String, String?>{};
     // 原始结果从工具记录统一投影；没有结果正文时沿用已保存的结果消息。
     final results = <String, ResolvedToolResult>{};
     for (final message in messages) {
@@ -221,18 +220,11 @@ class HistoryResolver {
             final attachment = attachments[attachmentId];
             if (attachment != null) parts.add(ResolvedImage(attachment));
           case DocumentPart(:final attachmentId):
-            final resolvedDoc = await _resolveNonImageAttachment(
+            final text = await _resolveNonImageAttachment(
               attachments[attachmentId],
               attachmentTextCache,
             );
-            if (resolvedDoc != null) {
-              parts.add(
-                ResolvedText(
-                  resolvedDoc.text,
-                  attachmentName: resolvedDoc.extractedAttachmentName,
-                ),
-              );
-            }
+            if (text != null) parts.add(ResolvedText(text));
           case ToolCallPart(:final toolCallId):
             final record = records[toolCallId];
             final callId = record?.providerCallId;
@@ -337,54 +329,40 @@ class HistoryResolver {
 
   /// 解析非图片附件：新文件/视频附件只传递路径与元数据，不读取或灌入正文；
   /// 历史文本/文档附件保留原有读取行为（改为异步非阻塞读取 + 单次解析内缓存）。
-  Future<({String text, String? extractedAttachmentName})?>
-  _resolveNonImageAttachment(
+  Future<String?> _resolveNonImageAttachment(
     Attachment? attachment,
-    Map<String, ({String text, String? extractedAttachmentName})?> cache,
+    Map<String, String?> cache,
   ) async {
     if (attachment == null) return null;
     if (cache.containsKey(attachment.id)) return cache[attachment.id];
     if (attachment.isPathReference) {
       final tag = attachment.isVideo ? 'attached_video' : 'attached_file';
       final sizeLabel = _formatSize(attachment.size);
-      final value = (
-        text:
-            '<$tag name="${_xmlEscape(attachment.name)}" '
-            'path="${_xmlEscape(attachment.localPath)}" '
-            'mime="${_xmlEscape(attachment.mimeType)}" '
-            'size="$sizeLabel" />',
-        extractedAttachmentName: null,
-      );
+      final value =
+          '<$tag name="${_xmlEscape(attachment.name)}" '
+          'path="${_xmlEscape(attachment.localPath)}" '
+          'mime="${_xmlEscape(attachment.mimeType)}" '
+          'size="$sizeLabel" />';
       cache[attachment.id] = value;
       return value;
     }
     final error = attachment.extractionError;
     if (error != null) {
-      final value = (
-        text: '【附件「${attachment.name}」未能提取文字：$error】',
-        extractedAttachmentName: null,
-      );
+      final value = '【附件「${attachment.name}」未能提取文字：$error】';
       cache[attachment.id] = value;
       return value;
     }
     final path = attachment.extractedTextPath ?? attachment.localPath;
     try {
       final content = await File(path).readAsString();
-      final value = (text: content, extractedAttachmentName: attachment.name);
-      cache[attachment.id] = value;
-      return value;
+      cache[attachment.id] = content;
+      return content;
     } on FileSystemException {
-      final value = (
-        text: '【附件「${attachment.name}」无法读取】',
-        extractedAttachmentName: null,
-      );
+      final value = '【附件「${attachment.name}」无法读取】';
       cache[attachment.id] = value;
       return value;
     } on FormatException {
-      final value = (
-        text: '【附件「${attachment.name}」不是可读取的 UTF-8 文本】',
-        extractedAttachmentName: null,
-      );
+      final value = '【附件「${attachment.name}」不是可读取的 UTF-8 文本】';
       cache[attachment.id] = value;
       return value;
     }

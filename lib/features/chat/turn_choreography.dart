@@ -14,7 +14,6 @@ import '../../data/models/message_part.dart';
 import '../../data/models/tool_call_record.dart';
 import '../../data/models/tool_source.dart';
 import '../tools/ask_question_tool.dart';
-import '../tools/mcp_tool_presentation.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_ui_spec_panel.dart';
 import 'live_thinking_window.dart';
@@ -1921,14 +1920,6 @@ String _inspectTarget(
   StreamingToolCall? streaming,
 ) {
   if (streaming?.target case final String target when target.isNotEmpty) {
-    if (const {
-      'tool_search',
-      'mcp_search',
-      'mcp_resource',
-      'mcp_prompt',
-    }.contains(toolName)) {
-      return redactToolDisplayText(target);
-    }
     return target;
   }
   return switch (toolName) {
@@ -1940,18 +1931,10 @@ String _inspectTarget(
     'read_ui_spec' => uiSpecTopicLabel(
       args['topic'] is String ? args['topic'] as String : null,
     ),
-    'tool_search' => redactToolDisplayText(
-      _inspectFirstStringArg(args, 'tool', 'query'),
-    ),
-    'mcp_search' => redactToolDisplayText(
-      _inspectFirstStringArg(args, 'query', 'server'),
-    ),
-    'mcp_resource' => redactToolDisplayText(
-      _inspectFirstStringArg(args, 'uri', 'server'),
-    ),
-    'mcp_prompt' => redactToolDisplayText(
-      _inspectFirstStringArg(args, 'name', 'server'),
-    ),
+    'tool_search' => _inspectFirstStringArg(args, 'tool', 'query'),
+    'mcp_search' => _inspectFirstStringArg(args, 'query', 'server'),
+    'mcp_resource' => _inspectFirstStringArg(args, 'uri', 'server'),
+    'mcp_prompt' => _inspectFirstStringArg(args, 'name', 'server'),
     _ => '',
   };
 }
@@ -1977,24 +1960,12 @@ String _inspectLabel(
   Map<String, dynamic> args,
   StreamingToolCall? streaming,
 ) {
-  final rawDesc =
+  final desc =
       streaming?.description ??
       (args['description'] is String
           ? (args['description'] as String).trim()
           : null);
-  final desc = rawDesc == null || rawDesc.isEmpty
-      ? null
-      : redactToolDisplayText(rawDesc);
   if (desc != null && desc.isNotEmpty) return desc;
-  final safeTarget =
-      const {
-        InspectKind.toolSearch,
-        InspectKind.mcpSearch,
-        InspectKind.mcpResource,
-        InspectKind.mcpPrompt,
-      }.contains(kind)
-      ? redactToolDisplayText(target)
-      : target;
   return switch (kind) {
     InspectKind.read => target.isEmpty ? '读取文件' : '读取 $target',
     InspectKind.list => '列出 ${_shortInspectTarget(InspectKind.list, target)}',
@@ -2009,13 +1980,10 @@ String _inspectLabel(
     },
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
     InspectKind.uiSpec => target.isEmpty ? '读取界面规范' : '读取$target规范',
-    InspectKind.toolSearch => safeTarget.isEmpty ? '发现工具' : '发现工具「$safeTarget」',
-    InspectKind.mcpSearch =>
-      safeTarget.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$safeTarget」',
-    InspectKind.mcpResource =>
-      safeTarget.isEmpty ? '查看 MCP 资源' : '读取资源 $safeTarget',
-    InspectKind.mcpPrompt =>
-      safeTarget.isEmpty ? '查看 MCP 提示词' : '获取提示词 $safeTarget',
+    InspectKind.toolSearch => target.isEmpty ? '发现工具' : '发现工具「$target」',
+    InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
+    InspectKind.mcpResource => target.isEmpty ? '查看 MCP 资源' : '读取资源 $target',
+    InspectKind.mcpPrompt => target.isEmpty ? '查看 MCP 提示词' : '获取提示词 $target',
     InspectKind.tasks => '查看后台任务',
     InspectKind.apps => '获取应用列表',
   };

@@ -202,7 +202,7 @@ abstract final class WritingBlockParser {
               .substring(pos + openTagPrefix.length, openTagEnd)
               .trim();
           final attrs = _parseAttrs(attrStr);
-          final closeIdx = _findCloseTagOutsideCode(rawText, openTagEnd + 1);
+          final closeIdx = rawText.indexOf(closeTag, openTagEnd + 1);
           final rawBody = closeIdx != -1
               ? rawText.substring(openTagEnd + 1, closeIdx)
               : rawText.substring(openTagEnd + 1);
@@ -350,71 +350,6 @@ abstract final class WritingBlockParser {
       result = result.substring(0, result.length - 1);
     }
     return result;
-  }
-
-  /// 在文案块正文中查找真实闭合标签 `</phase-draft>`，跳过 Markdown 围栏代码块与行内反引号示例。
-  static int _findCloseTagOutsideCode(String text, int start) {
-    var pos = start;
-    var atLineStart = true;
-    String? fenceMarker;
-    var inlineBackticks = 0;
-
-    while (pos < text.length) {
-      if (atLineStart && inlineBackticks == 0) {
-        final fence = _matchFenceAt(text, pos);
-        if (fence != null) {
-          if (fenceMarker == null) {
-            fenceMarker = fence;
-          } else if (fence[0] == fenceMarker[0] &&
-              fence.length >= fenceMarker.length) {
-            fenceMarker = null;
-          }
-          final lineEnd = text.indexOf('\n', pos);
-          if (lineEnd == -1) return -1;
-          pos = lineEnd + 1;
-          atLineStart = true;
-          continue;
-        }
-      }
-
-      if (fenceMarker != null) {
-        final lineEnd = text.indexOf('\n', pos);
-        if (lineEnd == -1) return -1;
-        pos = lineEnd + 1;
-        atLineStart = true;
-        continue;
-      }
-
-      if (text.codeUnitAt(pos) == 96 /* ` */ ) {
-        var count = 0;
-        while (pos + count < text.length &&
-            text.codeUnitAt(pos + count) == 96) {
-          count++;
-        }
-        if (inlineBackticks == 0) {
-          inlineBackticks = count;
-        } else if (inlineBackticks == count) {
-          inlineBackticks = 0;
-        }
-        pos += count;
-        atLineStart = false;
-        continue;
-      }
-
-      if (inlineBackticks == 0 &&
-          text.codeUnitAt(pos) == 60 /* < */ &&
-          text.startsWith(closeTag, pos)) {
-        return pos;
-      }
-
-      final ch = text.codeUnitAt(pos++);
-      if (ch == 10 /* \n */ ) {
-        atLineStart = true;
-      } else if (ch != 32 && ch != 9 && ch != 62 /* ' ', '\t', '>' */ ) {
-        atLineStart = false;
-      }
-    }
-    return -1;
   }
 
   static String _trimTrailingClosePrefix(String text) {

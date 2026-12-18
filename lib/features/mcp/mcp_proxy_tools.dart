@@ -81,31 +81,6 @@ class McpSearchTool extends Tool {
   }
 
   @override
-  String? validateArguments(Map<String, dynamic> arguments) {
-    for (final key in const ['query', 'tool', 'server', 'propertyPath']) {
-      final raw = arguments[key];
-      if (raw != null && raw is! String) {
-        return '参数「$key」必须为字符串';
-      }
-    }
-    final rawLimit = arguments['limit'];
-    if (rawLimit != null) {
-      if (rawLimit is! int) return '参数「limit」必须为整数';
-      if (rawLimit < 1) return '参数「limit」必须大于等于 1';
-    }
-    final rawOffset = arguments['offset'];
-    if (rawOffset != null) {
-      if (rawOffset is! int) return '参数「offset」必须为整数';
-      if (rawOffset < 0) return '参数「offset」不能为负数';
-    }
-    final rawIncludeSchema = arguments['includeSchema'];
-    if (rawIncludeSchema != null && rawIncludeSchema is! bool) {
-      return '参数「includeSchema」必须为布尔值';
-    }
-    return null;
-  }
-
-  @override
   String describeAction(Map<String, dynamic> arguments) {
     final tool = _optionalTrimmedString(arguments, 'tool');
     final query = _optionalTrimmedString(arguments, 'query');
@@ -139,7 +114,7 @@ class McpSearchTool extends Tool {
     final includeSchema = arguments['includeSchema'] == true;
     final propertyPath = _optionalTrimmedString(arguments, 'propertyPath');
 
-    final sortedEntries = [...await runtime.authorizedActiveEntries()]
+    final sortedEntries = [...runtime.activeEntries]
       ..sort((a, b) => a.profile.id.compareTo(b.profile.id));
     final serverSummaries = <Map<String, dynamic>>[
       for (final entry in sortedEntries)
@@ -165,22 +140,6 @@ class McpSearchTool extends Tool {
           ),
     ];
 
-    final wrapperOverheadBytes =
-        utf8
-            .encode(
-              jsonEncode({
-                'servers': serverSummaries,
-                'totalMatches': catalogEntries.length,
-                'offset': offset,
-                'hasMore': true,
-                'nextOffset': catalogEntries.length,
-                'oversizedSingleEntry': true,
-                'tools': const [],
-              }),
-            )
-            .length +
-        128;
-
     final result = ToolCatalogSearchEngine.search(
       entries: catalogEntries,
       query: query,
@@ -191,7 +150,6 @@ class McpSearchTool extends Tool {
       includeSchema: includeSchema,
       propertyPath: propertyPath,
       remainingContextBudgetBytes: context.remainingContextBudgetBytes,
-      wrapperOverheadBytes: wrapperOverheadBytes,
       includeMcpAliases: true,
     );
 
@@ -262,9 +220,6 @@ class McpCallTool extends Tool {
 
   @override
   Set<String> get requiredCapabilities => const {'network'};
-
-  @override
-  bool get reportsExternalDispatch => true;
 
   @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;

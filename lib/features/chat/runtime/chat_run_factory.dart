@@ -3,11 +3,9 @@ import '../../../core/utils/id.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/assistant.dart';
-import '../../../data/models/chat_message.dart';
 import '../../../data/models/command_channel.dart';
 import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/memory_entry.dart';
-import '../../../data/models/message_part.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart' as model;
 import '../../../data/models/permission_mode.dart';
@@ -20,7 +18,6 @@ import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
-import '../../tools/tool_discovery_layers.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
 import '../context/prompt_assembly.dart';
@@ -77,7 +74,6 @@ class ChatRunFactory {
     bool isTemporarySession = false,
     SessionContextPolicy? sessionContextPolicy,
     bool allowTaskRecovery = true,
-    ToolPromotionContext promotion = const ToolPromotionContext(),
   }) async {
     final config = selection.profile.models
         .where((m) => m.id == selection.model)
@@ -130,7 +126,6 @@ class ChatRunFactory {
       generativeUiEnabled: generativeUiEnabled,
       contextWindow: limits.contextWindow,
       allowTaskRecovery: allowTaskRecovery,
-      promotion: promotion,
     );
     return ChatRunPreview(
       RunConfiguration(
@@ -185,70 +180,6 @@ class ChatRunFactory {
     );
   }
 
-  static final _memoryCuePattern = RegExp(
-    r'(记忆|记住|忘掉|遗忘|删除.*偏好|更新.*偏好|修改.*偏好|memory|forget)',
-    caseSensitive: false,
-  );
-
-  /// 基于当前活跃分支的近期工具记录与最新用户输入推导确定性 T2 场景晋升信号（真实运行与只读预览共用）。
-  Future<ToolPromotionContext> _derivePromotionContext(
-    ConversationThread thread,
-  ) async {
-    final branch = thread.branch;
-    final tailStart = branch.length > 12 ? branch.length - 12 : 0;
-    final recentIds = <String>{};
-    for (var i = tailStart; i < branch.length; i++) {
-      for (final part in branch[i].parts) {
-        if (part is ToolCallPart) recentIds.add(part.toolCallId);
-      }
-    }
-    var hasActiveBrowserSession = false;
-    var hasActiveVirtualDisplay = false;
-    if (recentIds.isNotEmpty) {
-      final records = await conversations.toolCallsByIds(recentIds);
-      String? lastBrowserAction;
-      String? lastVirtualDisplayAction;
-      for (var i = tailStart; i < branch.length; i++) {
-        for (final part in branch[i].parts) {
-          if (part is! ToolCallPart) continue;
-          final rec = records[part.toolCallId];
-          if (rec == null) continue;
-          if (rec.toolName == 'browser') {
-            final action = (rec.arguments['action'] as String? ?? '')
-                .trim()
-                .toLowerCase();
-            lastBrowserAction = action;
-          } else if (rec.toolName == 'shizuku_display' ||
-              rec.toolName == 'root_display') {
-            final action = (rec.arguments['action'] as String? ?? '')
-                .trim()
-                .toLowerCase();
-            lastVirtualDisplayAction = action;
-          }
-        }
-      }
-      hasActiveBrowserSession =
-          lastBrowserAction != null && lastBrowserAction != 'close';
-      hasActiveVirtualDisplay =
-          lastVirtualDisplayAction != null &&
-          lastVirtualDisplayAction != 'close';
-    }
-    String latestUserText = '';
-    for (var i = branch.length - 1; i >= 0; i--) {
-      if (branch[i].role == ChatRole.user) {
-        latestUserText = branch[i].text;
-        break;
-      }
-    }
-    final memoryCue =
-        latestUserText.isNotEmpty && _memoryCuePattern.hasMatch(latestUserText);
-    return ToolPromotionContext(
-      hasActiveBrowserSession: hasActiveBrowserSession,
-      hasActiveVirtualDisplay: hasActiveVirtualDisplay,
-      memoryManagementCue: memoryCue,
-    );
-  }
-
   Future<PreparedChatRun> create({
     required String conversationId,
     required String inputMessageId,
@@ -281,7 +212,6 @@ class ChatRunFactory {
           workingDirectory: thread.conversation.workingDirectory,
         );
       }
-      final promotion = await _derivePromotionContext(thread);
       final prepared = await _configure(
         inputMessageId: inputMessageId,
         selection: selection,
@@ -295,7 +225,6 @@ class ChatRunFactory {
         projectId: thread.conversation.projectId,
         isTemporarySession: thread.conversation.isTemporary,
         sessionContextPolicy: thread.conversation.sessionContextPolicy,
-        promotion: promotion,
       );
       checkCurrent?.call();
       final candidate = AgentRun(
@@ -333,7 +262,6 @@ class ChatRunFactory {
         selection.supportsTools && (assistant?.skillIds.isNotEmpty ?? false)
         ? await (await tools.loadSkills()).list()
         : const <SkillInstallation>[];
-    final promotion = await _derivePromotionContext(thread);
     return _configure(
       inputMessageId: thread.currentMessageId!,
       selection: selection,
@@ -351,7 +279,6 @@ class ChatRunFactory {
       isTemporarySession: thread.conversation.isTemporary,
       sessionContextPolicy: thread.conversation.sessionContextPolicy,
       allowTaskRecovery: false,
-      promotion: promotion,
     );
   }
 }

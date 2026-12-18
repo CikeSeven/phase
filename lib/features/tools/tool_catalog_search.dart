@@ -86,7 +86,6 @@ abstract final class ToolCatalogSearchEngine {
     bool includeSchema = false,
     String? propertyPath,
     int? remainingContextBudgetBytes,
-    int wrapperOverheadBytes = 0,
     bool includeMcpAliases = true,
   }) {
     final normalizedLimit = limit.clamp(1, maxLimit);
@@ -145,21 +144,10 @@ abstract final class ToolCatalogSearchEngine {
       );
     }
 
-    final normalizedOverhead = math.max(0, wrapperOverheadBytes);
-    final payloadBudgetBytes = math.max(
-      0,
-      maxResultPayloadBytes - normalizedOverhead,
-    );
-    final effectiveRemainingBudget = remainingContextBudgetBytes == null
-        ? null
-        : math.max(0, remainingContextBudgetBytes - normalizedOverhead);
-    final budgetSingleCap = effectiveRemainingBudget == null
+    final budgetSingleCap = remainingContextBudgetBytes == null
         ? hardSingleEntryCapBytes
-        : math.max(0, (effectiveRemainingBudget * 0.25).floor());
-    final maxSingleAllowed = math.min(
-      hardSingleEntryCapBytes,
-      math.min(budgetSingleCap, payloadBudgetBytes),
-    );
+        : math.max(0, (remainingContextBudgetBytes * 0.25).floor());
+    final maxSingleAllowed = math.min(hardSingleEntryCapBytes, budgetSingleCap);
 
     if (normalizedProperty.isNotEmpty) {
       return _searchScopedProperty(
@@ -168,62 +156,32 @@ abstract final class ToolCatalogSearchEngine {
         limit: normalizedLimit,
         propertyPath: normalizedProperty,
         maxSingleAllowed: maxSingleAllowed,
-        remainingContextBudgetBytes: effectiveRemainingBudget,
-        payloadBudgetBytes: payloadBudgetBytes,
+        remainingContextBudgetBytes: remainingContextBudgetBytes,
         includeMcpAliases: includeMcpAliases,
       );
     }
 
     if (!includeSchema) {
       final end = math.min(total, normalizedOffset + normalizedLimit);
-      final items = <Map<String, dynamic>>[];
-      var usedBytes = 0;
-      var cursor = normalizedOffset;
-      while (cursor < end) {
-        final entry = scored[cursor].entry;
-        var item = _summaryItem(entry, includeMcpAliases: includeMcpAliases);
-        var itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
-        if (items.isEmpty && itemBytes > payloadBudgetBytes) {
-          // 首页首条摘要自身超过回执预算时，先收缩为有界摘要，确保 JSON 与翻页游标完整。
-          item = _boundedSummaryItem(
-            entry,
-            includeMcpAliases: includeMcpAliases,
-          );
-          itemBytes = _utf8Bytes(item);
-          if (itemBytes > payloadBudgetBytes) {
-            return ToolCatalogSearchResult(
-              totalMatches: total,
-              offset: normalizedOffset,
-              items: const [],
-              hasMore: false,
-              errorCode: 'schemaExceedsContextBudget',
-              errorMessage: '工具「${entry.toolName}」的摘要体积超出当前回执预算上限。',
-            );
-          }
-        } else if (items.isNotEmpty &&
-            usedBytes + itemBytes > payloadBudgetBytes) {
-          break;
-        }
-        items.add(item);
-        usedBytes += itemBytes;
-        cursor++;
-      }
+      final items = [
+        for (var i = normalizedOffset; i < end; i++)
+          _summaryItem(scored[i].entry, includeMcpAliases: includeMcpAliases),
+      ];
       return ToolCatalogSearchResult(
         totalMatches: total,
         offset: normalizedOffset,
         items: items,
-        hasMore: cursor < total,
-        nextOffset: cursor < total ? cursor : null,
+        hasMore: end < total,
+        nextOffset: end < total ? end : null,
       );
     }
 
-    // includeSchema == true：受 24 KiB 软上限、64 KiB & 25% 剩余预算单条上限及整页回执硬上限约束。
+    // includeSchema == true：受 24 KiB 软上限、64 KiB & 25% 剩余预算单条上限约束。
     final pageItems = <Map<String, dynamic>>[];
     var usedBytes = 0;
     var cursor = normalizedOffset;
     var oversizedSingleEntry = false;
     final pageLimitEnd = math.min(total, normalizedOffset + normalizedLimit);
-    final effectiveSoftPageCap = math.min(softPageCapBytes, payloadBudgetBytes);
 
     while (cursor < pageLimitEnd) {
       final entry = scored[cursor].entry;
@@ -231,26 +189,21 @@ abstract final class ToolCatalogSearchEngine {
         entry,
         includeMcpAliases: includeMcpAliases,
       );
-      final entryBytes = _utf8Bytes(fullItem) + (pageItems.isEmpty ? 0 : 1);
+      final entryBytes = _utf8Bytes(fullItem);
 
-      if (pageItems.isNotEmpty &&
-          usedBytes + entryBytes > effectiveSoftPageCap) {
+      if (pageItems.isNotEmpty && usedBytes + entryBytes > softPageCapBytes) {
         // 本页已有至少 1 条且追加会越过 24 KiB 软上限 → 立即停页，游标严格前进。
         break;
       }
 
-      if (pageItems.isEmpty && entryBytes > effectiveSoftPageCap) {
+      if (pageItems.isEmpty && entryBytes > softPageCapBytes) {
         if (entryBytes <= maxSingleAllowed) {
-          // 单条本身在 24–64 KiB 且未超 25% 剩余预算与整页回执上限：单条独占本页完整返回。
+          // 单条本身在 24–64 KiB 且未超 25% 剩余预算：单条独占本页完整返回。
           fullItem['oversizedSingleEntry'] = true;
-          final markedBytes = _utf8Bytes(fullItem);
-          if (markedBytes <= maxSingleAllowed) {
-            pageItems.add(fullItem);
-            oversizedSingleEntry = true;
-            cursor++;
-            break;
-          }
-          fullItem.remove('oversizedSingleEntry');
+          pageItems.add(fullItem);
+          oversizedSingleEntry = true;
+          cursor++;
+          break;
         }
         // 单条极端超大（>64 KiB 或超出 25% 剩余预算）：返回结构化摘要 + 属性清单，支持 propertyPath 受控读取。
         final degraded = _oversizedDegradedItem(
@@ -258,10 +211,8 @@ abstract final class ToolCatalogSearchEngine {
           fullSchemaBytes: _utf8Bytes(entry.inputSchema),
           includeMcpAliases: includeMcpAliases,
         );
-        final degradedBytes = _utf8Bytes(degraded);
-        if ((effectiveRemainingBudget != null &&
-                degradedBytes > effectiveRemainingBudget) ||
-            degradedBytes > payloadBudgetBytes) {
+        if (remainingContextBudgetBytes != null &&
+            _utf8Bytes(degraded) > remainingContextBudgetBytes) {
           return ToolCatalogSearchResult(
             totalMatches: total,
             offset: normalizedOffset,
@@ -278,9 +229,8 @@ abstract final class ToolCatalogSearchEngine {
         break;
       }
 
-      if ((effectiveRemainingBudget != null &&
-              usedBytes + entryBytes > effectiveRemainingBudget) ||
-          usedBytes + entryBytes > payloadBudgetBytes) {
+      if (remainingContextBudgetBytes != null &&
+          usedBytes + entryBytes > remainingContextBudgetBytes) {
         if (pageItems.isNotEmpty) break;
         return ToolCatalogSearchResult(
           totalMatches: total,
@@ -315,7 +265,6 @@ abstract final class ToolCatalogSearchEngine {
     required String propertyPath,
     required int maxSingleAllowed,
     required int? remainingContextBudgetBytes,
-    required int payloadBudgetBytes,
     required bool includeMcpAliases,
   }) {
     final total = scored.length;
@@ -331,25 +280,18 @@ abstract final class ToolCatalogSearchEngine {
         propertyPath,
       );
       if (resolved == null) {
-        final item = _summaryItem(entry, includeMcpAliases: includeMcpAliases)
-          ..['schemaStatus'] = 'property_not_found'
-          ..['propertyPath'] = propertyPath;
-        final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
-        if (items.isNotEmpty && usedBytes + itemBytes > payloadBudgetBytes) {
-          break;
-        }
-        items.add(item);
-        usedBytes += itemBytes;
+        items.add(
+          _summaryItem(entry, includeMcpAliases: includeMcpAliases)
+            ..['schemaStatus'] = 'property_not_found'
+            ..['propertyPath'] = propertyPath,
+        );
         cursor++;
         continue;
       }
       final subBytes = _utf8Bytes(resolved.schema);
-      final budgetCap = math.min(
-        payloadBudgetBytes,
-        remainingContextBudgetBytes == null
-            ? hardSingleEntryCapBytes
-            : math.min(hardSingleEntryCapBytes, remainingContextBudgetBytes),
-      );
+      final budgetCap = remainingContextBudgetBytes == null
+          ? hardSingleEntryCapBytes
+          : math.min(hardSingleEntryCapBytes, remainingContextBudgetBytes);
       if (subBytes > budgetCap ||
           (items.isEmpty &&
               subBytes > math.max(maxSingleAllowed, softPageCapBytes))) {
@@ -368,35 +310,8 @@ abstract final class ToolCatalogSearchEngine {
         ..['propertyPath'] = propertyPath
         ..['propertyRequired'] = resolved.required
         ..['propertySchema'] = resolved.schema;
-      final itemBytes = _utf8Bytes(item) + (items.isEmpty ? 0 : 1);
-      // 完整序列化条目（含包装）及累计结果同时受软分页上限、剩余上下文预算与整页回执硬上限约束。
-      final effectivePageCap = math.min(
-        payloadBudgetBytes,
-        remainingContextBudgetBytes == null
-            ? softPageCapBytes
-            : math.min(softPageCapBytes, remainingContextBudgetBytes),
-      );
-      final singleItemCap = math.min(
-        payloadBudgetBytes,
-        remainingContextBudgetBytes == null
-            ? math.max(maxSingleAllowed, softPageCapBytes)
-            : math.min(
-                math.max(maxSingleAllowed, softPageCapBytes),
-                remainingContextBudgetBytes,
-              ),
-      );
-      if (items.isEmpty && itemBytes > singleItemCap) {
-        return ToolCatalogSearchResult(
-          totalMatches: total,
-          offset: offset,
-          items: const [],
-          hasMore: false,
-          errorCode: 'schemaExceedsContextBudget',
-          errorMessage:
-              '工具「${entry.toolName}」的属性「$propertyPath」完整回执体积为 $itemBytes B，超出当前剩余上下文预算。',
-        );
-      }
-      if (items.isNotEmpty && usedBytes + itemBytes > effectivePageCap) {
+      final itemBytes = _utf8Bytes(item);
+      if (items.isNotEmpty && usedBytes + itemBytes > softPageCapBytes) {
         break;
       }
       items.add(item);
@@ -454,46 +369,6 @@ abstract final class ToolCatalogSearchEngine {
       'activationMode': entry.activationMode,
       'requiredParams': schemaInfo.requiredParams,
       'paramNames': schemaInfo.paramNames,
-      'definitionRevision': entry.definitionRevision,
-      'schemaBytes': _utf8Bytes(entry.inputSchema),
-      'schemaStatus': 'summary',
-    };
-  }
-
-  static Map<String, dynamic> _boundedSummaryItem(
-    ToolCatalogEntry entry, {
-    required bool includeMcpAliases,
-  }) {
-    final schemaInfo = _extractTopLevelParams(entry.inputSchema);
-    final clippedDesc = entry.description.length > 240
-        ? '${entry.description.substring(0, 240)}…'
-        : entry.description;
-    const maxParams = 32;
-    final clippedParams = schemaInfo.paramNames.length > maxParams
-        ? schemaInfo.paramNames.take(maxParams).toList(growable: false)
-        : schemaInfo.paramNames;
-    final clippedRequired = schemaInfo.requiredParams.length > maxParams
-        ? schemaInfo.requiredParams.take(maxParams).toList(growable: false)
-        : schemaInfo.requiredParams;
-    return {
-      'sourceKind': entry.sourceKind,
-      'sourceId': entry.sourceId,
-      'sourceName': entry.sourceName,
-      if (entry.domain.isNotEmpty) 'domain': entry.domain,
-      if (includeMcpAliases && entry.sourceKind == 'mcp') ...{
-        'serverId': entry.sourceId,
-        'serverName': entry.sourceName,
-      },
-      'toolName': entry.toolName,
-      'description': clippedDesc,
-      'activationMode': entry.activationMode,
-      'requiredParams': clippedRequired,
-      'paramNames': clippedParams,
-      if (schemaInfo.paramNames.length > maxParams) ...{
-        'paramNamesTruncated': true,
-        'totalParamCount': schemaInfo.paramNames.length,
-      },
-      'summaryBounded': true,
       'definitionRevision': entry.definitionRevision,
       'schemaBytes': _utf8Bytes(entry.inputSchema),
       'schemaStatus': 'summary',
@@ -578,7 +453,6 @@ abstract final class ToolCatalogSearchEngine {
     Map<String, dynamic> current = rootSchema;
     var isRequired = false;
     for (final segment in segments) {
-      current = _derefLocalRootSchema(rootSchema, current);
       final props = current['properties'];
       if (props is! Map || !props.containsKey(segment)) return null;
       isRequired = _requiredSet(current).contains(segment);
@@ -586,108 +460,7 @@ abstract final class ToolCatalogSearchEngine {
       if (next is! Map) return null;
       current = Map<String, dynamic>.from(next);
     }
-    final withLocalDefs = _attachLocalRefDefs(rootSchema, current);
-    return (schema: canonicalizeJsonMap(withLocalDefs), required: isRequired);
-  }
-
-  /// 若当前节点直接通过本地 `#/$defs/...` 或 `#/definitions/...` 引用定义，沿本地指针解引用（带循环保护）。
-  static Map<String, dynamic> _derefLocalRootSchema(
-    Map<String, dynamic> rootSchema,
-    Map<String, dynamic> node,
-  ) {
-    var current = node;
-    final visited = <String>{};
-    while (current[r'$ref'] is String) {
-      final ref = current[r'$ref'] as String;
-      if (!visited.add(ref)) break;
-      final resolved = _lookupLocalRef(rootSchema, ref);
-      if (resolved == null) break;
-      current = resolved;
-    }
-    return current;
-  }
-
-  /// 收集属性子 Schema 传递依赖的全部本地 `$defs` / `definitions`，避免按属性展开时产生悬空 `$ref`。
-  static Map<String, dynamic> _attachLocalRefDefs(
-    Map<String, dynamic> rootSchema,
-    Map<String, dynamic> subSchema,
-  ) {
-    final collectedDefs = <String, dynamic>{};
-    final collectedDefinitions = <String, dynamic>{};
-    final visitedRefs = <String>{};
-
-    void scan(Object? node) {
-      if (node is List) {
-        for (final item in node) {
-          scan(item);
-        }
-        return;
-      }
-      if (node is! Map) return;
-      final ref = node[r'$ref'];
-      if (ref is String && visitedRefs.add(ref)) {
-        final parsed = _parseLocalRef(ref);
-        if (parsed != null) {
-          final target = _lookupLocalRef(rootSchema, ref);
-          if (target != null) {
-            if (parsed.container == r'$defs') {
-              collectedDefs[parsed.name] = target;
-            } else {
-              collectedDefinitions[parsed.name] = target;
-            }
-            scan(target);
-          }
-        }
-      }
-      for (final value in node.values) {
-        scan(value);
-      }
-    }
-
-    scan(subSchema);
-    if (collectedDefs.isEmpty && collectedDefinitions.isEmpty) {
-      return subSchema;
-    }
-    return {
-      ...subSchema,
-      if (collectedDefs.isNotEmpty)
-        r'$defs': {
-          if (subSchema[r'$defs'] is Map)
-            ...Map<String, dynamic>.from(subSchema[r'$defs'] as Map),
-          ...collectedDefs,
-        },
-      if (collectedDefinitions.isNotEmpty)
-        'definitions': {
-          if (subSchema['definitions'] is Map)
-            ...Map<String, dynamic>.from(subSchema['definitions'] as Map),
-          ...collectedDefinitions,
-        },
-    };
-  }
-
-  static ({String container, String name})? _parseLocalRef(String ref) {
-    for (final prefix in const [r'#/$defs/', '#/definitions/']) {
-      if (ref.startsWith(prefix)) {
-        final rawName = ref.substring(prefix.length);
-        if (rawName.isEmpty || rawName.contains('/')) return null;
-        final decoded = rawName.replaceAll('~1', '/').replaceAll('~0', '~');
-        final container = prefix == r'#/$defs/' ? r'$defs' : 'definitions';
-        return (container: container, name: decoded);
-      }
-    }
-    return null;
-  }
-
-  static Map<String, dynamic>? _lookupLocalRef(
-    Map<String, dynamic> rootSchema,
-    String ref,
-  ) {
-    final parsed = _parseLocalRef(ref);
-    if (parsed == null) return null;
-    final bag = rootSchema[parsed.container];
-    if (bag is! Map) return null;
-    final target = bag[parsed.name];
-    return target is Map ? Map<String, dynamic>.from(target) : null;
+    return (schema: canonicalizeJsonMap(current), required: isRequired);
   }
 
   static int _utf8Bytes(Object? value) => utf8.encode(jsonEncode(value)).length;

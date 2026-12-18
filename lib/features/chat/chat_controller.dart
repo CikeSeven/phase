@@ -600,15 +600,10 @@ class ChatController extends _$ChatController {
     String text, {
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
-    String? expectedConversationId,
-    String? expectedBranchId,
     void Function()? onAccepted,
   }) async {
     _checkPermissionSave();
     final activeId = ref.read(activeConversationProvider).conversationId;
-    if (expectedConversationId != null && activeId != expectedConversationId) {
-      throw const OperationFailure('会话已切换，请重新发送');
-    }
     final isBusy = activeId == null
         ? (_operations.any((op) => op.conversationId == null) ||
               (state.activeConversationId == null && state.isGenerating))
@@ -624,8 +619,6 @@ class ChatController extends _$ChatController {
         operation: operation,
         attachments: attachments,
         uiEvents: uiEvents,
-        expectedConversationId: expectedConversationId ?? activeId,
-        expectedBranchId: expectedBranchId,
         onAccepted: onAccepted,
       );
     } finally {
@@ -855,21 +848,12 @@ class ChatController extends _$ChatController {
     required ChatOperation operation,
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
-    String? expectedConversationId,
-    String? expectedBranchId,
     void Function()? onAccepted,
     RunCancellation? panelCancellation,
     void Function()? onPanelAccepted,
   }) async {
     final trimmed = text.trim();
     final activeId = ref.read(activeConversationProvider).conversationId;
-    if (expectedConversationId != null && activeId != expectedConversationId) {
-      throw const OperationFailure('会话已切换，请重新发送');
-    }
-    if (operation.conversationId != null &&
-        activeId != operation.conversationId) {
-      throw const OperationFailure('会话已切换，请重新发送');
-    }
     final owner = activeId == null ? null : _conversationOperations[activeId];
     if ((trimmed.isEmpty && attachments.isEmpty && uiEvents.isEmpty) ||
         (owner != null && !identical(owner, operation))) {
@@ -890,13 +874,7 @@ class ChatController extends _$ChatController {
     final assistant = await awaitAssistantContext(ref);
     if (revision != _viewRevision) throw const OperationFailure('会话已切换，请重新发送');
     final active = ref.read(activeConversationProvider);
-    final boundConversationId =
-        expectedConversationId ?? operation.conversationId;
-    if (boundConversationId != null &&
-        active.conversationId != boundConversationId) {
-      throw const OperationFailure('会话已切换，请重新发送');
-    }
-    var conversationId = boundConversationId ?? active.conversationId;
+    var conversationId = active.conversationId;
     _checkRecoveredConversation(conversationId);
     final existing = conversationId == null
         ? null
@@ -958,9 +936,6 @@ class ChatController extends _$ChatController {
     final thread = await repository.getThread(conversationId);
     if (thread == null) {
       throw const UnknownFailure('会话不存在或已删除');
-    }
-    if (expectedBranchId != null && thread.activeBranchId != expectedBranchId) {
-      throw const OperationFailure('当前分支已切换，请重新确认后再发送');
     }
     final claimed = [
       for (final attachment in attachments)
@@ -1846,42 +1821,14 @@ class ChatController extends _$ChatController {
     }
   }
 
-  /// 串行持久化单条刚入队/引导的消息；提交失败时向调用方抛错，不静默吞异常。
-  Future<void> _persistQueuedItemStrict(
-    String conversationId,
-    QueuedChatMessage item,
-  ) {
-    final previous =
-        _queuePersistChains[conversationId] ?? Future<void>.value();
-    final completer = Completer<void>();
-    final chained = previous.catchError((Object _) {}).then((_) async {
-      try {
-        if (!ref.mounted || _deletingConversations.contains(conversationId)) {
-          throw const OperationFailure('会话已关闭或正在删除');
-        }
-        final repo = await ref.read(queuedMessageRepositoryProvider.future);
-        if (!ref.mounted || _deletingConversations.contains(conversationId)) {
-          throw const OperationFailure('会话已关闭或正在删除');
-        }
-        await repo.upsert(item);
-        completer.complete();
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      }
-    });
-    _queuePersistChains[conversationId] = chained;
-    unawaited(chained);
-    return completer.future;
-  }
-
-  /// 将消息加入指定会话的待发送队列：先提交持久化再确认入队；若此时会话刚好空闲且未暂停，立即出队发送。
-  Future<QueuedChatMessage?> enqueueMessage({
+  /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
+  QueuedChatMessage? enqueueMessage({
     required String conversationId,
     String branchId = kRootBranchId,
     required String text,
     List<Attachment> attachments = const [],
     FrozenWritingDraftSnapshot? frozenDraftSnapshot,
-  }) async {
+  }) {
     if (text.trim().isEmpty && attachments.isEmpty) return null;
     if (_deletingConversations.contains(conversationId)) {
       throw const OperationFailure('会话正在删除，请稍候');
@@ -1895,12 +1842,8 @@ class ChatController extends _$ChatController {
       createdAt: DateTime.now(),
       frozenDraftSnapshot: frozenDraftSnapshot,
     );
-    await _persistQueuedItemStrict(conversationId, item);
-    if (!ref.mounted || _deletingConversations.contains(conversationId)) {
-      return null;
-    }
     _messageQueues.enqueue(item);
-    _syncMessageQueue(conversationId, persist: false);
+    _syncMessageQueue(conversationId);
     if (_canAutoDrainQueue(conversationId)) {
       _scheduleQueueDrain(conversationId);
     }
@@ -1934,7 +1877,7 @@ class ChatController extends _$ChatController {
           await _cancelActiveTaskWithNotice(conversationId);
           return;
         case InterjectionIntent.queue:
-          await enqueueMessage(
+          enqueueMessage(
             conversationId: conversationId,
             branchId: branchId,
             text: text,
@@ -1953,12 +1896,8 @@ class ChatController extends _$ChatController {
             kind: QueuedMessageKind.steering,
             frozenDraftSnapshot: frozenDraftSnapshot,
           );
-          await _persistQueuedItemStrict(conversationId, item);
-          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
-            return;
-          }
           _messageQueues.enqueueSteer(item);
-          _syncMessageQueue(conversationId, persist: false);
+          _syncMessageQueue(conversationId);
           _notifyDriverSteer(conversationId);
           return;
       }
@@ -2248,7 +2187,7 @@ class ChatController extends _$ChatController {
         return;
       }
     } on Object {
-      // 读取分支异常时交由消费事务内的 verifyBranch 兜底拦截。
+      // 读取分支异常时交由后续发送流程兜底处理。
       if (!ref.mounted ||
           _busyFor(conversationId) ||
           _deletingConversations.contains(conversationId) ||

@@ -43,8 +43,6 @@ class McpTool extends Tool {
       ? const {'linux_process'}
       : const {'network'};
   @override
-  bool get reportsExternalDispatch => true;
-  @override
   ToolPolicy get defaultPolicy => ToolPolicy.ask;
   @override
   String describeAction(Map<String, dynamic> arguments) =>

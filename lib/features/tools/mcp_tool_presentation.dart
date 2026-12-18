@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_call_record.dart';
-import '../chat/context/request_debug_snapshot.dart';
 import '../mcp/mcp_config_import.dart';
 import 'extension_tool_presentation.dart';
 
@@ -11,31 +10,6 @@ import 'extension_tool_presentation.dart';
 /// 输入：单条 [ToolCallRecord]（含调用参数与执行回执）。
 /// 输出：脱敏后的收起行详情/右侧摘要、纯文本投影与卡片渲染数据模型；
 /// 副作用：无。
-
-/// 对工具卡片、单行摘要与纯文本回执中的展示文本统一脱敏：
-/// 剥离内联 URL 的用户信息、查询参数与片段，并遮蔽内联密钥凭据。
-String redactToolDisplayText(String input) {
-  var out = input;
-  if (out.contains('://')) {
-    out = out.replaceAllMapped(
-      RegExp(r'[A-Za-z][A-Za-z0-9+.-]*://[^\s"\x27<>]+'),
-      (match) {
-        final raw = match.group(0)!;
-        final uri = Uri.tryParse(raw);
-        if (uri == null ||
-            !uri.hasScheme ||
-            (uri.userInfo.isEmpty && !uri.hasQuery && !uri.hasFragment)) {
-          return raw;
-        }
-        return redactedMcpEndpoint(raw);
-      },
-    );
-  }
-  return RequestRedactor.redactString(out);
-}
-
-String? _redactNullableDisplayText(String? input) =>
-    input == null ? null : redactToolDisplayText(input);
 
 String? manageMcpDetail(ToolCallRecord record) {
   final args = record.arguments;
@@ -202,12 +176,12 @@ String presentMcpSearchText(
   for (final raw in rawTools) {
     final map = mapOrNull(raw);
     if (map == null) continue;
-    final server = redactToolDisplayText(
-      stringOrNull(map['serverName']) ?? stringOrNull(map['sourceName']) ?? '',
-    );
-    final tool = redactToolDisplayText(stringOrNull(map['toolName']) ?? '');
-    final rawDesc = stringOrNull(map['description']) ?? '';
-    final desc = rawDesc.isEmpty ? '' : redactToolDisplayText(rawDesc);
+    final server =
+        stringOrNull(map['serverName']) ??
+        stringOrNull(map['sourceName']) ??
+        '';
+    final tool = stringOrNull(map['toolName']) ?? '';
+    final desc = stringOrNull(map['description']) ?? '';
     final params = _extractCatalogItemParams(map);
     final paramSuffix = params.isEmpty ? '' : '（参数：${params.join(', ')}）';
     lines.add('- [$server] $tool${desc.isEmpty ? '' : '：$desc'}$paramSuffix');
@@ -774,7 +748,7 @@ class McpSearchViewData {
       for (final item in rawServers) {
         final m = mapOrNull(item);
         if (m == null) continue;
-        final name = _redactNullableDisplayText(stringOrNull(m['name']));
+        final name = stringOrNull(m['name']);
         if (name == null) continue;
         servers.add((
           name: name,
@@ -790,12 +764,9 @@ class McpSearchViewData {
         if (m == null) continue;
         final isBuiltIn = stringOrNull(m['sourceKind']) == 'builtIn';
         final status = stringOrNull(m['schemaStatus']);
-        final itemPropertyPath = _redactNullableDisplayText(
-          stringOrNull(m['propertyPath']),
-        );
         final schemaTag = switch (status) {
           'oversized_requires_scoped_read' => '参数定义较大 · 支持按属性展开',
-          'scoped_property' => '已展开属性：${itemPropertyPath ?? ''}',
+          'scoped_property' => '已展开属性：${stringOrNull(m['propertyPath']) ?? ''}',
           'property_not_found' => '未找到指定属性',
           _ => m['oversizedSingleEntry'] == true ? '已单条完整展开' : null,
         };
@@ -809,15 +780,11 @@ class McpSearchViewData {
           McpSearchToolViewItem(
             serverName: isBuiltIn
                 ? '内置'
-                : redactToolDisplayText(
-                    stringOrNull(m['serverName']) ??
-                        stringOrNull(m['sourceName']) ??
-                        'MCP',
-                  ),
-            toolName: redactToolDisplayText(stringOrNull(m['toolName']) ?? ''),
-            description: redactToolDisplayText(
-              stringOrNull(m['description']) ?? '',
-            ),
+                : (stringOrNull(m['serverName']) ??
+                      stringOrNull(m['sourceName']) ??
+                      'MCP'),
+            toolName: stringOrNull(m['toolName']) ?? '',
+            description: stringOrNull(m['description']) ?? '',
             params: _extractCatalogItemParams(m),
             schemaTag: schemaTag,
             activationLabel: activationLabel,
@@ -829,12 +796,10 @@ class McpSearchViewData {
     return McpSearchViewData(
       isUnifiedToolSearch: isUnified,
       categoryLabel: categoryLabel,
-      query: _redactNullableDisplayText(stringOrNull(args['query'])),
-      exactTool: _redactNullableDisplayText(stringOrNull(args['tool'])),
-      serverFilter: _redactNullableDisplayText(stringOrNull(args['server'])),
-      propertyPath: _redactNullableDisplayText(
-        stringOrNull(args['propertyPath']),
-      ),
+      query: stringOrNull(args['query']),
+      exactTool: stringOrNull(args['tool']),
+      serverFilter: stringOrNull(args['server']),
+      propertyPath: stringOrNull(args['propertyPath']),
       totalMatches: (decoded?['totalMatches'] as num?)?.toInt() ?? tools.length,
       hasResult: decoded != null,
       hasMore: decoded?['hasMore'] == true,

@@ -4,7 +4,6 @@ import 'package:drift/drift.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
-import '../../core/utils/id.dart';
 import '../../core/utils/logger.dart';
 import '../../features/chat/chat_message_queue.dart';
 import '../datasources/local/app_database.dart';
@@ -204,7 +203,6 @@ class QueuedMessageRepository {
     required String? parentId,
     required List<MessagePart> parts,
     String? runId,
-    bool verifyBranch = true,
   }) {
     return _guard('原子消费排队消息失败', () async {
       return _db.transaction(() async {
@@ -218,63 +216,20 @@ class QueuedMessageRepository {
           return (message: messageFromRow(existing), inserted: false);
         }
 
-        // 校验会话当前末尾指针与父消息持久分支 ID（禁止将原分支的排队消息与冻结草稿误投到已切换的分支）。
-        if (verifyBranch) {
-          final convRow =
-              await (_db.select(_db.conversations)
-                    ..where((t) => t.id.equals(queued.conversationId)))
-                  .getSingleOrNull();
-          if (convRow == null) {
-            throw const OperationFailure('会话已不存在');
-          }
-          if (convRow.currentMessageId != parentId) {
-            throw const OperationFailure('当前分支已切换或会话进度已变化，已暂停发送');
-          }
-        }
+        // 继承父消息持久分支 ID（若与待发消息原分支不符则拒绝，避免跨分支误投）。
         var resolvedBranchId = queued.branchId;
         if (parentId != null) {
           final parentRow = await (_db.select(
             _db.messages,
           )..where((t) => t.id.equals(parentId))).getSingleOrNull();
           if (parentRow != null) {
-            if (verifyBranch && parentRow.branchId != queued.branchId) {
+            if (parentRow.branchId != queued.branchId) {
               throw const OperationFailure('当前分支与待发送消息所属分支不一致，已暂停发送');
             }
             resolvedBranchId = parentRow.branchId;
           }
-        } else if (verifyBranch && queued.branchId != kRootBranchId) {
-          throw const OperationFailure('当前分支与待发送消息所属分支不一致，已暂停发送');
         }
         final now = DateTime.now();
-        // 若 parentId 下已存在兄弟消息（如重生成回退后先消费了引导消息），分配独立兄弟分支并写入血缘表，
-        // 保持与 ConversationRepository._resolveAndPersistBranchTx 相同的持久分支不变量。
-        final existingSiblingQuery = _db.select(_db.messages)
-          ..where((t) {
-            final sameConv = t.conversationId.equals(queued.conversationId);
-            final sameParent = parentId == null
-                ? t.parentId.isNull()
-                : t.parentId.equals(parentId);
-            return sameConv & sameParent;
-          })
-          ..limit(1);
-        final hasSibling = (await existingSiblingQuery.get()).isNotEmpty;
-        if (hasSibling) {
-          final parentBranchId = resolvedBranchId;
-          final newBranchId = generateId();
-          await _db
-              .into(_db.conversationBranches)
-              .insert(
-                ConversationBranchesCompanion.insert(
-                  id: newBranchId,
-                  conversationId: queued.conversationId,
-                  parentBranchId: Value(parentBranchId),
-                  forkAfterMessageId: Value(parentId),
-                  rootMessageId: Value(queued.id),
-                  createdAt: now,
-                ),
-              );
-          resolvedBranchId = newBranchId;
-        }
         final message = ChatMessage(
           id: queued.id,
           conversationId: queued.conversationId,
