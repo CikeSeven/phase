@@ -11,7 +11,6 @@ import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/widgets/app_choice_chip.dart';
-import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_option_sheet.dart';
@@ -20,13 +19,13 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/model_selection.dart' as model;
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../assistants/assistant_picker_sheet.dart';
-import '../providers_config/model_budget_dialog.dart';
 import '../providers_config/provider_logo.dart';
 import 'chat_controller.dart';
 import 'model_selection.dart';
@@ -60,7 +59,7 @@ Future<void> showModelPickerSheet(BuildContext context) async {
   }
 }
 
-/// 巧月「选择助手和模型」底板：横向助手选择片、搜索框、服务商分组模型行、底部上下文上限与推理等级五档分段器。
+/// 巧月「选择助手和模型」底板：标题右侧 `Chat / Agent` 滑块、横向助手选择片、搜索框、服务商分组模型行、底部推理等级五档分段器。
 class ModelPickerSheet extends ConsumerStatefulWidget {
   const ModelPickerSheet({super.key});
 
@@ -80,7 +79,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
   String _query = '';
   String? _saveError;
   bool _initialized = false;
-  bool _editingLimits = false;
+  bool _savingMode = false;
   int _saveRevision = 0;
 
   @override
@@ -120,16 +119,32 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     final assistants =
         ref.watch(assistantsProvider).value ?? const <Assistant>[];
     final currentAssistant = ref.watch(currentAssistantProvider(active));
+    final conversationMode = ref.watch(conversationModeProvider).value;
     final entries = _entriesFor(profiles.value ?? const []);
     final selected = _selectedEntry(entries);
 
     return AppSheet(
       title: '选择助手和模型',
+      titleTrailing: conversationMode == null
+          ? null
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 128),
+              child: QiaoyueSegmentedControl<ConversationMode>(
+                key: const ValueKey('model-picker-conversation-mode'),
+                height: 36,
+                value: conversationMode,
+                options: [
+                  for (final mode in ConversationMode.values)
+                    (value: mode, label: mode.label),
+                ],
+                onChanged: _savingMode ? null : _selectConversationMode,
+              ),
+            ),
       contentPadding: EdgeInsets.zero,
       footer:
           _initialized &&
               !profiles.hasError &&
-              (selected != null || _saveError != null)
+              (selected?.model?.supportsReasoning == true || _saveError != null)
           ? _buildFooter(selected)
           : null,
       footerMaxHeightFactor: 0.42,
@@ -511,61 +526,13 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
 
   Widget _buildFooter(_PickerEntry? selected) {
     final qy = context.qy;
-    final m = selected?.model;
+    final supportsReasoning = selected?.model?.supportsReasoning == true;
     return Column(
       key: const ValueKey('model-picker-footer'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (selected != null && m != null)
-          InkWell(
-            key: const ValueKey('model-picker-limits'),
-            borderRadius: AppRadius.innerAll,
-            onTap: () => _editLimits(selected.profile, m),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  QiaoyueIcon(
-                    QiaoyueIcons.modelParams,
-                    size: 16,
-                    color: qy.ink2,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '上下文与输出上限',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: qy.ink,
-                          ),
-                        ),
-                        Text(
-                          _modelLimitsSummary(m),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: qy.ink2,
-                            fontFeatures: QiaoyueTypography.tabularFeatures,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  QiaoyueIcon(
-                    QiaoyueIcons.chevronRight,
-                    size: 16,
-                    color: qy.ink2,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        if (m?.supportsReasoning == true) ...[
-          const SizedBox(height: 8),
+        if (supportsReasoning) ...[
           Row(
             children: [
               Text(
@@ -607,7 +574,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
           ),
         ],
         if (_saveError != null) ...[
-          const SizedBox(height: 8),
+          if (supportsReasoning) const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -627,38 +594,37 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     );
   }
 
-  String _modelLimitsSummary(ProfileModel model) {
-    final format = MaterialLocalizations.of(context).formatDecimal;
-    final window = model.contextWindow;
-    final output = model.maxOutputTokens;
-    return '上下文 ${window == null ? '自动' : format(window)} · '
-        '输出 ${output == null ? '自动' : format(output)}';
-  }
-
-  Future<void> _editLimits(ProviderProfile profile, ProfileModel model) async {
-    if (_editingLimits) return;
-    _editingLimits = true;
-    final repository = ref.read(providerProfileRepositoryProvider.future);
+  Future<void> _selectConversationMode(ConversationMode mode) async {
+    if (_savingMode) return;
+    final current = ref.read(conversationModeProvider).value;
+    if (current == mode) return;
+    setState(() => _savingMode = true);
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      await showAppDialog<ModelBudgetOverride>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => ModelBudgetDialog(
-          presetId: profile.presetId,
-          model: model,
-          onSave: (draft) async => (await repository).saveModelParameters(
-            profileId: profile.id,
-            model: model,
-            contextWindow: draft.contextWindow,
-            maxOutputTokens: draft.maxOutputTokens,
-            temperature: draft.temperature,
-            topP: draft.topP,
-            extraBody: draft.extraBody,
-          ),
-        ),
-      );
+      final runningNow = await ref
+          .read(chatControllerProvider.notifier)
+          .setConversationMode(mode);
+      if (runningNow && messenger.mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            buildAppSnackBar(content: Text('已切换为 ${mode.label}，下次回复生效')),
+          );
+      }
+    } catch (error) {
+      if (messenger.mounted) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            buildAppSnackBar(
+              content: Text(
+                error is Failure ? error.userMessage : '切换对话模式失败，请重试',
+              ),
+            ),
+          );
+      }
     } finally {
-      _editingLimits = false;
+      if (mounted) setState(() => _savingMode = false);
     }
   }
 

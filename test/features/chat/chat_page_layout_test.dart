@@ -1546,11 +1546,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('模型下拉入口保留 showModelPickerSheet 接口', (tester) async {
+  testWidgets('模型下拉入口保留 showModelPickerSheet 接口且对话模式位于面板内而非顶栏', (tester) async {
     await pumpChat(tester);
+    expect(
+      find.byKey(const ValueKey('chat-conversation-mode-button')),
+      findsNothing,
+    );
     await tester.tap(find.byKey(const ValueKey('chat-model-picker')));
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerSheet), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('model-picker-conversation-mode')),
+      findsOneWidget,
+    );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);

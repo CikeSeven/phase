@@ -57,7 +57,6 @@ import 'chat_controller.dart';
 import 'chat_drawer_push_back.dart';
 import 'chat_editing_banner.dart';
 import 'chat_empty_state.dart';
-import 'conversation_mode_menu.dart';
 import 'chat_horizontal_drag_priority.dart';
 import 'chat_input_bar.dart';
 import 'ui_perception_send_helper.dart';
@@ -553,119 +552,100 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                     color: qy.ink,
                                   ),
                           ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Tooltip(
-                                  message: '选择助手和模型',
-                                  child: Material(
-                                    type: MaterialType.transparency,
-                                    child: InkWell(
-                                      key: const ValueKey('chat-model-picker'),
-                                      borderRadius: AppRadius.innerAll,
-                                      onTap: () =>
-                                          showModelPickerSheet(context),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 4,
-                                        ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    widget.projectId == null
-                                                        ? assistantName
-                                                        : project
-                                                                  ?.value
-                                                                  ?.name ??
-                                                              '项目会话',
-                                                    key: const ValueKey(
-                                                      'chat-assistant-name',
-                                                    ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: titleStyle,
-                                                  ),
-                                                ),
-                                                if (isTemporarySession ||
-                                                    sessionPersonalizationPaused) ...[
-                                                  const SizedBox(width: 6),
-                                                  QiaoyueStatusPill(
-                                                    key: const ValueKey(
-                                                      'chat-session-privacy-pill',
-                                                    ),
-                                                    label: isTemporarySession
-                                                        ? '临时'
-                                                        : '无记忆',
-                                                    tone:
-                                                        QiaoyuePillTone.neutral,
-                                                    showDot: false,
-                                                  ),
-                                                ],
-                                              ],
+                          title: Tooltip(
+                            message: '选择助手和模型',
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: InkWell(
+                                key: const ValueKey('chat-model-picker'),
+                                borderRadius: AppRadius.innerAll,
+                                onTap: () => showModelPickerSheet(context),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              widget.projectId == null
+                                                  ? assistantName
+                                                  : project?.value?.name ??
+                                                        '项目会话',
+                                              key: const ValueKey(
+                                                'chat-assistant-name',
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: titleStyle,
                                             ),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    modelLabel,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: modelStyle.copyWith(
-                                                      color: selection.hasError
-                                                          ? qy.err
-                                                          : qy.ink2,
-                                                    ),
-                                                  ),
-                                                ),
-                                                if (current?.supportsReasoning ==
-                                                        true &&
-                                                    current!.effort !=
-                                                        ReasoningEffort
-                                                            .off) ...[
-                                                  Text(
-                                                    ' · ',
-                                                    style: modelStyle,
-                                                  ),
-                                                  Text(
-                                                    current.effort.label,
-                                                    key: const ValueKey(
-                                                      'chat-reasoning-effort',
-                                                    ),
-                                                    maxLines: 1,
-                                                    style: modelStyle,
-                                                  ),
-                                                ],
-                                                const SizedBox(width: 3),
-                                                QiaoyueIcon(
-                                                  QiaoyueIcons.chevronDown,
-                                                  size: 14,
-                                                  color: qy.ink2,
-                                                ),
-                                              ],
+                                          ),
+                                          if (isTemporarySession ||
+                                              sessionPersonalizationPaused) ...[
+                                            const SizedBox(width: 6),
+                                            QiaoyueStatusPill(
+                                              key: const ValueKey(
+                                                'chat-session-privacy-pill',
+                                              ),
+                                              label: isTemporarySession
+                                                  ? '临时'
+                                                  : '无记忆',
+                                              tone: QiaoyuePillTone.neutral,
+                                              showDot: false,
                                             ),
                                           ],
-                                        ),
+                                        ],
                                       ),
-                                    ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              modelLabel,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: modelStyle.copyWith(
+                                                color: selection.hasError
+                                                    ? qy.err
+                                                    : qy.ink2,
+                                              ),
+                                            ),
+                                          ),
+                                          if (current?.supportsReasoning ==
+                                                  true &&
+                                              current!.effort !=
+                                                  ReasoningEffort.off) ...[
+                                            Text(' · ', style: modelStyle),
+                                            Text(
+                                              current.effort.label,
+                                              key: const ValueKey(
+                                                'chat-reasoning-effort',
+                                              ),
+                                              maxLines: 1,
+                                              style: modelStyle,
+                                            ),
+                                          ],
+                                          const SizedBox(width: 3),
+                                          QiaoyueIcon(
+                                            QiaoyueIcons.chevronDown,
+                                            size: 14,
+                                            color: qy.ink2,
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              const ConversationModeMenu(),
-                            ],
+                            ),
                           ),
                           actions: [
                             if (widget.projectId != null)

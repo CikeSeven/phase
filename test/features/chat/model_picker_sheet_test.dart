@@ -16,11 +16,13 @@ import 'package:phase/core/widgets/qiaoyue_primitives.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
+import 'package:phase/data/models/conversation_mode.dart';
 import 'package:phase/data/models/model_selection.dart' as model;
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
+import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/model_picker_sheet.dart';
 import 'package:phase/features/chat/model_selection.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
@@ -72,7 +74,9 @@ void main() {
       find.byKey(const ValueKey(('provider-group', 'daily'))),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('model-picker-limits')), findsNothing);
+    expect(find.text('上下文与输出上限'), findsNothing);
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsNothing);
     final selectedContainer = tester.widget<AnimatedContainer>(
       find.descendant(
         of: _option('daily', 'chat-basic'),
@@ -97,6 +101,7 @@ void main() {
     }
     final optionHeight = tester.getSize(_option('daily', 'think-model')).height;
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(
       tester.getSize(_option('daily', 'think-model')).height,
       optionHeight,
@@ -119,6 +124,7 @@ void main() {
     expect(_effortSlider, findsNothing);
 
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(find.byType(ModelPickerSheet), findsOneWidget);
     expect(host.preferences.getString('last_model'), 'think-model');
     expect(_selectedEffort(tester), ReasoningEffort.low);
@@ -473,6 +479,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     expect(_selectedEffort(tester), ReasoningEffort.off);
     await _setEffort(tester, ReasoningEffort.medium);
     await _chooseModel(tester, 'daily', 'chat-basic');
@@ -810,6 +817,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await _chooseModel(tester, 'workspace', 'think-model');
     await _setEffort(tester, ReasoningEffort.high);
     gate.complete();
@@ -831,6 +839,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerSheet), findsNothing);
@@ -851,6 +860,7 @@ void main() {
     );
     await _openPicker(tester);
     await _chooseModel(tester, 'daily', 'think-model');
+    expect(find.byKey(const ValueKey('model-picker-footer')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     gate.complete();
     await tester.pumpAndSettle();
@@ -922,6 +932,81 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final dark in [false, true]) {
+    testWidgets('在助手和模型弹出面板内切换 Chat / Agent 对话模式（${dark ? '深色' : '浅色'}）', (
+      tester,
+    ) async {
+      final host = await _pumpHost(tester, dark: dark);
+      await _openPicker(tester);
+      final modeSegment = find.byKey(
+        const ValueKey('model-picker-conversation-mode'),
+      );
+      expect(modeSegment, findsOneWidget);
+      expect(find.text('对话模式'), findsNothing);
+      expect(find.text(ConversationMode.chat.description), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('model-picker-footer')),
+          matching: modeSegment,
+        ),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<QiaoyueSegmentedControl<ConversationMode>>(modeSegment)
+            .value,
+        ConversationMode.chat,
+      );
+
+      final agentOption = find.descendant(
+        of: modeSegment,
+        matching: find.text('Agent'),
+      );
+      await _tapVisible(tester, agentOption);
+      expect(
+        host.container.read(conversationModeProvider).value,
+        ConversationMode.agent,
+      );
+      expect(
+        tester
+            .widget<QiaoyueSegmentedControl<ConversationMode>>(modeSegment)
+            .value,
+        ConversationMode.agent,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('对话模式运行中切换提示下次回复生效，保存失败给出安全提示', (tester) async {
+    var shouldFail = false;
+    await _pumpHost(
+      tester,
+      chatControllerOverride: () => _StubModeChatController(
+        onSetMode: (mode) async {
+          if (shouldFail) throw const OperationFailure('切换对话模式失败');
+          return true;
+        },
+      ),
+    );
+    await _openPicker(tester);
+    final modeSegment = find.byKey(
+      const ValueKey('model-picker-conversation-mode'),
+    );
+    await _tapVisible(
+      tester,
+      find.descendant(of: modeSegment, matching: find.text('Agent')),
+    );
+    expect(find.text('已切换为 Agent，下次回复生效'), findsOneWidget);
+
+    shouldFail = true;
+    await _tapVisible(
+      tester,
+      find.descendant(of: modeSegment, matching: find.text('Agent')),
+    );
+    expect(find.text('切换对话模式失败'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Finder get _search => find.byKey(const ValueKey('model-search'));
@@ -1004,6 +1089,7 @@ _pumpHost(
   Map<String, Object> values = _initialValues,
   Stream<List<ProviderProfile>> Function()? profileStream,
   SettingsStorage Function(SharedPreferences)? settings,
+  ChatController Function()? chatControllerOverride,
   Size size = const Size(390, 844),
   double scale = 1,
   double keyboard = 0,
@@ -1053,6 +1139,8 @@ _pumpHost(
         ),
         if (storage != null)
           settingsStorageProvider.overrideWith((ref) => storage),
+        if (chatControllerOverride != null)
+          chatControllerProvider.overrideWith(chatControllerOverride),
       ],
       child: MaterialApp.router(
         theme: AppTheme.light(),
@@ -1092,6 +1180,15 @@ class _PickerHost extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _StubModeChatController extends ChatController {
+  _StubModeChatController({required this.onSetMode});
+
+  final Future<bool> Function(ConversationMode mode) onSetMode;
+
+  @override
+  Future<bool> setConversationMode(ConversationMode mode) => onSetMode(mode);
 }
 
 class _ControlledSettings extends SettingsStorage {
