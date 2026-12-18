@@ -420,10 +420,59 @@ void main() {
       await tester.tap(find.text('1 个来源'));
       // 第一张卡片处于 searching 循环动效态，直接推进展开时长而不使用 pumpAndSettle。
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 380));
       expect(find.text('Flutter Docs'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    // 无结构化来源的已完成原生搜索不误报「没有找到匹配来源」，且收起动效起手即动、反向连续。
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: NativeWebSearchCard(
+            key: const ValueKey('ns-motion-card'),
+            snapshot: const NativeWebSearchSnapshot(
+              status: 'completed',
+              queries: ['grok release timeline'],
+            ),
+            retrievedAt: DateTime(2026, 12, 18),
+            initiallyExpanded: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('服务端已完成检索'), findsOneWidget);
+    expect(find.text('没有找到匹配来源'), findsNothing);
+
+    final cardFinder = find.byKey(const ValueKey('ns-motion-card'));
+    final expandedHeight = tester.getSize(cardFinder).height;
+    // 点击收起：20% 时长内（约 72ms）高度已收拢超过 40%，中途再次点击无缝衔接。
+    await tester.tap(find.text('已完成'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 72));
+    final earlyCollapseHeight = tester.getSize(cardFinder).height;
+    await tester.pump(const Duration(milliseconds: 350));
+    final collapsedHeight = tester.getSize(cardFinder).height;
+    final totalDelta = expandedHeight - collapsedHeight;
+    expect(totalDelta, greaterThan(20));
+    expect(
+      (expandedHeight - earlyCollapseHeight) / totalDelta,
+      greaterThan(0.4),
+    );
+
+    // 再次展开并在中途反向收起，确认下一帧高度连续无跳变。
+    await tester.tap(find.text('已完成'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final midHeight = tester.getSize(cardFinder).height;
+    await tester.tap(find.text('已完成'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final nextFrameHeight = tester.getSize(cardFinder).height;
+    expect(nextFrameHeight, lessThanOrEqualTo(midHeight + 0.5));
+    expect((midHeight - nextFrameHeight).abs(), lessThan(totalDelta * 0.35));
 
     // 编排层将原生搜索计入步骤与针脚总结。
     final message = ChatMessage(

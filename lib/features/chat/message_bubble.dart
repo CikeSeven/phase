@@ -307,6 +307,7 @@ List<Object> groupMessageRenderBlocks({
   var thinkingOrdinal = 0;
   var incompleteToolOrdinal = 0;
   var nativeSearchOrdinal = 0;
+  final seenNativeSearchKeys = <String, int>{};
 
   void flushGroup() {
     if (items.isEmpty) return;
@@ -385,8 +386,11 @@ List<Object> groupMessageRenderBlocks({
           ),
         );
       case MessageNativeSearchSegment(:final part, :final snapshot):
-        final id =
-            'native-search-${message.id}-${part.partId ?? nativeSearchOrdinal++}';
+        final rawKey = part.partId ?? '${nativeSearchOrdinal++}';
+        final seenCount = (seenNativeSearchKeys[rawKey] ?? 0) + 1;
+        seenNativeSearchKeys[rawKey] = seenCount;
+        final uniqueKey = seenCount == 1 ? rawKey : '$rawKey#$seenCount';
+        final id = 'native-search-${message.id}-$uniqueKey';
         toolCallIds.add(id);
         items.add(
           MessageNativeSearchItemSpec(
@@ -465,23 +469,32 @@ Widget _buildActivityGroupWidget({
           ),
         );
       case MessageNativeSearchItemSpec():
+        final isSearching = activeTurn && item.snapshot.isSearching;
         cards.add(
           QiaoyueThreadRow(
-            topLine: item.snapshot.isSearching
+            topLine: isSearching
                 ? QiaoyueLineTone.accent
                 : QiaoyueLineTone.thread,
             bottomLine: bottomLine,
-            knot: item.snapshot.isSearching
+            knot: isSearching
                 ? QiaoyueKnotKind.toolRunning
                 : item.snapshot.isFailed
                 ? QiaoyueKnotKind.toolFailed
                 : QiaoyueKnotKind.toolDone,
-            knotY: 18,
+            knotY: NativeWebSearchCard.knotYFor(
+              isSearching: isSearching,
+              hasBodyContent: NativeWebSearchCard.hasBodyContentFor(
+                item.snapshot,
+                isSearching: isSearching,
+              ),
+              displayMode: ToolCardDisplayMode.standalone,
+            ),
             animateEntrance: activeTurn,
             child: NativeWebSearchCard(
               key: item.key,
               snapshot: item.snapshot,
               retrievedAt: item.retrievedAt,
+              isActive: isSearching,
             ),
           ),
         );
@@ -1906,6 +1919,17 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
                     : ToolCardDisplayMode.windowPreview,
                 compactWhileRunning: compactWhileRunning,
               ),
+      NativeWebSearchChoreographyRow(:final isActive, :final snapshot) =>
+        NativeWebSearchCard.knotYFor(
+          isSearching: isActive,
+          hasBodyContent: NativeWebSearchCard.hasBodyContentFor(
+            snapshot,
+            isSearching: isActive,
+          ),
+          displayMode: wasCollapsed
+              ? ToolCardDisplayMode.windowCollapsed
+              : ToolCardDisplayMode.windowPreview,
+        ),
       _ => 18.0,
     };
     final pos = ro.localToGlobal(Offset(12.0, knotY));
@@ -2708,26 +2732,73 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         activeTurn: animateRow,
         hideKnot: hideKnot,
       ),
-      NativeWebSearchChoreographyRow() => QiaoyueThreadRow(
-        key: ValueKey(row.stableId),
-        topLine: row.topLine,
-        bottomLine: row.bottomLine,
-        knot: row.snapshot.isSearching
-            ? QiaoyueKnotKind.toolRunning
-            : row.snapshot.isFailed
-            ? QiaoyueKnotKind.toolFailed
-            : isPinned
-            ? QiaoyueKnotKind.toolDoneActive
-            : QiaoyueKnotKind.toolDone,
-        knotY: 18,
+      NativeWebSearchChoreographyRow() => _buildNativeSearchStepRow(
+        row: row,
+        choreography: choreography,
+        isInActiveWindow: isInActiveWindow,
+        isEvicting: isEvicting,
+        isPinned: isPinned,
+        canPin: canPin,
         hideKnot: hideKnot,
-        animateEntrance: animateRow,
-        child: NativeWebSearchCard(
-          snapshot: row.snapshot,
-          retrievedAt: widget.message.createdAt,
-        ),
+        animateRow: animateRow,
       ),
     };
+  }
+
+  Widget _buildNativeSearchStepRow({
+    required NativeWebSearchChoreographyRow row,
+    required TurnChoreography choreography,
+    required bool isInActiveWindow,
+    required bool isEvicting,
+    required bool isPinned,
+    required bool canPin,
+    required bool hideKnot,
+    required bool animateRow,
+  }) {
+    final displayMode = isEvicting
+        ? ToolCardDisplayMode.windowClosing
+        : isInActiveWindow
+        ? (isPinned
+              ? ToolCardDisplayMode.windowPinned
+              : row.windowCollapsed
+              ? ToolCardDisplayMode.windowCollapsed
+              : ToolCardDisplayMode.windowPreview)
+        : ToolCardDisplayMode.standalone;
+    final onTogglePin = canPin
+        ? () => _togglePinStep(row.index, row.stableId, choreography)
+        : null;
+    final isSearching = row.isActive;
+    final knot = isSearching
+        ? QiaoyueKnotKind.toolRunning
+        : row.isFailed
+        ? QiaoyueKnotKind.toolFailed
+        : isPinned
+        ? QiaoyueKnotKind.toolDoneActive
+        : QiaoyueKnotKind.toolDone;
+
+    return QiaoyueThreadRow(
+      key: ValueKey(row.stableId),
+      topLine: isSearching ? QiaoyueLineTone.accent : row.topLine,
+      bottomLine: row.bottomLine,
+      knot: knot,
+      knotY: NativeWebSearchCard.knotYFor(
+        isSearching: isSearching,
+        hasBodyContent: NativeWebSearchCard.hasBodyContentFor(
+          row.snapshot,
+          isSearching: isSearching,
+        ),
+        displayMode: displayMode,
+      ),
+      hideKnot: hideKnot,
+      animateEntrance: animateRow,
+      child: NativeWebSearchCard(
+        snapshot: row.snapshot,
+        retrievedAt: widget.message.createdAt,
+        isActive: isSearching,
+        displayMode: displayMode,
+        onTogglePinned: onTogglePin,
+      ),
+    );
   }
 
   Widget _buildToolStepRow({
@@ -2844,7 +2915,20 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
     required bool hasBelowFinalAnswer,
     required bool showAwaitingBgRow,
   }) {
-    final segments = splitMessageContentSegments(message);
+    final rawSegments = splitMessageContentSegments(message);
+    var effectiveEnd = rawSegments.length;
+    while (effectiveEnd > 0) {
+      final tail = rawSegments[effectiveEnd - 1];
+      if (tail is MessageNativeSearchSegment &&
+          !(activeTurn && tail.snapshot.isSearching)) {
+        effectiveEnd--;
+      } else {
+        break;
+      }
+    }
+    final segments = effectiveEnd == rawSegments.length
+        ? rawSegments
+        : rawSegments.sublist(0, effectiveEnd);
     final lastNonFinalIdx = segments.lastIndexWhere(
       (s) =>
           s is! MessageTextSegment &&

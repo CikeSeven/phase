@@ -804,15 +804,19 @@ TurnChoreography compileTurnChoreography({
     );
   }
 
-  final rawStages = _splitRawStages(raw);
-  final lastStage = rawStages.isNotEmpty ? rawStages.last : null;
-  final tailIsProgressOnly =
-      lastStage != null &&
-      lastStage.text != null &&
+  final allTextsAreProgress =
       message.parts.whereType<TextPart>().isNotEmpty &&
       message.parts.whereType<TextPart>().every(
         (p) => p.kind == TextPartKind.progress,
       );
+  final rawStages = _splitRawStages(
+    raw,
+    streaming: streaming,
+    allTextsAreProgress: allTextsAreProgress,
+  );
+  final lastStage = rawStages.isNotEmpty ? rawStages.last : null;
+  final tailIsProgressOnly =
+      lastStage != null && lastStage.text != null && allTextsAreProgress;
   final tailText = lastStage != null && !tailIsProgressOnly
       ? lastStage.text
       : null;
@@ -1248,7 +1252,15 @@ class _StageDraft {
 }
 
 /// 按正文（`_RawText`）边界将整轮原始片段切分为若干「前置过程 + 正文」阶段。
-List<_RawStage> _splitRawStages(List<_RawItem> raw) {
+///
+/// Gemini `groundingMetadata`、OpenRouter / Perplexity / OpenAI Chat `citations`
+/// 等协议级引用块往往随流末段在正文之后送达；将其归入末段正文之前的过程步骤，
+/// 避免把唯一回答误判成中段旁白并整体折叠进针脚行。
+List<_RawStage> _splitRawStages(
+  List<_RawItem> raw, {
+  required bool streaming,
+  required bool allTextsAreProgress,
+}) {
   final stages = <_RawStage>[];
   var currentProcess = <_RawItem>[];
   for (final item in raw) {
@@ -1260,7 +1272,26 @@ List<_RawStage> _splitRawStages(List<_RawItem> raw) {
     }
   }
   if (currentProcess.isNotEmpty) {
-    stages.add(_RawStage(processItems: currentProcess));
+    final trailingSettledNativeSearchOnly =
+        !allTextsAreProgress &&
+        stages.isNotEmpty &&
+        stages.last.text != null &&
+        currentProcess.every(
+          (item) =>
+              item is _RawNativeSearch &&
+              !(streaming && item.snapshot.isSearching),
+        );
+    if (trailingSettledNativeSearchOnly) {
+      final prev = stages.removeLast();
+      stages.add(
+        _RawStage(
+          processItems: [...prev.processItems, ...currentProcess],
+          text: prev.text,
+        ),
+      );
+    } else {
+      stages.add(_RawStage(processItems: currentProcess));
+    }
   }
   return stages;
 }
@@ -1288,6 +1319,7 @@ _buildStagedAndGlobalSteps({
   final onlyThinking = thinkingCount == 1;
   var thinkOrdinal = 0;
   var narrOrdinal = 0;
+  final seenNativeSearchKeys = <String, int>{};
   var sectionIndex = -1;
   var hasEmittedProcess = false;
   var pendingStageSectionBump = false;
@@ -1476,12 +1508,16 @@ _buildStagedAndGlobalSteps({
         case _RawNativeSearch(:final part, :final snapshot, :final ordinal):
           flushCluster();
           prepareNonThinkingProcessSection();
+          final rawKey = part.partId ?? '$ordinal';
+          final seenCount = (seenNativeSearchKeys[rawKey] ?? 0) + 1;
+          seenNativeSearchKeys[rawKey] = seenCount;
+          final uniqueKey = seenCount == 1 ? rawKey : '$rawKey#$seenCount';
           addProcessRow(
             NativeWebSearchChoreographyRow(
               index: globalRows.length,
               sectionIndex: currentSec(),
-              stableId: 'native-search-${message.id}-${part.partId ?? ordinal}',
-              isActive: snapshot.isSearching,
+              stableId: 'native-search-${message.id}-$uniqueKey',
+              isActive: streaming && snapshot.isSearching,
               folded: false,
               stitches: [snapshot.isFailed ? StitchKind.fail : StitchKind.read],
               part: part,
@@ -2340,6 +2376,8 @@ String buildClusterSummary(List<InspectClusterItem> items) {
       if (item.snapshot.isSearching) continue;
       if (item.snapshot.isFailed) {
         failedOthers++;
+      } else if (item.snapshot.action == 'open_page') {
+        webFetches++;
       } else {
         searches++;
       }

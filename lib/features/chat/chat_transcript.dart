@@ -1689,7 +1689,10 @@ class _ChatTranscriptState extends State<ChatTranscript>
   }) {
     final isError = showFailure && message.status == MessageStatus.failed;
     final hasTools = message.parts.any(
-      (part) => part is ToolCallPart || part is IncompleteToolCallPart,
+      (part) =>
+          part is ToolCallPart ||
+          part is IncompleteToolCallPart ||
+          (part is ProviderPart && part.isNativeWebSearch),
     );
     final hasThinking = message.parts.any(
       (part) => part is ReasoningPart && part.publicText.trim().isNotEmpty,
