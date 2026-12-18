@@ -10,6 +10,7 @@ import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
+import '../native_search_block.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
 import 'responses_replay.dart';
@@ -37,6 +38,20 @@ Future<Map<String, dynamic>> buildResponsesPayload(
     input.addAll(await responsesItems(message, attachments));
   }
 
+  final tools = <Map<String, dynamic>>[
+    for (final tool in request.tools)
+      {
+        'type': 'function',
+        'name': tool.name,
+        'description': tool.description,
+        'parameters': tool.inputSchema,
+        // 保留工具声明的可选字段，避免 Responses 自动严格化后要求
+        // tap 等动作填满仅属于 swipe/long_press 的参数。
+        'strict': false,
+      },
+    ..._responsesNativeSearchTools(request.nativeSearch),
+  ];
+
   final payload = <String, dynamic>{
     'model': request.modelId,
     'input': input,
@@ -52,22 +67,57 @@ Future<Map<String, dynamic>> buildResponsesPayload(
     if (request.topP != null) 'top_p': request.topP,
     if (request.maxOutputTokens != null)
       'max_output_tokens': request.maxOutputTokens,
-    // 未开放工具时不下发工具定义。
-    if (request.tools.isNotEmpty)
-      'tools': [
-        for (final tool in request.tools)
-          {
-            'type': 'function',
-            'name': tool.name,
-            'description': tool.description,
-            'parameters': tool.inputSchema,
-            // 保留工具声明的可选字段，避免 Responses 自动严格化后要求
-            // tap 等动作填满仅属于 swipe/long_press 的参数。
-            'strict': false,
-          },
-      ],
+    // 未开放工具且未启用原生搜索时不下发 tools 字段。
+    if (tools.isNotEmpty) 'tools': tools,
   };
   return mergeExtraBody(payload, request.extraBody);
+}
+
+List<Map<String, dynamic>> _responsesNativeSearchTools(
+  ResolvedNativeSearch? nativeSearch,
+) {
+  if (nativeSearch == null) return const [];
+  switch (nativeSearch.strategy) {
+    case NativeSearchStrategy.openaiResponses:
+      final tool = <String, dynamic>{'type': 'web_search'};
+      switch (nativeSearch.accessMode) {
+        case NativeSearchAccessMode.live:
+          tool['external_web_access'] = true;
+        case NativeSearchAccessMode.cached:
+          tool['external_web_access'] = false;
+        case NativeSearchAccessMode.indexed:
+          tool['external_web_access'] = true;
+          tool['indexed_web_access'] = true;
+        case NativeSearchAccessMode.minimal:
+          // 精简兼容模式仅下发 {"type": "web_search"}，适配不识别扩展字段的中转站。
+          break;
+      }
+      if (nativeSearch.contextSize != NativeSearchContextSize.unspecified) {
+        tool['search_context_size'] = nativeSearch.contextSize.name;
+      }
+      return [tool];
+    case NativeSearchStrategy.xaiLiveSearch:
+      return [
+        {'type': 'web_search'},
+        if (nativeSearch.includeXSearch) {'type': 'x_search'},
+      ];
+    case NativeSearchStrategy.volcengineWebSearch:
+      return [
+        {'type': 'web_search'},
+      ];
+    case NativeSearchStrategy.auto:
+    case NativeSearchStrategy.codexStandaloneSearch:
+    case NativeSearchStrategy.anthropicWebSearch:
+    case NativeSearchStrategy.googleSearch:
+    case NativeSearchStrategy.deepseekSearchApi:
+    case NativeSearchStrategy.openaiChatWebSearch:
+    case NativeSearchStrategy.openRouterWeb:
+    case NativeSearchStrategy.qwenEnableSearch:
+    case NativeSearchStrategy.zhipuWebSearch:
+    case NativeSearchStrategy.moonshotBuiltinSearch:
+    case NativeSearchStrategy.providerBuiltin:
+      return const [];
+  }
 }
 
 /// Responses API 的 SSE 事件解析。
@@ -111,6 +161,9 @@ class _ResponsesStreamDecoder {
   _ResponseItem? _anonymousItem;
   _ResponsePart? _lastReasoningPart;
   _ResponsePart? _lastContentPart;
+  _ResponseItem? _lastWebSearchItem;
+  NativeSearchBlockState? _citationSearch;
+  static const _citationKey = 'url_citations';
   var _nextItemOrder = 0;
   var _terminated = false;
   var _sawEvent = false;
@@ -193,8 +246,29 @@ class _ResponsesStreamDecoder {
         final item = _item(decoded);
         final value = decoded['item'];
         if (value is Map<String, dynamic>) {
-          _readToolCall(item, value, snapshot: false);
+          if (value['type'] == 'web_search_call') {
+            _readWebSearchCall(item, value, defaultStatus: 'searching');
+          } else {
+            _readToolCall(item, value, snapshot: false);
+          }
         }
+        return _drain();
+      case 'response.web_search_call.in_progress':
+      case 'response.web_search_call.searching':
+      case 'response.web_search_call.completed':
+        final item = _item(decoded);
+        _updateWebSearchStatus(
+          item,
+          callId: decoded['item_id'] is String
+              ? decoded['item_id'] as String
+              : null,
+          status: type == 'response.web_search_call.completed'
+              ? 'completed'
+              : 'searching',
+        );
+        return _drain();
+      case 'response.output_text.annotation.added':
+        _readUrlCitation(decoded['annotation']);
         return _drain();
       case 'response.function_call_arguments.delta':
         _readToolArguments(_item(decoded), decoded['delta'], snapshot: false);
@@ -336,6 +410,14 @@ class _ResponsesStreamDecoder {
       target.metadata.addAll(source.metadata);
       target.complete |= source.complete;
       target.separateParts |= source.separateParts;
+      if (source.webSearch case final ws?) {
+        if (target.webSearch == null) {
+          target.webSearch = ws;
+        } else {
+          target.webSearch!.mergeFrom(ws);
+        }
+      }
+      if (identical(_lastWebSearchItem, source)) _lastWebSearchItem = target;
       _byId.updateAll((_, value) => identical(value, source) ? target : value);
       _byIndex.updateAll(
         (_, value) => identical(value, source) ? target : value,
@@ -399,8 +481,129 @@ class _ResponsesStreamDecoder {
       _readParts(item, value['content'], _ResponseChannel.content);
     } else if (value['type'] == 'function_call') {
       _readToolCall(item, value, snapshot: true);
+    } else if (value['type'] == 'web_search_call') {
+      _readWebSearchCall(item, value, defaultStatus: 'completed');
     }
     item.complete = true;
+  }
+
+  void _readWebSearchCall(
+    _ResponseItem item,
+    Map<String, dynamic> value, {
+    required String defaultStatus,
+  }) {
+    final state = item.webSearch ??= NativeSearchBlockState(
+      status: defaultStatus,
+    );
+    state.setCallId(value['id'] is String ? value['id'] as String : null);
+    final rawStatus = value['status'];
+    state.setStatus(rawStatus is String ? rawStatus : defaultStatus);
+
+    final action = value['action'];
+    if (action is Map) {
+      if (action['type'] case final String actionType) {
+        state.setAction(actionType);
+      }
+      if (action['query'] case final String query) {
+        state.addQuery(query);
+      }
+      if (action['queries'] case final List queries) {
+        for (final q in queries) {
+          if (q is String) state.addQuery(q);
+        }
+      }
+      if (action['url'] case final String url) {
+        state.setUrl(url);
+      }
+      if (action['pattern'] case final String pattern) {
+        state.setPattern(pattern);
+      }
+      if (action['sources'] case final List sources) {
+        for (final entry in sources) {
+          if (entry is! Map) continue;
+          state.addSource(
+            url: entry['url'] is String ? entry['url'] as String : null,
+            title: entry['title'] is String ? entry['title'] as String : null,
+            snippet: entry['snippet'] is String
+                ? entry['snippet'] as String
+                : null,
+            publishedAt: entry['published_at'] is String
+                ? entry['published_at'] as String
+                : (entry['publishedAt'] is String
+                      ? entry['publishedAt'] as String
+                      : null),
+          );
+        }
+      }
+    }
+
+    final rawError = value['error'];
+    if (rawError is String) {
+      state.setError(rawError);
+    } else if (rawError is Map && rawError['message'] is String) {
+      state.setError(rawError['message'] as String);
+    }
+
+    _lastWebSearchItem = item;
+    if (state.shouldEmit) {
+      _parts.provider(
+        item,
+        protocol: 'openai_responses',
+        data: state.takeSnapshot(),
+      );
+    }
+  }
+
+  void _updateWebSearchStatus(
+    _ResponseItem item, {
+    String? callId,
+    required String status,
+  }) {
+    final state = item.webSearch ??= NativeSearchBlockState(status: status);
+    state.setCallId(callId);
+    state.setStatus(status);
+    _lastWebSearchItem = item;
+    if (state.shouldEmit) {
+      _parts.provider(
+        item,
+        protocol: 'openai_responses',
+        data: state.takeSnapshot(),
+      );
+    }
+  }
+
+  void _readUrlCitation(Object? annotation) {
+    if (annotation is! Map) return;
+    if (annotation['type'] != 'url_citation') return;
+    final url = annotation['url'];
+    if (url is! String || url.trim().isEmpty) return;
+    final title = annotation['title'] is String
+        ? annotation['title'] as String
+        : null;
+    final targetItem = _lastWebSearchItem;
+    if (targetItem != null && targetItem.webSearch != null) {
+      final state = targetItem.webSearch!;
+      state.addSource(url: url, title: title);
+      if (state.shouldEmit) {
+        _parts.provider(
+          targetItem,
+          protocol: 'openai_responses',
+          data: state.takeSnapshot(),
+        );
+      }
+      return;
+    }
+    final state = _citationSearch ??= NativeSearchBlockState(
+      status: 'completed',
+    );
+    state.addSource(url: url, title: title);
+    if (state.shouldEmit) {
+      _parts.provider(
+        _citationKey,
+        protocol: 'openai_responses',
+        data: state.takeSnapshot(),
+      );
+    }
   }
 
   /// 读取函数调用的身份字段；[snapshot] 为 true 时 arguments 是完整快照。
@@ -492,6 +695,14 @@ class _ResponsesStreamDecoder {
         snapshot: true,
         authoritative: authoritative,
       );
+      if (channel == _ResponseChannel.content) {
+        final annotations = part['annotations'];
+        if (annotations is List) {
+          for (final annotation in annotations) {
+            _readUrlCitation(annotation);
+          }
+        }
+      }
     }
   }
 
@@ -598,6 +809,7 @@ class _ResponseItem {
   var complete = false;
   final parts = <(_ResponseChannel, int), _ResponsePart>{};
   final toolCall = _ResponseToolCall();
+  NativeSearchBlockState? webSearch;
 
   void update(
     _ResponseChannel channel,

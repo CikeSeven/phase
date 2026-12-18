@@ -2,19 +2,53 @@ import 'dart:convert';
 
 import '../../core/error/failure.dart';
 import '../../data/datasources/remote/web_fetch_client.dart';
+import '../../data/models/provider_gateway.dart';
+import '../../data/models/provider_profile.dart';
 import '../../data/models/tool_policy.dart';
 import '../../data/models/tool_source.dart';
 import '../../data/models/web_search_settings.dart';
+import '../../data/repositories/provider_credential_resolver.dart';
 import '../../data/repositories/web_search_repository.dart';
 import '../tools/tool.dart';
+import 'native_web_search_tools.dart';
+
+export 'native_web_search_tools.dart';
 
 List<Tool> buildWebTools(
   WebSearchRepository repository,
-  WebSearchSettings settings,
-) => [
-  if (settings.searchEnabled) WebSearchTool(repository, settings),
-  if (settings.fetchEnabled) WebFetchTool(repository, settings),
-];
+  WebSearchSettings settings, {
+  ResolvedNativeSearch? nativeSearch,
+  ProviderProfile? providerProfile,
+  String? modelId,
+  ProviderCredentialResolver? credentials,
+}) {
+  final tools = <Tool>[];
+  if (nativeSearch != null) {
+    if (nativeSearch.usesProviderDirectApi &&
+        providerProfile != null &&
+        credentials != null) {
+      tools.add(
+        ProviderDirectWebSearchTool(
+          repository: repository,
+          settings: settings,
+          providerProfile: providerProfile,
+          modelId: modelId ?? '',
+          nativeSearch: nativeSearch,
+          credentials: credentials,
+        ),
+      );
+    } else if (nativeSearch.usesClientPassthroughTool) {
+      tools.add(const MoonshotBuiltinWebSearchTool());
+    }
+    // isInTurnServerSearch：由供应商在主对话轮次内直接执行搜索，替换掉内置 web_search。
+  } else if (settings.searchEnabled) {
+    tools.add(WebSearchTool(repository, settings));
+  }
+  if (settings.fetchEnabled) {
+    tools.add(WebFetchTool(repository, settings));
+  }
+  return tools;
+}
 
 class WebSearchTool extends Tool {
   const WebSearchTool(this.repository, this.settings);

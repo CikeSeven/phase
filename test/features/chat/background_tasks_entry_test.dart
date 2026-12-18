@@ -15,6 +15,7 @@ import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/models/workspace.dart';
+import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/features/chat/active_conversation.dart';
 import 'package:phase/features/chat/background_tasks_chip.dart';
 import 'package:phase/features/chat/background_tasks_sheet.dart';
@@ -23,6 +24,7 @@ import 'package:phase/features/chat/chat_input_bar.dart';
 import 'package:phase/features/chat/context/context_preview.dart';
 import 'package:phase/features/chat/model_selection.dart';
 import 'package:phase/features/settings/generating_send_mode_controller.dart';
+import 'package:phase/features/settings/generation_speed_display_controller.dart';
 import 'package:phase/features/settings/input_text_animation_controller.dart';
 import 'package:phase/features/tasks/command_task_controller.dart';
 import 'package:phase/features/tasks/task_output_buffer.dart';
@@ -35,6 +37,11 @@ class _FixedInputTextAnimation extends InputTextAnimationController {
 class _FixedGeneratingSendMode extends GeneratingSendModeController {
   @override
   GeneratingSendMode build() => GeneratingSendMode.tapQueueLongPressSteer;
+}
+
+class _FixedGenerationSpeedDisplay extends GenerationSpeedDisplayController {
+  @override
+  bool build() => true;
 }
 
 class _FixedModelSelection extends ModelSelection {
@@ -689,11 +696,17 @@ void main() {
             ),
           ),
           contextPreviewProvider.overrideWith((_, _) async => null),
+          conversationRequestsProvider.overrideWith(
+            (_, _) => Stream.value(const []),
+          ),
           inputTextAnimationControllerProvider.overrideWith(
             _FixedInputTextAnimation.new,
           ),
           generatingSendModeControllerProvider.overrideWith(
             _FixedGeneratingSendMode.new,
+          ),
+          generationSpeedDisplayControllerProvider.overrideWith(
+            _FixedGenerationSpeedDisplay.new,
           ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),
@@ -837,11 +850,17 @@ void main() {
             ),
           ),
           contextPreviewProvider.overrideWith((_, _) async => null),
+          conversationRequestsProvider.overrideWith(
+            (_, _) => Stream.value(const []),
+          ),
           inputTextAnimationControllerProvider.overrideWith(
             _FixedInputTextAnimation.new,
           ),
           generatingSendModeControllerProvider.overrideWith(
             _FixedGeneratingSendMode.new,
+          ),
+          generationSpeedDisplayControllerProvider.overrideWith(
+            _FixedGenerationSpeedDisplay.new,
           ),
           modelSelectionProvider.overrideWith(
             () => _FixedModelSelection(selection),

@@ -1392,6 +1392,7 @@ impl SseDecode for crate::api::net_api::FfiPartKind {
             0 => crate::api::net_api::FfiPartKind::Text,
             1 => crate::api::net_api::FfiPartKind::Reasoning,
             2 => crate::api::net_api::FfiPartKind::ToolCall,
+            3 => crate::api::net_api::FfiPartKind::Provider,
             _ => unreachable!("Invalid variant for FfiPartKind: {}", inner),
         };
     }
@@ -1458,11 +1459,12 @@ impl SseDecode for crate::api::net_api::FfiProtoEventKind {
             1 => crate::api::net_api::FfiProtoEventKind::TextDelta,
             2 => crate::api::net_api::FfiProtoEventKind::ReasoningDelta,
             3 => crate::api::net_api::FfiProtoEventKind::ToolCallDelta,
-            4 => crate::api::net_api::FfiProtoEventKind::PartEnd,
-            5 => crate::api::net_api::FfiProtoEventKind::Usage,
-            6 => crate::api::net_api::FfiProtoEventKind::ResponseEnd,
-            7 => crate::api::net_api::FfiProtoEventKind::ResponseError,
-            8 => crate::api::net_api::FfiProtoEventKind::ResponseModel,
+            4 => crate::api::net_api::FfiProtoEventKind::ProviderDelta,
+            5 => crate::api::net_api::FfiProtoEventKind::PartEnd,
+            6 => crate::api::net_api::FfiProtoEventKind::Usage,
+            7 => crate::api::net_api::FfiProtoEventKind::ResponseEnd,
+            8 => crate::api::net_api::FfiProtoEventKind::ResponseError,
+            9 => crate::api::net_api::FfiProtoEventKind::ResponseModel,
             _ => unreachable!("Invalid variant for FfiProtoEventKind: {}", inner),
         };
     }
@@ -2893,6 +2895,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::net_api::FfiPartKind {
             Self::Text => 0.into_dart(),
             Self::Reasoning => 1.into_dart(),
             Self::ToolCall => 2.into_dart(),
+            Self::Provider => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2972,11 +2975,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::net_api::FfiProtoEventKind {
             Self::TextDelta => 1.into_dart(),
             Self::ReasoningDelta => 2.into_dart(),
             Self::ToolCallDelta => 3.into_dart(),
-            Self::PartEnd => 4.into_dart(),
-            Self::Usage => 5.into_dart(),
-            Self::ResponseEnd => 6.into_dart(),
-            Self::ResponseError => 7.into_dart(),
-            Self::ResponseModel => 8.into_dart(),
+            Self::ProviderDelta => 4.into_dart(),
+            Self::PartEnd => 5.into_dart(),
+            Self::Usage => 6.into_dart(),
+            Self::ResponseEnd => 7.into_dart(),
+            Self::ResponseError => 8.into_dart(),
+            Self::ResponseModel => 9.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -3723,6 +3727,7 @@ impl SseEncode for crate::api::net_api::FfiPartKind {
                 crate::api::net_api::FfiPartKind::Text => 0,
                 crate::api::net_api::FfiPartKind::Reasoning => 1,
                 crate::api::net_api::FfiPartKind::ToolCall => 2,
+                crate::api::net_api::FfiPartKind::Provider => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -3771,11 +3776,12 @@ impl SseEncode for crate::api::net_api::FfiProtoEventKind {
                 crate::api::net_api::FfiProtoEventKind::TextDelta => 1,
                 crate::api::net_api::FfiProtoEventKind::ReasoningDelta => 2,
                 crate::api::net_api::FfiProtoEventKind::ToolCallDelta => 3,
-                crate::api::net_api::FfiProtoEventKind::PartEnd => 4,
-                crate::api::net_api::FfiProtoEventKind::Usage => 5,
-                crate::api::net_api::FfiProtoEventKind::ResponseEnd => 6,
-                crate::api::net_api::FfiProtoEventKind::ResponseError => 7,
-                crate::api::net_api::FfiProtoEventKind::ResponseModel => 8,
+                crate::api::net_api::FfiProtoEventKind::ProviderDelta => 4,
+                crate::api::net_api::FfiProtoEventKind::PartEnd => 5,
+                crate::api::net_api::FfiProtoEventKind::Usage => 6,
+                crate::api::net_api::FfiProtoEventKind::ResponseEnd => 7,
+                crate::api::net_api::FfiProtoEventKind::ResponseError => 8,
+                crate::api::net_api::FfiProtoEventKind::ResponseModel => 9,
                 _ => {
                     unimplemented!("");
                 }

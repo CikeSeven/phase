@@ -278,6 +278,22 @@ pub fn push_coalesced(pending: &mut Vec<ProtoEvent>, ev: ProtoEvent) {
             }
             return;
         }
+        (
+            Some(ProtoEvent::ProviderDelta {
+                part_id: prev_id,
+                protocol: prev_proto,
+                data: prev_data,
+            }),
+            ProtoEvent::ProviderDelta {
+                part_id,
+                protocol,
+                data,
+            },
+        ) if prev_id == part_id => {
+            *prev_proto = protocol.clone();
+            *prev_data = data.clone();
+            return;
+        }
         _ => {}
     }
     pending.push(ev);

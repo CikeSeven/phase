@@ -1,4 +1,5 @@
 import '../../data/models/attachment.dart';
+import '../../data/models/generation_speed.dart';
 import '../../data/models/message_part.dart';
 import 'chat_message_queue.dart';
 import 'context/context_builder.dart';
@@ -16,6 +17,7 @@ class ChatState {
     this.runningConversationId,
     this.runningRunId,
     this.streamingMessageId,
+    this.generationSpeed,
     this.retry,
     this.savingPermissionMode = false,
     this.contextBuild,
@@ -36,6 +38,7 @@ class ChatState {
   final String? runningConversationId;
   final String? runningRunId;
   final String? streamingMessageId;
+  final GenerationSpeedSnapshot? generationSpeed;
   final ModelRetryState? retry;
   final bool savingPermissionMode;
   final ContextBuild? contextBuild;
@@ -178,6 +181,7 @@ class ChatState {
       runningConversationId: session?.runningConversationId,
       runningRunId: session?.runningRunId,
       streamingMessageId: session?.streamingMessageId,
+      generationSpeed: session?.generationSpeed,
       retry: session?.retry,
       savingPermissionMode: session?.savingPermissionMode ?? false,
       contextBuild: session?.contextBuild,
@@ -247,6 +251,8 @@ class ChatState {
     String? runningConversationId,
     String? runningRunId,
     String? streamingMessageId,
+    GenerationSpeedSnapshot? generationSpeed,
+    bool clearGenerationSpeed = false,
     bool clearStreaming = false,
     bool clearStreamingToolCalls = false,
     bool clearRun = false,
@@ -276,6 +282,13 @@ class ChatState {
           runningConversationId ?? this.runningConversationId,
       runningRunId: runningRunId ?? this.runningRunId,
       streamingMessageId: streamingMessageId ?? this.streamingMessageId,
+      generationSpeed: clearGenerationSpeed
+          ? null
+          : generationSpeed ??
+                (clearRun && this.generationSpeed?.isStreaming == true
+                    ? this.generationSpeed!.copyWith(isStreaming: false)
+                    : this.generationSpeed),
+      clearGenerationSpeed: clearGenerationSpeed,
       retry: retry ?? this.retry,
       savingPermissionMode: savingPermissionMode ?? this.savingPermissionMode,
       contextBuild: contextBuild ?? this.contextBuild,
@@ -315,6 +328,8 @@ class ChatState {
     String? runningConversationId,
     String? runningRunId,
     String? streamingMessageId,
+    GenerationSpeedSnapshot? generationSpeed,
+    bool clearGenerationSpeed = false,
     ModelRetryState? retry,
     bool? savingPermissionMode,
     ContextBuild? contextBuild,
@@ -342,6 +357,9 @@ class ChatState {
     streamingMessageId: clearStreaming
         ? null
         : streamingMessageId ?? this.streamingMessageId,
+    generationSpeed: clearGenerationSpeed
+        ? null
+        : generationSpeed ?? this.generationSpeed,
     retry: clearRetry ? null : retry ?? this.retry,
     savingPermissionMode: savingPermissionMode ?? this.savingPermissionMode,
     contextBuild: clearContext ? null : contextBuild ?? this.contextBuild,
@@ -373,6 +391,7 @@ class ChatSessionState {
     required this.runningConversationId,
     this.runningRunId,
     required this.streamingMessageId,
+    this.generationSpeed,
     required this.retry,
     required this.savingPermissionMode,
     required this.contextBuild,
@@ -388,6 +407,7 @@ class ChatSessionState {
   final String? runningConversationId;
   final String? runningRunId;
   final String? streamingMessageId;
+  final GenerationSpeedSnapshot? generationSpeed;
   final ModelRetryState? retry;
   final bool savingPermissionMode;
   final ContextBuild? contextBuild;
@@ -403,6 +423,7 @@ class ChatSessionState {
     runningConversationId: state.runningConversationId,
     runningRunId: state.runningRunId,
     streamingMessageId: state.streamingMessageId,
+    generationSpeed: state.generationSpeed,
     retry: state.retry,
     savingPermissionMode: state.savingPermissionMode,
     contextBuild: state.contextBuild,

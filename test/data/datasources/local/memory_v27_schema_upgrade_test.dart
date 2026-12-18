@@ -75,6 +75,7 @@ void _downgradeEncryptedDbToV26(String path) {
     fixture.execute(
       'ALTER TABLE queued_chat_messages DROP COLUMN was_temporary',
     );
+    fixture.execute('ALTER TABLE model_requests DROP COLUMN timing_json');
 
     fixture.execute('PRAGMA user_version = 26');
     fixture.execute('PRAGMA foreign_keys = ON');
@@ -498,8 +499,9 @@ void main() {
           expect(
             (await db.customSelect('PRAGMA user_version').getSingle())
                 .read<int>('user_version'),
-            27,
+            db.schemaVersion,
           );
+          expect(db.schemaVersion, greaterThanOrEqualTo(28));
           expect(
             await db.customSelect('PRAGMA foreign_key_check').get(),
             isEmpty,

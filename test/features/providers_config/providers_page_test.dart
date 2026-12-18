@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/widgets/app_elastic_switch.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/datasources/remote/models_dev_client.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/features/providers_config/provider_edit_page.dart';
 import 'package:phase/features/providers_config/provider_ui.dart';
@@ -485,6 +487,116 @@ void main() {
     expect(
       await tester.runAsync(() => ModelCatalogCache(harness.catalogDir).read()),
       isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('供应商列表可直接开关原生搜索，自定义网关弹出选择协议并持久化', (tester) async {
+    final harness = ProviderTestHarness();
+    addTearDown(harness.dispose);
+    await harness.seed(
+      tester,
+      id: 'codex-relay',
+      name: 'Codex 中转',
+      presetId: 'openai',
+      protocol: ApiProtocol.openaiResponses,
+      baseUrl: 'https://relay.codex.example/v1',
+      models: const [ProfileModel(id: 'gpt-5.4')],
+    );
+    await harness.seed(
+      tester,
+      id: 'custom-gw',
+      name: '未知自定义网关',
+      presetId: 'custom',
+      protocol: ApiProtocol.openaiCompletions,
+      baseUrl: 'https://custom-relay.example/v1',
+      models: const [ProfileModel(id: 'my-model')],
+    );
+    await harness.pump(tester);
+
+    // 1. 已知协议（Codex Responses）直接一键开启并落盘。
+    await tapProviderControl(
+      tester,
+      keyed('provider-native-search-codex-relay'),
+    );
+    var savedCodex = await tester.runAsync(
+      () => harness.repository.getProfile('codex-relay'),
+    );
+    expect(savedCodex!.gatewayConfig.nativeSearch.enabled, isTrue);
+
+    // 再次点击关闭。
+    await tapProviderControl(
+      tester,
+      keyed('provider-native-search-codex-relay'),
+    );
+    savedCodex = await tester.runAsync(
+      () => harness.repository.getProfile('codex-relay'),
+    );
+    expect(savedCodex!.gatewayConfig.nativeSearch.enabled, isFalse);
+
+    // 2. 未知自定义 OpenAI 兼容网关点击开启弹出协议选择底板，选择后落盘。
+    await tapProviderControl(tester, keyed('provider-native-search-custom-gw'));
+    expect(find.text('选择原生搜索方式'), findsOneWidget);
+    await tapProviderControl(
+      tester,
+      keyed('native-search-option-deepseekSearchApi'),
+    );
+    final savedCustom = await tester.runAsync(
+      () => harness.repository.getProfile('custom-gw'),
+    );
+    expect(savedCustom!.gatewayConfig.nativeSearch.enabled, isTrue);
+    expect(
+      savedCustom.gatewayConfig.nativeSearch.strategy,
+      NativeSearchStrategy.deepseekSearchApi,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('编辑页可配置原生搜索并在切换协议时重置不兼容策略', (tester) async {
+    final harness = ProviderTestHarness();
+    addTearDown(harness.dispose);
+    await harness.seed(
+      tester,
+      id: 'edit-ns',
+      name: '可切换网关',
+      presetId: 'custom',
+      protocol: ApiProtocol.openaiCompletions,
+      baseUrl: 'https://custom-relay.example/v1',
+      gatewayConfig: const ProviderGatewayConfig(
+        nativeSearch: ProviderNativeSearchConfig(
+          enabled: true,
+          strategy: NativeSearchStrategy.qwenEnableSearch,
+        ),
+      ),
+      models: const [ProfileModel(id: 'qwen-plus')],
+    );
+    await harness.pump(tester);
+    await tapProviderControl(tester, keyed('provider-edit-ns'));
+    await revealProviderControl(
+      tester,
+      keyed('provider-edit-native-search-switch'),
+    );
+    expect(
+      tester
+          .widget<AppElasticSwitch>(keyed('provider-edit-native-search-switch'))
+          .value,
+      isTrue,
+    );
+    expect(
+      keyed('provider-native-search-qwen-strategy-dropdown'),
+      findsOneWidget,
+    );
+
+    // 切换协议到 Google Gemini：不兼容的 qwenEnableSearch 自动重置为 auto。
+    await chooseProtocol(tester, ApiProtocol.googleGenerativeAi);
+    await settleProviderAutoSave(tester);
+    final updated = await tester.runAsync(
+      () => harness.repository.getProfile('edit-ns'),
+    );
+    expect(updated!.protocol, ApiProtocol.googleGenerativeAi);
+    expect(
+      updated.gatewayConfig.nativeSearch.strategy,
+      NativeSearchStrategy.auto,
     );
     expect(tester.takeException(), isNull);
   });

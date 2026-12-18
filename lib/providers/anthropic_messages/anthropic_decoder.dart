@@ -11,6 +11,7 @@ import '../../data/models/provider_gateway.dart';
 import '../../data/models/reasoning_effort.dart';
 import '../attachment_encoder.dart';
 import '../dio_failure_mapper.dart';
+import '../native_search_block.dart';
 import '../part_assembler.dart';
 import '../sse_transport.dart';
 import '../tool_result_images.dart';
@@ -90,6 +91,25 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
     _applyAnthropicMessageCacheBreakpoint(messages, cacheControl);
   }
 
+  final tools = <Map<String, dynamic>>[
+    for (var i = 0; i < request.tools.length; i++)
+      {
+        'name': request.tools[i].name,
+        'description': request.tools[i].description,
+        'input_schema': request.tools[i].inputSchema,
+        if (cacheControl != null && i == request.tools.length - 1)
+          'cache_control': Map<String, dynamic>.of(cacheControl),
+      },
+    // 服务端 web_search_20250305 工具不附带 cache_control，保持 Anthropic 与 DeepSeek 端点兼容。
+    if (request.nativeSearch?.strategy ==
+        NativeSearchStrategy.anthropicWebSearch)
+      {
+        'type': 'web_search_20250305',
+        'name': 'web_search',
+        'max_uses': request.nativeSearch!.maxUses,
+      },
+  ];
+
   final system = _systemText(request);
   final payload = <String, dynamic>{
     'model': request.modelId,
@@ -111,18 +131,8 @@ Future<Map<String, dynamic>> buildAnthropicPayload(
       'temperature': request.temperature,
     if (request.topP != null && (!thinkingEnabled || request.topP! >= 0.95))
       'top_p': request.topP,
-    // 未开放工具时不下发工具定义；连续的工具结果留在同一条 user 消息里。
-    if (request.tools.isNotEmpty)
-      'tools': [
-        for (var i = 0; i < request.tools.length; i++)
-          {
-            'name': request.tools[i].name,
-            'description': request.tools[i].description,
-            'input_schema': request.tools[i].inputSchema,
-            if (cacheControl != null && i == request.tools.length - 1)
-              'cache_control': Map<String, dynamic>.of(cacheControl),
-          },
-      ],
+    // 未开放工具且未启用原生搜索时不下发 tools 字段；连续的工具结果留在同一条 user 消息里。
+    if (tools.isNotEmpty) 'tools': tools,
   };
   return mergeExtraBody(payload, request.extraBody);
 }
@@ -302,6 +312,13 @@ class _AnthropicStreamDecoder {
   final _out = <ChatChunk>[];
   late final PartAssembler _parts;
   final _usageDecoder = UsageDecoder(ApiProtocol.anthropicMessages);
+  final _serverSearchBlocks = <int, _AnthropicServerSearch>{};
+  final _serverSearchKeyByCallId = <String, int>{};
+  final _ignoredServerToolIndices = <int>{};
+  final _resultBlockIndices = <int>{};
+  int? _lastSearchKey;
+  NativeSearchBlockState? _citationSearch;
+  static const _citationKey = 'citations';
   var _terminated = false;
   var _sawEvent = false;
   var _finished = false;
@@ -339,7 +356,9 @@ class _AnthropicStreamDecoder {
       case 'content_block_delta':
         _parseBlockDelta(decoded);
       case 'content_block_stop':
-        if (decoded['index'] case final int index) _parts.close(index);
+        if (decoded['index'] case final int index) {
+          _handleBlockStop(index);
+        }
       case 'message_delta':
         final delta = decoded['delta'];
         if (delta is Map && delta['stop_reason'] is String) {
@@ -347,6 +366,7 @@ class _AnthropicStreamDecoder {
             'end_turn',
             'tool_use',
             'stop_sequence',
+            'pause_turn',
           }.contains(delta['stop_reason']);
         }
         _acceptUsage(decoded['usage']);
@@ -409,6 +429,83 @@ class _AnthropicStreamDecoder {
             if (block['data'] case final String data) 'data': data,
           },
         );
+      case 'server_tool_use':
+        final name = block['name'];
+        if (name == 'web_search') {
+          final callId = block['id'] is String ? block['id'] as String : null;
+          final state = NativeSearchBlockState(
+            callId: callId,
+            status: 'searching',
+          );
+          final input = block['input'];
+          if (input is Map && input['query'] is String) {
+            state.addQuery(input['query'] as String);
+          }
+          _serverSearchBlocks[index] = _AnthropicServerSearch(state);
+          if (callId != null && callId.isNotEmpty) {
+            _serverSearchKeyByCallId[callId] = index;
+          }
+          _lastSearchKey = index;
+          _parts.provider(
+            index,
+            protocol: 'anthropic_messages',
+            data: state.takeSnapshot(),
+          );
+        } else {
+          _ignoredServerToolIndices.add(index);
+        }
+      case 'web_search_tool_result':
+        _resultBlockIndices.add(index);
+        final toolUseId = block['tool_use_id'] is String
+            ? block['tool_use_id'] as String
+            : null;
+        final key =
+            (toolUseId != null ? _serverSearchKeyByCallId[toolUseId] : null) ??
+            index;
+        final entry = _serverSearchBlocks.putIfAbsent(
+          key,
+          () => _AnthropicServerSearch(
+            NativeSearchBlockState(callId: toolUseId, status: 'completed'),
+          ),
+        );
+        final state = entry.state;
+        final content = block['content'];
+        if (content is List) {
+          for (final item in content) {
+            if (item is! Map) continue;
+            if (item['type'] == 'web_search_result' || item['url'] is String) {
+              state.addSource(
+                url: item['url'] is String ? item['url'] as String : null,
+                title: item['title'] is String ? item['title'] as String : null,
+                snippet: item['snippet'] is String
+                    ? item['snippet'] as String
+                    : null,
+                publishedAt: item['page_age'] is String
+                    ? item['page_age'] as String
+                    : null,
+              );
+            }
+          }
+          state.setStatus('completed');
+        } else if (content is Map &&
+            content['type'] == 'web_search_tool_result_error') {
+          state.setStatus('failed');
+          state.setError(
+            content['error_code'] is String
+                ? content['error_code'] as String
+                : 'web_search_error',
+          );
+        } else {
+          state.setStatus('completed');
+        }
+        _lastSearchKey = key;
+        if (state.shouldEmit) {
+          _parts.provider(
+            key,
+            protocol: 'anthropic_messages',
+            data: state.takeSnapshot(),
+          );
+        }
       default:
         // text 块在首个增量到达时开始，不在这里发 PartStart。
         break;
@@ -432,13 +529,87 @@ class _AnthropicStreamDecoder {
           _parts.reasoning(index, '', providerData: {'signature': signature});
         }
       case 'input_json_delta':
-        // 参数片段只追加到调用缓冲，不在这里解析 JSON。
         if (delta['partial_json'] case final String fragment) {
-          _parts.toolCall(index, argumentsFragment: fragment);
+          final serverSearch = _serverSearchBlocks[index];
+          if (serverSearch != null) {
+            serverSearch.inputJson.write(fragment);
+          } else if (!_ignoredServerToolIndices.contains(index)) {
+            // 参数片段只追加到调用缓冲，不在这里解析 JSON。
+            _parts.toolCall(index, argumentsFragment: fragment);
+          }
+        }
+      case 'citations_delta':
+        final citation = delta['citation'];
+        if (citation is Map &&
+            citation['type'] == 'web_search_result_location') {
+          final url = citation['url'];
+          if (url is String && url.trim().isNotEmpty) {
+            final title = citation['title'] is String
+                ? citation['title'] as String
+                : null;
+            final snippet = citation['cited_text'] is String
+                ? citation['cited_text'] as String
+                : null;
+            final lastKey = _lastSearchKey;
+            if (lastKey != null && _serverSearchBlocks[lastKey] != null) {
+              final state = _serverSearchBlocks[lastKey]!.state;
+              state.addSource(url: url, title: title, snippet: snippet);
+              if (state.shouldEmit) {
+                _parts.provider(
+                  lastKey,
+                  protocol: 'anthropic_messages',
+                  data: state.takeSnapshot(),
+                );
+              }
+            } else {
+              final state = _citationSearch ??= NativeSearchBlockState(
+                status: 'completed',
+              );
+              state.addSource(url: url, title: title, snippet: snippet);
+              if (state.shouldEmit) {
+                _parts.provider(
+                  _citationKey,
+                  protocol: 'anthropic_messages',
+                  data: state.takeSnapshot(),
+                );
+              }
+            }
+          }
         }
       default:
         break;
     }
+  }
+
+  void _handleBlockStop(int index) {
+    final serverSearch = _serverSearchBlocks[index];
+    if (serverSearch != null) {
+      final raw = serverSearch.inputJson.toString().trim();
+      if (raw.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(raw);
+          if (parsed is Map && parsed['query'] is String) {
+            serverSearch.state.addQuery(parsed['query'] as String);
+          }
+        } on FormatException {
+          // 忽略残缺输入 JSON，保留已有搜索状态。
+        }
+      }
+      if (serverSearch.state.shouldEmit) {
+        _parts.provider(
+          index,
+          protocol: 'anthropic_messages',
+          data: serverSearch.state.takeSnapshot(),
+        );
+      }
+      // 不在此处 close，以便后续 web_search_tool_result 与 citations_delta 合并回同一搜索块。
+      return;
+    }
+    if (_ignoredServerToolIndices.contains(index) ||
+        _resultBlockIndices.contains(index)) {
+      return;
+    }
+    _parts.close(index);
   }
 
   TokenUsage? _parseUsage(Object? value) => _usageDecoder.add(value);
@@ -456,4 +627,11 @@ class _AnthropicStreamDecoder {
     _out.clear();
     return events;
   }
+}
+
+class _AnthropicServerSearch {
+  _AnthropicServerSearch(this.state);
+
+  final NativeSearchBlockState state;
+  final inputJson = StringBuffer();
 }

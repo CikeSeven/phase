@@ -67,6 +67,19 @@ class ToolCallDelta extends ChatChunk {
   final Map<String, dynamic>? providerData;
 }
 
+/// 协议原生块增量（如服务端原生搜索进度、查询与引用来源）。
+class ProviderDelta extends ChatChunk {
+  const ProviderDelta({
+    required this.partId,
+    required this.protocol,
+    required this.data,
+  });
+
+  final String partId;
+  final String protocol;
+  final Map<String, dynamic> data;
+}
+
 /// 结束一个内容块；[part] 为完整块，协议状态一并带上。
 class PartEnd extends ChatChunk {
   const PartEnd({required this.partId, required this.part});

@@ -42,8 +42,9 @@ class StreamedTurn {
 
   final List<ToolCall> toolCalls;
 
-  /// 本轮有可见内容（正文、思考、附件或工具调用）。
-  bool get hasVisibleContent => parts.any((part) => part is! ProviderPart);
+  /// 本轮有可见内容（正文、思考、附件、原生搜索或工具调用）。
+  bool get hasVisibleContent =>
+      parts.any((part) => part is! ProviderPart || part.isNativeWebSearch);
 
   /// 本轮被用户停止。
   final bool cancelled;

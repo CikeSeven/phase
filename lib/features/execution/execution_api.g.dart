@@ -139,6 +139,8 @@ enum ProgressKind { stage, progress }
 
 enum ConfirmationDecision { approve, approveForRun, reject, stop }
 
+enum MessageNotificationKind { completed, retrying, failed }
+
 enum PermissionScreen {
   notifications,
   accessibility,
@@ -634,6 +636,7 @@ class ExecutionSession {
     required this.runId,
     required this.deviceTask,
     required this.fileUris,
+    this.conversationId,
   });
 
   String runId;
@@ -642,8 +645,10 @@ class ExecutionSession {
 
   List<String> fileUris;
 
+  String? conversationId;
+
   List<Object?> _toList() {
-    return <Object?>[runId, deviceTask, fileUris];
+    return <Object?>[runId, deviceTask, fileUris, conversationId];
   }
 
   Object encode() {
@@ -656,6 +661,7 @@ class ExecutionSession {
       runId: result[0]! as String,
       deviceTask: result[1]! as bool,
       fileUris: (result[2]! as List<Object?>).cast<String>(),
+      conversationId: result[3] as String?,
     );
   }
 
@@ -670,7 +676,8 @@ class ExecutionSession {
     }
     return _deepEquals(runId, other.runId) &&
         _deepEquals(deviceTask, other.deviceTask) &&
-        _deepEquals(fileUris, other.fileUris);
+        _deepEquals(fileUris, other.fileUris) &&
+        _deepEquals(conversationId, other.conversationId);
   }
 
   @override
@@ -679,7 +686,72 @@ class ExecutionSession {
 
   @override
   String toString() {
-    return 'ExecutionSession(runId: $runId, deviceTask: $deviceTask, fileUris: $fileUris)';
+    return 'ExecutionSession(runId: $runId, deviceTask: $deviceTask, fileUris: $fileUris, conversationId: $conversationId)';
+  }
+}
+
+class MessageNotificationPayload {
+  MessageNotificationPayload({
+    required this.runId,
+    required this.conversationId,
+    required this.title,
+    required this.body,
+    required this.kind,
+  });
+
+  String runId;
+
+  String conversationId;
+
+  String title;
+
+  String body;
+
+  MessageNotificationKind kind;
+
+  List<Object?> _toList() {
+    return <Object?>[runId, conversationId, title, body, kind];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static MessageNotificationPayload decode(Object result) {
+    result as List<Object?>;
+    return MessageNotificationPayload(
+      runId: result[0]! as String,
+      conversationId: result[1]! as String,
+      title: result[2]! as String,
+      body: result[3]! as String,
+      kind: result[4]! as MessageNotificationKind,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! MessageNotificationPayload ||
+        other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(runId, other.runId) &&
+        _deepEquals(conversationId, other.conversationId) &&
+        _deepEquals(title, other.title) &&
+        _deepEquals(body, other.body) &&
+        _deepEquals(kind, other.kind);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'MessageNotificationPayload(runId: $runId, conversationId: $conversationId, title: $title, body: $body, kind: $kind)';
   }
 }
 
@@ -1610,89 +1682,95 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is ConfirmationDecision) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    } else if (value is PermissionScreen) {
+    } else if (value is MessageNotificationKind) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    } else if (value is GallerySaveStatus) {
+    } else if (value is PermissionScreen) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    } else if (value is DownloadSaveStatus) {
+    } else if (value is GallerySaveStatus) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    } else if (value is ExternalOpenStatus) {
+    } else if (value is DownloadSaveStatus) {
       buffer.putUint8(137);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelPhase) {
+    } else if (value is ExternalOpenStatus) {
       buffer.putUint8(138);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelMessageKind) {
+    } else if (value is TaskPanelPhase) {
       buffer.putUint8(139);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepKind) {
+    } else if (value is TaskPanelMessageKind) {
       buffer.putUint8(140);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelStepStatus) {
+    } else if (value is TaskPanelStepKind) {
       buffer.putUint8(141);
       writeValue(buffer, value.index);
-    } else if (value is TaskPanelTerminalState) {
+    } else if (value is TaskPanelStepStatus) {
       buffer.putUint8(142);
       writeValue(buffer, value.index);
-    } else if (value is ExecutionTarget) {
+    } else if (value is TaskPanelTerminalState) {
       buffer.putUint8(143);
-      writeValue(buffer, value.encode());
-    } else if (value is ExecutionRequest) {
+      writeValue(buffer, value.index);
+    } else if (value is ExecutionTarget) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionArtifact) {
+    } else if (value is ExecutionRequest) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionResult) {
+    } else if (value is ExecutionArtifact) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionProgress) {
+    } else if (value is ExecutionResult) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionCapabilities) {
+    } else if (value is ExecutionProgress) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionSession) {
+    } else if (value is ExecutionCapabilities) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    } else if (value is InstalledApplication) {
+    } else if (value is ExecutionSession) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    } else if (value is GallerySaveResult) {
+    } else if (value is MessageNotificationPayload) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    } else if (value is DownloadSaveResult) {
+    } else if (value is InstalledApplication) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    } else if (value is ExternalOpenResult) {
+    } else if (value is GallerySaveResult) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    } else if (value is ExecutionConfirmation) {
+    } else if (value is DownloadSaveResult) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelMessage) {
+    } else if (value is ExternalOpenResult) {
       buffer.putUint8(155);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelStep) {
+    } else if (value is ExecutionConfirmation) {
       buffer.putUint8(156);
       writeValue(buffer, value.encode());
-    } else if (value is TaskPanelSnapshot) {
+    } else if (value is TaskPanelMessage) {
       buffer.putUint8(157);
       writeValue(buffer, value.encode());
-    } else if (value is HostReply) {
+    } else if (value is TaskPanelStep) {
       buffer.putUint8(158);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryImport) {
+    } else if (value is TaskPanelSnapshot) {
       buffer.putUint8(159);
       writeValue(buffer, value.encode());
-    } else if (value is SkillDirectoryCopy) {
+    } else if (value is HostReply) {
       buffer.putUint8(160);
       writeValue(buffer, value.encode());
-    } else if (value is PickedSharedFile) {
+    } else if (value is SkillDirectoryImport) {
       buffer.putUint8(161);
+      writeValue(buffer, value.encode());
+    } else if (value is SkillDirectoryCopy) {
+      buffer.putUint8(162);
+      writeValue(buffer, value.encode());
+    } else if (value is PickedSharedFile) {
+      buffer.putUint8(163);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -1719,68 +1797,73 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : ConfirmationDecision.values[value];
       case 134:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PermissionScreen.values[value];
+        return value == null ? null : MessageNotificationKind.values[value];
       case 135:
         final value = readValue(buffer) as int?;
-        return value == null ? null : GallerySaveStatus.values[value];
+        return value == null ? null : PermissionScreen.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : DownloadSaveStatus.values[value];
+        return value == null ? null : GallerySaveStatus.values[value];
       case 137:
         final value = readValue(buffer) as int?;
-        return value == null ? null : ExternalOpenStatus.values[value];
+        return value == null ? null : DownloadSaveStatus.values[value];
       case 138:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelPhase.values[value];
+        return value == null ? null : ExternalOpenStatus.values[value];
       case 139:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelMessageKind.values[value];
+        return value == null ? null : TaskPanelPhase.values[value];
       case 140:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepKind.values[value];
+        return value == null ? null : TaskPanelMessageKind.values[value];
       case 141:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelStepStatus.values[value];
+        return value == null ? null : TaskPanelStepKind.values[value];
       case 142:
         final value = readValue(buffer) as int?;
-        return value == null ? null : TaskPanelTerminalState.values[value];
+        return value == null ? null : TaskPanelStepStatus.values[value];
       case 143:
-        return ExecutionTarget.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : TaskPanelTerminalState.values[value];
       case 144:
-        return ExecutionRequest.decode(readValue(buffer)!);
+        return ExecutionTarget.decode(readValue(buffer)!);
       case 145:
-        return ExecutionArtifact.decode(readValue(buffer)!);
+        return ExecutionRequest.decode(readValue(buffer)!);
       case 146:
-        return ExecutionResult.decode(readValue(buffer)!);
+        return ExecutionArtifact.decode(readValue(buffer)!);
       case 147:
-        return ExecutionProgress.decode(readValue(buffer)!);
+        return ExecutionResult.decode(readValue(buffer)!);
       case 148:
-        return ExecutionCapabilities.decode(readValue(buffer)!);
+        return ExecutionProgress.decode(readValue(buffer)!);
       case 149:
-        return ExecutionSession.decode(readValue(buffer)!);
+        return ExecutionCapabilities.decode(readValue(buffer)!);
       case 150:
-        return InstalledApplication.decode(readValue(buffer)!);
+        return ExecutionSession.decode(readValue(buffer)!);
       case 151:
-        return GallerySaveResult.decode(readValue(buffer)!);
+        return MessageNotificationPayload.decode(readValue(buffer)!);
       case 152:
-        return DownloadSaveResult.decode(readValue(buffer)!);
+        return InstalledApplication.decode(readValue(buffer)!);
       case 153:
-        return ExternalOpenResult.decode(readValue(buffer)!);
+        return GallerySaveResult.decode(readValue(buffer)!);
       case 154:
-        return ExecutionConfirmation.decode(readValue(buffer)!);
+        return DownloadSaveResult.decode(readValue(buffer)!);
       case 155:
-        return TaskPanelMessage.decode(readValue(buffer)!);
+        return ExternalOpenResult.decode(readValue(buffer)!);
       case 156:
-        return TaskPanelStep.decode(readValue(buffer)!);
+        return ExecutionConfirmation.decode(readValue(buffer)!);
       case 157:
-        return TaskPanelSnapshot.decode(readValue(buffer)!);
+        return TaskPanelMessage.decode(readValue(buffer)!);
       case 158:
-        return HostReply.decode(readValue(buffer)!);
+        return TaskPanelStep.decode(readValue(buffer)!);
       case 159:
-        return SkillDirectoryImport.decode(readValue(buffer)!);
+        return TaskPanelSnapshot.decode(readValue(buffer)!);
       case 160:
-        return SkillDirectoryCopy.decode(readValue(buffer)!);
+        return HostReply.decode(readValue(buffer)!);
       case 161:
+        return SkillDirectoryImport.decode(readValue(buffer)!);
+      case 162:
+        return SkillDirectoryCopy.decode(readValue(buffer)!);
+      case 163:
         return PickedSharedFile.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -1904,6 +1987,85 @@ class ExecutionHostApi {
       pigeonVar_channelName,
       isNullValid: true,
     );
+  }
+
+  Future<void> updateRunNotification(String runId, String? previewText) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.updateRunNotification$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[runId, previewText],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> notifyMessageEvent(MessageNotificationPayload payload) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.notifyMessageEvent$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[payload],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> clearConversationNotification(String conversationId) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.clearConversationNotification$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[conversationId],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<String?> takePendingOpenConversation() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.ExecutionHostApi.takePendingOpenConversation$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as String?;
   }
 
   Future<void> setConfirmation(ExecutionConfirmation? confirmation) async {
@@ -2232,6 +2394,8 @@ abstract class ExecutionFlutterApi {
 
   Future<String?> messageRequested(String runId, String text);
 
+  void openConversationRequested(String conversationId);
+
   static void setUp(
     ExecutionFlutterApi? api, {
     BinaryMessenger? binaryMessenger,
@@ -2390,6 +2554,31 @@ abstract class ExecutionFlutterApi {
               arg_text,
             );
             return wrapResponse(result: output);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.phase.ExecutionFlutterApi.openConversationRequested$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_conversationId = args[0]! as String;
+          try {
+            api.openConversationRequested(arg_conversationId);
+            return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
           } catch (e) {

@@ -1117,8 +1117,10 @@ class _ToolCardState extends State<ToolCard>
       );
     }
 
-    // 6. 网页搜索 / 抓取（web_search / web_fetch）
-    if (record.toolName == 'web_search' || record.toolName == 'web_fetch') {
+    // 6. 网页搜索 / 抓取（web_search / $web_search / web_fetch）
+    if (record.toolName == 'web_search' ||
+        record.toolName == r'$web_search' ||
+        record.toolName == 'web_fetch') {
       if (display.webSearch != null || display.webFetch != null) {
         final rawQueries = record.arguments['queries'];
         final queries = rawQueries is List
@@ -2772,6 +2774,7 @@ class _ToolCardState extends State<ToolCard>
   Widget _buildRunningPlaceholder(ToolCallRecord record) {
     final label = switch (record.toolName) {
       'web_search' => '正在搜索网页…',
+      r'$web_search' => '正在执行服务端搜索…',
       'web_fetch' => '正在读取网页…',
       'generate_image' => '正在生成图片…',
       'generate_video' => '正在生成视频…',

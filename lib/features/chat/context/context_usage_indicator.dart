@@ -55,10 +55,21 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
   ContextMeasurement? _displayed;
   late bool _empty = widget.conversationId == null;
 
-  void _removeHistory() {
+  void _syncAndroidBack() {
+    // LocalHistoryEntry 增删不会自动触发 Navigator 的 NavigationNotification，
+    // 首页根路由需显式同步 Android 返回接管态，避免按返回键直接退出应用。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      NavigationNotification(canHandlePop: Navigator.of(context).canPop())
+          .dispatch(context);
+    });
+  }
+
+  void _removeHistory({bool syncBack = true}) {
     final entry = _history;
     _history = null;
     entry?.remove();
+    if (syncBack) _syncAndroidBack();
   }
 
   Future<void> _close() async {
@@ -83,21 +94,24 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
       _close();
       return;
     }
-    final route = ModalRoute.of(context);
-    if (route != null) {
-      late final LocalHistoryEntry entry;
-      entry = LocalHistoryEntry(
-        impliesAppBarDismissal: false,
-        onRemove: () {
-          if (_history == entry) {
-            _history = null;
-            _close();
-          }
-        },
-      );
-      _history = entry;
-      route.addLocalHistoryEntry(entry);
+    if (_history == null) {
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        late final LocalHistoryEntry entry;
+        entry = LocalHistoryEntry(
+          impliesAppBarDismissal: false,
+          onRemove: () {
+            if (_history == entry) {
+              _history = null;
+              _close();
+            }
+          },
+        );
+        _history = entry;
+        route.addLocalHistoryEntry(entry);
+      }
     }
+    _syncAndroidBack();
     setState(_overlay.show);
     if (AppMotion.reduce(context)) {
       _motion.value = 1;
@@ -128,7 +142,7 @@ class _ContextUsageIndicatorState extends ConsumerState<ContextUsageIndicator>
 
   @override
   void dispose() {
-    _removeHistory();
+    _removeHistory(syncBack: false);
     _motion.dispose();
     super.dispose();
   }

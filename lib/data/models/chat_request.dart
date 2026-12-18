@@ -1,6 +1,7 @@
 import '../../providers/request_dispatch_observer.dart';
 import 'attachment.dart';
 import 'chat_message.dart';
+import 'native_search_config.dart';
 import 'reasoning_effort.dart';
 import 'tool_policy.dart';
 
@@ -141,6 +142,7 @@ class ChatRequest {
     required this.messages,
     this.systemPrompt = '',
     this.tools = const [],
+    this.nativeSearch,
     this.reasoningEffort = ReasoningEffort.off,
     this.temperature,
     this.topP,
@@ -163,6 +165,9 @@ class ChatRequest {
   /// 本次运行开放给模型的工具；为空表示本次不发送工具定义。
   final List<ToolDefinition> tools;
 
+  /// 本次对话启用的供应商原生搜索配置；仅主对话/授权子代理传入，摘要与标题请求置 null。
+  final ResolvedNativeSearch? nativeSearch;
+
   final ReasoningEffort reasoningEffort;
   final double? temperature;
   final double? topP;
@@ -178,18 +183,26 @@ class ChatRequest {
     List<ResolvedMessage>? messages,
     Map<String, dynamic>? preparedPayload,
     RequestDispatchObserver? onDispatch,
+    ResolvedNativeSearch? nativeSearch,
+    bool clearNativeSearch = false,
   }) => ChatRequest(
     modelId: modelId,
     messages: messages ?? this.messages,
     systemPrompt: systemPrompt,
     tools: tools,
+    nativeSearch: clearNativeSearch
+        ? null
+        : (nativeSearch ?? this.nativeSearch),
     reasoningEffort: reasoningEffort,
     temperature: temperature,
     topP: topP,
     maxOutputTokens: maxOutputTokens,
     extraBody: extraBody,
     preparedPayload:
-        preparedPayload ?? (messages != null ? null : this.preparedPayload),
+        preparedPayload ??
+        (messages != null || nativeSearch != null || clearNativeSearch
+            ? null
+            : this.preparedPayload),
     cacheScope: cacheScope,
     onDispatch: onDispatch ?? this.onDispatch,
   );

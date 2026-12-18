@@ -21,6 +21,7 @@ import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/openai_compat.dart';
 import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/features/providers_config/provider_edit_page.dart';
@@ -97,6 +98,7 @@ class ProviderTestHarness {
     List<ProfileModel> models = const [],
     String? defaultModel,
     OpenAiCompat? compatOverrides,
+    ProviderGatewayConfig gatewayConfig = const ProviderGatewayConfig(),
     String? apiKey,
   }) async {
     await tester.runAsync(() async {
@@ -111,6 +113,7 @@ class ProviderTestHarness {
           models: models,
           defaultModel: defaultModel,
           compatOverrides: compatOverrides,
+          gatewayConfig: gatewayConfig,
           createdAt: DateTime.now(),
         ),
       );

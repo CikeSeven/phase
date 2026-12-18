@@ -483,6 +483,7 @@ class SideAskController extends _$SideAskController {
                 case UsageChunk():
                 case ResponseModel():
                 case ToolCallDelta():
+                case ProviderDelta():
                 case PartStart():
                 case PartEnd():
                   break;

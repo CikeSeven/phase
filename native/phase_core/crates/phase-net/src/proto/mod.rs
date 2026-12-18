@@ -1,5 +1,6 @@
 pub mod anthropic;
 pub mod google;
+pub mod native_search;
 pub mod openai_completions;
 pub mod openai_responses;
 pub mod part_assembler;
@@ -25,6 +26,7 @@ pub enum PartKind {
     Text = 0,
     Reasoning = 1,
     ToolCall = 2,
+    Provider = 3,
 }
 
 /// Completed message part emitted in `ProtoEvent::PartEnd`.
@@ -43,6 +45,11 @@ pub enum CompletedPart {
     ToolCall {
         tool_call_id: String,
         provider_data: Option<Map<String, Value>>,
+    },
+    Provider {
+        part_id: String,
+        protocol: String,
+        data: Map<String, Value>,
     },
 }
 
@@ -67,6 +74,11 @@ pub enum ProtoEvent {
         tool_name: Option<String>,
         arguments_fragment: Option<String>,
         provider_data: Option<Map<String, Value>>,
+    },
+    ProviderDelta {
+        part_id: String,
+        protocol: String,
+        data: Map<String, Value>,
     },
     PartEnd {
         part_id: String,

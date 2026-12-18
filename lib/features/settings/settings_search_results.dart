@@ -27,6 +27,7 @@ import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
+import 'generation_speed_display_controller.dart';
 import 'input_text_animation_controller.dart';
 import 'predictive_back_controller.dart';
 import '../../core/widgets/icons/icons.dart';
@@ -101,6 +102,7 @@ class SettingsSearchResults extends ConsumerWidget {
     ['界面感知', '界面状态感知', '生成式界面', '交互组件'],
     ['图像', '图片', '视频', '生图', '媒体', 'image', 'video'],
     ['动画', '动效', '文字动画', '输入框', '输入', '删除', '穿针', '剪线', 'animation', 'motion'],
+    ['速度', '生成速度', '速率', 'tok/s', 'tps', '首字延迟', 'ttft', 'speed', 'token'],
     [
       '返回手势',
       '返回手势预测',
@@ -134,6 +136,29 @@ class SettingsSearchResults extends ConsumerWidget {
           buildAppSnackBar(
             content: Text(
               error is Failure ? error.userMessage : '输入框文字动画设置保存失败',
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _toggleGenerationSpeedDisplay(
+    BuildContext context,
+    WidgetRef ref,
+    bool next,
+  ) async {
+    try {
+      await ref
+          .read(generationSpeedDisplayControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '生成速度显示设置保存失败',
             ),
           ),
         );
@@ -221,6 +246,9 @@ class SettingsSearchResults extends ConsumerWidget {
     );
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
+    );
+    final generationSpeedDisplayEnabled = ref.watch(
+      generationSpeedDisplayControllerProvider,
     );
     final settingsPredictiveBackEnabled = ref.watch(
       settingsPredictiveBackControllerProvider,
@@ -648,6 +676,36 @@ class SettingsSearchResults extends ConsumerWidget {
         ),
         onTap: () => unawaited(
           _toggleInputTextAnimation(context, ref, !inputTextAnimationEnabled),
+        ),
+      ),
+      _SearchEntry(
+        icon: QiaoyueIcons.gauge,
+        title: '显示生成速度',
+        breadcrumb:
+            '设置 › 通用 · 当前：${generationSpeedDisplayEnabled ? '已开启' : '已关闭'}',
+        keywords: const [
+          '显示生成速度',
+          '生成速度',
+          '速度',
+          '速率',
+          'tok/s',
+          'tps',
+          'token',
+          '首字延迟',
+          'ttft',
+          '通用',
+        ],
+        trailing: AppElasticSwitch(
+          value: generationSpeedDisplayEnabled,
+          onChanged: (next) =>
+              unawaited(_toggleGenerationSpeedDisplay(context, ref, next)),
+        ),
+        onTap: () => unawaited(
+          _toggleGenerationSpeedDisplay(
+            context,
+            ref,
+            !generationSpeedDisplayEnabled,
+          ),
         ),
       ),
       _SearchEntry(

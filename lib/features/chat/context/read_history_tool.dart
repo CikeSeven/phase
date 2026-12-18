@@ -27,6 +27,7 @@ bool historyReadOnlyTool(Tool? tool) =>
     tool is ListFilesTool ||
     tool is WorkspaceSearchTool ||
     tool is WebSearchTool ||
+    tool is MoonshotBuiltinWebSearchTool ||
     tool is WebFetchTool ||
     tool is ReadSkillTool ||
     tool is ReadUiSpecTool ||

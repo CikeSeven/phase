@@ -10,6 +10,7 @@ import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_routing.dart';
 import '../../../data/models/personalization.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/agent_context_repository.dart';
@@ -111,6 +112,22 @@ class ChatContextCoordinator {
   final UiPerceptionContextProvider? uiPerception;
   final void Function(String conversationId, ContextAssemblyDiagnostics)?
   onDiagnostics;
+
+  static ResolvedNativeSearch? _requestNativeSearch(
+    ProviderProfile profile, {
+    required bool supportsTools,
+  }) {
+    final resolved = resolveNativeSearch(
+      protocol: profile.protocol,
+      presetId: profile.presetId,
+      baseUrl: profile.baseUrl,
+      config: profile.gatewayConfig.nativeSearch,
+    );
+    if (resolved == null) return null;
+    if (resolved.usesProviderDirectApi) return null;
+    if (resolved.usesClientPassthroughTool && !supportsTools) return null;
+    return resolved;
+  }
 
   Future<
     ({
@@ -269,6 +286,10 @@ class ChatContextCoordinator {
           messages: windowMessages,
           systemPrompt: stablePrompt,
           tools: tools,
+          nativeSearch: _requestNativeSearch(
+            profile,
+            supportsTools: configuration.supportsTools,
+          ),
           reasoningEffort: configuration.supportsReasoning
               ? configuration.modelSelection.reasoningEffort
               : ReasoningEffort.off,
@@ -659,6 +680,10 @@ class ChatContextCoordinator {
           messages: msgs,
           systemPrompt: systemPrompt,
           tools: preview.catalog.definitions,
+          nativeSearch: _requestNativeSearch(
+            selection.profile,
+            supportsTools: selection.supportsTools,
+          ),
           reasoningEffort: selection.supportsReasoning
               ? selection.effort
               : ReasoningEffort.off,
@@ -984,6 +1009,10 @@ class ChatContextCoordinator {
       messages: msgs,
       systemPrompt: systemPrompt,
       tools: tools,
+      nativeSearch: _requestNativeSearch(
+        selection.profile,
+        supportsTools: config.supportsTools,
+      ),
       reasoningEffort: config.supportsReasoning
           ? config.modelSelection.reasoningEffort
           : ReasoningEffort.off,

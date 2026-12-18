@@ -208,7 +208,7 @@ Future<void> upgradeMemoryV27Schema(AppDatabase db, Migrator migrator) async {
 Future<void> _backfillAndDeduplicateMemorySummaries(AppDatabase db) async {
   // 先移除异常摘要：助手/项目作用域缺少所有者时严禁归入全局。
   await db.customStatement(
-    "DELETE FROM memory_summaries "
+    'DELETE FROM memory_summaries '
     "WHERE scope_type IN ('assistant', 'project') "
     "AND (owner_id IS NULL OR TRIM(owner_id) = '')",
   );
@@ -363,9 +363,9 @@ Future<void> _markCurrentTemporaryConversations(AppDatabase db) async {
       [convId],
     );
     await db.customStatement(
-      "UPDATE memory_consolidation_jobs "
-      "SET status = ?, finished_at = COALESCE(finished_at, ?) "
-      "WHERE conversation_id = ? AND status IN (?, ?, ?)",
+      'UPDATE memory_consolidation_jobs '
+      'SET status = ?, finished_at = COALESCE(finished_at, ?) '
+      'WHERE conversation_id = ? AND status IN (?, ?, ?)',
       [
         ConsolidationJobStatus.cancelled.name,
         nowEpoch,

@@ -26,6 +26,7 @@ import 'mcp_server_scope_upgrade.dart';
 import 'memory_search_fts.dart';
 import 'memory_v27_schema_upgrade.dart';
 import 'personalization_schema_upgrade.dart';
+import 'request_timing_schema_upgrade.dart';
 import 'workspace_schema_upgrade.dart';
 import 'project_schema_upgrade.dart';
 
@@ -470,6 +471,7 @@ class ModelRequests extends Table {
   IntColumn get usageRevision => integer().withDefault(const Constant(0))();
   BoolColumn get usageComplete =>
       boolean().withDefault(const Constant(false))();
+  TextColumn get timingJson => text().nullable()();
   TextColumn get contextJson => text()();
   TextColumn get originRequestId => text().nullable()();
   BoolColumn get isInherited => boolean().withDefault(const Constant(false))();
@@ -850,14 +852,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列；25 Chat/Agent 会话模式、助手三槽位行为模板与文案块开关、持久化分支血缘表与消息分支列、可编辑文案块状态表及运行中插话持久化队列表；26 聊天输入栏跨会话持久化草稿表及旧会话模型选择回填；27 记忆锁定/主题/小端 Float32 向量与指纹、操作级撤销快照日志、唯一作用域结构化摘要、临时消息持久隔离、私有助手可见性边界及近期会话概览缓存表。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列；25 Chat/Agent 会话模式、助手三槽位行为模板与文案块开关、持久化分支血缘表与消息分支列、可编辑文案块状态表及运行中插话持久化队列表；26 聊天输入栏跨会话持久化草稿表及旧会话模型选择回填；27 模型请求生成计时与速度口径列（model_requests.timing_json）；28 记忆锁定/主题/小端 Float32 向量与指纹、操作级撤销快照日志、唯一作用域结构化摘要、临时消息持久隔离、私有助手可见性边界及近期会话概览缓存表。
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 28;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 26 || to != 27) {
+      if (from < 10 || from > 27 || to != 28) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -1062,13 +1064,16 @@ class AppDatabase extends _$AppDatabase {
             await upgradeComposerDraftSchema(this, migrator);
           }
           if (from < 27) {
+            await upgradeRequestTimingSchema(this, migrator);
+          }
+          if (from < 28) {
             await upgradeMemoryV27Schema(this, migrator);
           }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 27 保数据升级已提交');
+      AppLogger.info('数据库 $from → 28 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );

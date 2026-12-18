@@ -52,6 +52,11 @@ final class NativePanelMessage extends NativeExecutionEvent {
   }
 }
 
+final class NativeOpenConversation extends NativeExecutionEvent {
+  NativeOpenConversation(this.conversationId);
+  final String conversationId;
+}
+
 abstract interface class ChannelDriver {
   Stream<NativeExecutionEvent> get events;
   Map<String, Object?>? get latestSnapshot;
@@ -60,8 +65,13 @@ abstract interface class ChannelDriver {
     String runId, {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
+    String? conversationId,
   });
   Future<void> endRun(String runId);
+  Future<void> updateRunNotification(String runId, String? previewText);
+  Future<void> notifyMessageEvent(MessageNotificationPayload payload);
+  Future<void> clearConversationNotification(String conversationId);
+  Future<String?> takePendingOpenConversation();
   Future<void> setConfirmation(ExecutionConfirmation? confirmation);
   Future<void> setTaskPanel(TaskPanelSnapshot snapshot);
   Future<ExecutionCapabilities> queryCapabilities();
@@ -127,6 +137,7 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
     String runId, {
     ExecutionScope scope = const ExecutionScope(),
     bool deviceTask = true,
+    String? conversationId,
   }) async {
     if (runId.isEmpty) {
       throw const ExecutionFailure(ExecutionFailureCode.invalidArguments);
@@ -140,6 +151,7 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
             runId: runId,
             deviceTask: deviceTask,
             fileUris: scope.fileUris,
+            conversationId: conversationId,
           ),
         ),
       );
@@ -183,6 +195,22 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
       }
     }
   }
+
+  @override
+  Future<void> updateRunNotification(String runId, String? previewText) =>
+      _boundary(() => _host.updateRunNotification(runId, previewText));
+
+  @override
+  Future<void> notifyMessageEvent(MessageNotificationPayload payload) =>
+      _boundary(() => _host.notifyMessageEvent(payload));
+
+  @override
+  Future<void> clearConversationNotification(String conversationId) =>
+      _boundary(() => _host.clearConversationNotification(conversationId));
+
+  @override
+  Future<String?> takePendingOpenConversation() =>
+      _boundary(_host.takePendingOpenConversation);
 
   @override
   Future<ExecutionCapabilities> queryCapabilities() =>
@@ -392,6 +420,13 @@ class PigeonChannelDriver implements ChannelDriver, ExecutionFlutterApi {
       return await request.reply;
     } finally {
       _panelMessages.remove(request);
+    }
+  }
+
+  @override
+  void openConversationRequested(String conversationId) {
+    if (!_disposed && conversationId.isNotEmpty) {
+      _events.add(NativeOpenConversation(conversationId));
     }
   }
 

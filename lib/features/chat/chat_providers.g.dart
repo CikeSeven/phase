@@ -634,7 +634,7 @@ final class ModelTurnRunnerFactoryProvider
 }
 
 String _$modelTurnRunnerFactoryHash() =>
-    r'374a58cb3e2c004f08d1f2c2e288c23ff157bc43';
+    r'a882780f8076d8d9ffdeb6864b1898ef6177957c';
 
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
 

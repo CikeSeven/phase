@@ -410,4 +410,56 @@ void main() {
     expect(await result, ToolDecision.expired);
     expect(stopped, 1);
   });
+
+  test('进行中单行预览首段立即更新并节流，子代理运行不覆盖父通知', () async {
+    controller.beginRun('chat-run', stop: () {}, conversationId: 'conv-1');
+    await controller.ensureDeviceHost('chat-run', deviceTask: false);
+    expect(driver.conversationIds.last, 'conv-1');
+
+    // 仅空白或纯标记不覆盖「消息生成中」。
+    controller.updateNotificationPreview('chat-run', '   \n**');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.notificationPreviews, isEmpty);
+
+    // 首段正文立即刷新并清洗 Markdown。
+    controller.updateNotificationPreview('chat-run', '### **你好**，世界');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.notificationPreviews, [('chat-run', '你好，世界')]);
+
+    // 节流窗口内多次流式更新合并，并在窗口结束后只推送最终内容。
+    controller.updateNotificationPreview('chat-run', '### **你好**，世界，第一句');
+    controller.updateNotificationPreview('chat-run', '### **你好**，世界，第一句更完整');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.notificationPreviews.length, 1);
+
+    // 子代理运行不得覆盖父运行通知，也不得推送后台完成弹窗。
+    controller.beginRun('child-run', parentRunId: 'chat-run', stop: () {});
+    controller.updateNotificationPreview('child-run', '子代理正文');
+    await controller.notifyMessageEvent(
+      runId: 'child-run',
+      conversationId: 'conv-1',
+      title: '不应发送',
+      body: '子代理内容',
+      kind: MessageNotificationKind.completed,
+    );
+    expect(driver.messageNotifications, isEmpty);
+
+    // 根运行终态通知在 endRun 之前有序下发。
+    await controller.notifyMessageEvent(
+      runId: 'chat-run',
+      conversationId: 'conv-1',
+      title: '消息通知重构',
+      body: '第一行\n第二行',
+      kind: MessageNotificationKind.completed,
+    );
+    expect(driver.messageNotifications.single.title, '消息通知重构');
+    expect(driver.messageNotifications.single.body, '第一行\n第二行');
+
+    controller.clearConversationNotification('conv-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(driver.clearedConversations, ['conv-1']);
+
+    await controller.endRun('child-run');
+    await controller.endRun('chat-run');
+  });
 }

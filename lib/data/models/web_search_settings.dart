@@ -3,7 +3,9 @@ import '../../core/error/failure.dart';
 enum WebSearchProviderKind {
   duckDuckGo,
   bing,
+  deepseekApi,
   deepseek,
+  codexSearch,
   exa,
   brave,
   tavily,
@@ -16,7 +18,9 @@ enum WebSearchProviderKind {
   String get label => switch (this) {
     duckDuckGo => 'DuckDuckGo',
     bing => 'Bing',
-    deepseek => 'DeepSeek',
+    deepseekApi => 'DeepSeek Search API',
+    deepseek => 'DeepSeek (Messages)',
+    codexSearch => 'Codex Search API',
     exa => 'Exa',
     brave => 'Brave Search',
     tavily => 'Tavily',
@@ -30,7 +34,9 @@ enum WebSearchProviderKind {
   String get defaultBaseUrl => switch (this) {
     duckDuckGo => 'https://html.duckduckgo.com',
     bing => 'https://www.bing.com',
+    deepseekApi => 'https://api.deepseek.com/v1/tools',
     deepseek => 'https://api.deepseek.com/anthropic/v1',
+    codexSearch => 'https://api.openai.com/v1',
     exa => 'https://api.exa.ai',
     brave => 'https://api.search.brave.com/res/v1',
     tavily => 'https://api.tavily.com',
@@ -43,9 +49,11 @@ enum WebSearchProviderKind {
 
   bool get requiresKey =>
       this != duckDuckGo && this != bing && this != searxng && this != jina;
-  bool get usesModel => this == deepseek || this == perplexity;
+  bool get usesModel =>
+      this == deepseek || this == perplexity || this == codexSearch;
   String get defaultModel => switch (this) {
     deepseek => 'deepseek-v4-flash',
+    codexSearch => 'gpt-5.4',
     perplexity => 'sonar',
     _ => '',
   };

@@ -41,6 +41,7 @@ import 'chat_send_button.dart';
 import 'composer_draft_controller.dart';
 import 'context/context_usage_indicator.dart';
 import 'extensions_picker_sheet.dart';
+import 'generation_speed_indicator.dart';
 import 'model_selection.dart';
 import 'permission_mode_menu.dart';
 import 'ui_perception_send_helper.dart';
@@ -465,6 +466,16 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
       conversationId: conversationId,
       onBeforeOpen: _prepareBackgroundTasksSheet,
     );
+    final hasVisibleSpeed = watchHasVisibleGenerationSpeed(
+      ref,
+      conversationId,
+      hidden: needsConfiguration,
+    );
+    final speedIndicator = GenerationSpeedIndicator(
+      conversationId: conversationId,
+      hidden: needsConfiguration,
+      onBeforeOpen: _prepareBackgroundTasksSheet,
+    );
     final mode = needsConfiguration
         ? Row(
             children: [
@@ -543,19 +554,50 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
         final chipReserve = hasActiveTasks
             ? math.max(44.0, 39 + scaler.scale(13) * 1.4)
             : 0.0;
+        final baseMinWidth =
+            scaler.scale(14) * 5 +
+            chipReserve +
+            math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8) +
+            128 +
+            AppSpacing.s;
+        // 有速度读数时按真实控件最小宽判定折行：常规 360dp 屏无后台任务芯片时保持单行，
+        // 同时出现后台任务芯片或大字号/更窄屏时自然折为两行，避免挤压右侧控件。
+        final speedSingleRowMinWidth = hasVisibleSpeed
+            ? 44.0 +
+                  (25.0 + scaler.scale(12) * 6.2) +
+                  (scaler.scale(13) * 4.7) +
+                  chipReserve +
+                  math.max(
+                    44.0,
+                    scaler.scale(ContextUsageIndicator.diameter) + 8,
+                  ) +
+                  AppSpacing.s +
+                  44.0
+            : 0.0;
         // 大字窄屏将模式和圆环移到单独一行，不挤压发送与更多触区。
         final stacked =
             constraints.maxWidth <
-            scaler.scale(14) * 5 +
-                chipReserve +
-                math.max(48, scaler.scale(ContextUsageIndicator.diameter) + 8) +
-                128 +
-                AppSpacing.s;
+            math.max(baseMinWidth, speedSingleRowMinWidth);
         final actions = stacked
             ? Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(children: [moreButton, const Spacer(), send]),
+                  Row(
+                    children: [
+                      moreButton,
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: speedIndicator,
+                          ),
+                        ),
+                      ),
+                      send,
+                    ],
+                  ),
                   Row(
                     children: [
                       Expanded(child: mode),
@@ -567,9 +609,24 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
             : Row(
                 children: [
                   moreButton,
-                  // 模式与圆环之间不再加间隔：模式按钮收窄的尾内边距 + 圆环触区留白
-                  // 恰与圆环到发送按钮的可见间距（14 + s）相等。
-                  Expanded(child: mode),
+                  if (needsConfiguration)
+                    Expanded(child: mode)
+                  else ...[
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerStart,
+                          child: speedIndicator,
+                        ),
+                      ),
+                    ),
+                    // 模式与圆环之间不再加间隔：模式按钮收窄的尾内边距 + 圆环触区留白
+                    // 恰与圆环到发送按钮的可见间距（14 + s）相等。
+                    tasksChip,
+                    PermissionModeMenu(submitting: _accepting),
+                  ],
                   usage,
                   const SizedBox(width: AppSpacing.s),
                   send,

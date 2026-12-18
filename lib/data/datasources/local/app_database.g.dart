@@ -11565,6 +11565,17 @@ class $ModelRequestsTable extends ModelRequests
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _timingJsonMeta = const VerificationMeta(
+    'timingJson',
+  );
+  @override
+  late final GeneratedColumn<String> timingJson = GeneratedColumn<String>(
+    'timing_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _contextJsonMeta = const VerificationMeta(
     'contextJson',
   );
@@ -11665,6 +11676,7 @@ class $ModelRequestsTable extends ModelRequests
     usageJson,
     usageRevision,
     usageComplete,
+    timingJson,
     contextJson,
     originRequestId,
     isInherited,
@@ -11829,6 +11841,12 @@ class $ModelRequestsTable extends ModelRequests
         ),
       );
     }
+    if (data.containsKey('timing_json')) {
+      context.handle(
+        _timingJsonMeta,
+        timingJson.isAcceptableOrUnknown(data['timing_json']!, _timingJsonMeta),
+      );
+    }
     if (data.containsKey('context_json')) {
       context.handle(
         _contextJsonMeta,
@@ -11961,6 +11979,10 @@ class $ModelRequestsTable extends ModelRequests
         DriftSqlType.bool,
         data['${effectivePrefix}usage_complete'],
       )!,
+      timingJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}timing_json'],
+      ),
       contextJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}context_json'],
@@ -12016,6 +12038,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
   final String? usageJson;
   final int usageRevision;
   final bool usageComplete;
+  final String? timingJson;
   final String contextJson;
   final String? originRequestId;
   final bool isInherited;
@@ -12041,6 +12064,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
     this.usageJson,
     required this.usageRevision,
     required this.usageComplete,
+    this.timingJson,
     required this.contextJson,
     this.originRequestId,
     required this.isInherited,
@@ -12081,6 +12105,9 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
     }
     map['usage_revision'] = Variable<int>(usageRevision);
     map['usage_complete'] = Variable<bool>(usageComplete);
+    if (!nullToAbsent || timingJson != null) {
+      map['timing_json'] = Variable<String>(timingJson);
+    }
     map['context_json'] = Variable<String>(contextJson);
     if (!nullToAbsent || originRequestId != null) {
       map['origin_request_id'] = Variable<String>(originRequestId);
@@ -12130,6 +12157,9 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
           : Value(usageJson),
       usageRevision: Value(usageRevision),
       usageComplete: Value(usageComplete),
+      timingJson: timingJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(timingJson),
       contextJson: Value(contextJson),
       originRequestId: originRequestId == null && nullToAbsent
           ? const Value.absent()
@@ -12173,6 +12203,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
       usageJson: serializer.fromJson<String?>(json['usageJson']),
       usageRevision: serializer.fromJson<int>(json['usageRevision']),
       usageComplete: serializer.fromJson<bool>(json['usageComplete']),
+      timingJson: serializer.fromJson<String?>(json['timingJson']),
       contextJson: serializer.fromJson<String>(json['contextJson']),
       originRequestId: serializer.fromJson<String?>(json['originRequestId']),
       isInherited: serializer.fromJson<bool>(json['isInherited']),
@@ -12203,6 +12234,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
       'usageJson': serializer.toJson<String?>(usageJson),
       'usageRevision': serializer.toJson<int>(usageRevision),
       'usageComplete': serializer.toJson<bool>(usageComplete),
+      'timingJson': serializer.toJson<String?>(timingJson),
       'contextJson': serializer.toJson<String>(contextJson),
       'originRequestId': serializer.toJson<String?>(originRequestId),
       'isInherited': serializer.toJson<bool>(isInherited),
@@ -12231,6 +12263,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
     Value<String?> usageJson = const Value.absent(),
     int? usageRevision,
     bool? usageComplete,
+    Value<String?> timingJson = const Value.absent(),
     String? contextJson,
     Value<String?> originRequestId = const Value.absent(),
     bool? isInherited,
@@ -12260,6 +12293,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
     usageJson: usageJson.present ? usageJson.value : this.usageJson,
     usageRevision: usageRevision ?? this.usageRevision,
     usageComplete: usageComplete ?? this.usageComplete,
+    timingJson: timingJson.present ? timingJson.value : this.timingJson,
     contextJson: contextJson ?? this.contextJson,
     originRequestId: originRequestId.present
         ? originRequestId.value
@@ -12307,6 +12341,9 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
       usageComplete: data.usageComplete.present
           ? data.usageComplete.value
           : this.usageComplete,
+      timingJson: data.timingJson.present
+          ? data.timingJson.value
+          : this.timingJson,
       contextJson: data.contextJson.present
           ? data.contextJson.value
           : this.contextJson,
@@ -12345,6 +12382,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
           ..write('usageJson: $usageJson, ')
           ..write('usageRevision: $usageRevision, ')
           ..write('usageComplete: $usageComplete, ')
+          ..write('timingJson: $timingJson, ')
           ..write('contextJson: $contextJson, ')
           ..write('originRequestId: $originRequestId, ')
           ..write('isInherited: $isInherited, ')
@@ -12375,6 +12413,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
     usageJson,
     usageRevision,
     usageComplete,
+    timingJson,
     contextJson,
     originRequestId,
     isInherited,
@@ -12404,6 +12443,7 @@ class ModelRequestRow extends DataClass implements Insertable<ModelRequestRow> {
           other.usageJson == this.usageJson &&
           other.usageRevision == this.usageRevision &&
           other.usageComplete == this.usageComplete &&
+          other.timingJson == this.timingJson &&
           other.contextJson == this.contextJson &&
           other.originRequestId == this.originRequestId &&
           other.isInherited == this.isInherited &&
@@ -12431,6 +12471,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
   final Value<String?> usageJson;
   final Value<int> usageRevision;
   final Value<bool> usageComplete;
+  final Value<String?> timingJson;
   final Value<String> contextJson;
   final Value<String?> originRequestId;
   final Value<bool> isInherited;
@@ -12457,6 +12498,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
     this.usageJson = const Value.absent(),
     this.usageRevision = const Value.absent(),
     this.usageComplete = const Value.absent(),
+    this.timingJson = const Value.absent(),
     this.contextJson = const Value.absent(),
     this.originRequestId = const Value.absent(),
     this.isInherited = const Value.absent(),
@@ -12484,6 +12526,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
     this.usageJson = const Value.absent(),
     this.usageRevision = const Value.absent(),
     this.usageComplete = const Value.absent(),
+    this.timingJson = const Value.absent(),
     required String contextJson,
     this.originRequestId = const Value.absent(),
     this.isInherited = const Value.absent(),
@@ -12521,6 +12564,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
     Expression<String>? usageJson,
     Expression<int>? usageRevision,
     Expression<bool>? usageComplete,
+    Expression<String>? timingJson,
     Expression<String>? contextJson,
     Expression<String>? originRequestId,
     Expression<bool>? isInherited,
@@ -12549,6 +12593,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
       if (usageJson != null) 'usage_json': usageJson,
       if (usageRevision != null) 'usage_revision': usageRevision,
       if (usageComplete != null) 'usage_complete': usageComplete,
+      if (timingJson != null) 'timing_json': timingJson,
       if (contextJson != null) 'context_json': contextJson,
       if (originRequestId != null) 'origin_request_id': originRequestId,
       if (isInherited != null) 'is_inherited': isInherited,
@@ -12578,6 +12623,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
     Value<String?>? usageJson,
     Value<int>? usageRevision,
     Value<bool>? usageComplete,
+    Value<String?>? timingJson,
     Value<String>? contextJson,
     Value<String?>? originRequestId,
     Value<bool>? isInherited,
@@ -12605,6 +12651,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
       usageJson: usageJson ?? this.usageJson,
       usageRevision: usageRevision ?? this.usageRevision,
       usageComplete: usageComplete ?? this.usageComplete,
+      timingJson: timingJson ?? this.timingJson,
       contextJson: contextJson ?? this.contextJson,
       originRequestId: originRequestId ?? this.originRequestId,
       isInherited: isInherited ?? this.isInherited,
@@ -12670,6 +12717,9 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
     if (usageComplete.present) {
       map['usage_complete'] = Variable<bool>(usageComplete.value);
     }
+    if (timingJson.present) {
+      map['timing_json'] = Variable<String>(timingJson.value);
+    }
     if (contextJson.present) {
       map['context_json'] = Variable<String>(contextJson.value);
     }
@@ -12717,6 +12767,7 @@ class ModelRequestsCompanion extends UpdateCompanion<ModelRequestRow> {
           ..write('usageJson: $usageJson, ')
           ..write('usageRevision: $usageRevision, ')
           ..write('usageComplete: $usageComplete, ')
+          ..write('timingJson: $timingJson, ')
           ..write('contextJson: $contextJson, ')
           ..write('originRequestId: $originRequestId, ')
           ..write('isInherited: $isInherited, ')
@@ -33602,6 +33653,7 @@ typedef $$ModelRequestsTableCreateCompanionBuilder =
       Value<String?> usageJson,
       Value<int> usageRevision,
       Value<bool> usageComplete,
+      Value<String?> timingJson,
       required String contextJson,
       Value<String?> originRequestId,
       Value<bool> isInherited,
@@ -33630,6 +33682,7 @@ typedef $$ModelRequestsTableUpdateCompanionBuilder =
       Value<String?> usageJson,
       Value<int> usageRevision,
       Value<bool> usageComplete,
+      Value<String?> timingJson,
       Value<String> contextJson,
       Value<String?> originRequestId,
       Value<bool> isInherited,
@@ -33754,6 +33807,11 @@ class $$ModelRequestsTableFilterComposer
 
   ColumnFilters<bool> get usageComplete => $composableBuilder(
     column: $table.usageComplete,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timingJson => $composableBuilder(
+    column: $table.timingJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -33905,6 +33963,11 @@ class $$ModelRequestsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get timingJson => $composableBuilder(
+    column: $table.timingJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get contextJson => $composableBuilder(
     column: $table.contextJson,
     builder: (column) => ColumnOrderings(column),
@@ -34037,6 +34100,11 @@ class $$ModelRequestsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get timingJson => $composableBuilder(
+    column: $table.timingJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get contextJson => $composableBuilder(
     column: $table.contextJson,
     builder: (column) => column,
@@ -34135,6 +34203,7 @@ class $$ModelRequestsTableTableManager
                 Value<String?> usageJson = const Value.absent(),
                 Value<int> usageRevision = const Value.absent(),
                 Value<bool> usageComplete = const Value.absent(),
+                Value<String?> timingJson = const Value.absent(),
                 Value<String> contextJson = const Value.absent(),
                 Value<String?> originRequestId = const Value.absent(),
                 Value<bool> isInherited = const Value.absent(),
@@ -34161,6 +34230,7 @@ class $$ModelRequestsTableTableManager
                 usageJson: usageJson,
                 usageRevision: usageRevision,
                 usageComplete: usageComplete,
+                timingJson: timingJson,
                 contextJson: contextJson,
                 originRequestId: originRequestId,
                 isInherited: isInherited,
@@ -34189,6 +34259,7 @@ class $$ModelRequestsTableTableManager
                 Value<String?> usageJson = const Value.absent(),
                 Value<int> usageRevision = const Value.absent(),
                 Value<bool> usageComplete = const Value.absent(),
+                Value<String?> timingJson = const Value.absent(),
                 required String contextJson,
                 Value<String?> originRequestId = const Value.absent(),
                 Value<bool> isInherited = const Value.absent(),
@@ -34215,6 +34286,7 @@ class $$ModelRequestsTableTableManager
                 usageJson: usageJson,
                 usageRevision: usageRevision,
                 usageComplete: usageComplete,
+                timingJson: timingJson,
                 contextJson: contextJson,
                 originRequestId: originRequestId,
                 isInherited: isInherited,

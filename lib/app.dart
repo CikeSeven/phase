@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +10,10 @@ import 'core/router/app_router.dart';
 import 'core/router/settings_material_page.dart';
 import 'core/theme/app_motion.dart';
 import 'core/theme/app_theme.dart';
+import 'data/repositories/conversation_repository.dart';
 import 'data/repositories/personalization_repository.dart';
+import 'features/execution/channel_driver.dart';
+import 'features/execution/execution_controller.dart';
 import 'features/settings/predictive_back_controller.dart';
 import 'features/settings/theme_mode_controller.dart';
 import 'features/tools/run_recovery_controller.dart';
@@ -29,13 +34,35 @@ class PhaseApp extends ConsumerStatefulWidget {
 
 class _PhaseAppState extends ConsumerState<PhaseApp>
     with WidgetsBindingObserver {
+  StreamSubscription<NativeExecutionEvent>? _nativeEventSub;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final driver = ref.read(channelDriverProvider);
+    _nativeEventSub = driver.events.listen((event) {
+      if (event is NativeOpenConversation && mounted) {
+        unawaited(_openConversationFromNotification(event.conversationId));
+      }
+    });
     // 错误保存在恢复控制器中，由聊天页提供重试入口。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if ((!kIsWeb && Platform.isAndroid) || driver is! PigeonChannelDriver) {
+        unawaited(
+          driver
+              .takePendingOpenConversation()
+              .then((conversationId) {
+                if (mounted &&
+                    conversationId != null &&
+                    conversationId.isNotEmpty) {
+                  return _openConversationFromNotification(conversationId);
+                }
+              })
+              .catchError((Object _) {}),
+        );
+      }
       unawaited(
         ref
             .read(runRecoveryControllerProvider.notifier)
@@ -77,8 +104,33 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
 
   @override
   void dispose() {
+    unawaited(_nativeEventSub?.cancel());
+    _nativeEventSub = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  Future<void> _openConversationFromNotification(String conversationId) async {
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (!mounted || thread == null) return;
+      ref
+          .read(executionControllerProvider.notifier)
+          .clearConversationNotification(conversationId);
+      final router = ref.read(appRouterProvider);
+      final projectId = thread.conversation.projectId;
+      if (projectId != null && projectId.isNotEmpty) {
+        router.go('/projects/$projectId/conversations/$conversationId');
+      } else {
+        router.go('/');
+        await ref
+            .read(chatControllerProvider.notifier)
+            .openConversation(conversationId);
+      }
+    } on Object {
+      // 会话已删除或尚未就绪时保持当前页，不中断应用启动。
+    }
   }
 
   @override

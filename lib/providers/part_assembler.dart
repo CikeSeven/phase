@@ -31,6 +31,7 @@ class PartAssembler {
   var _nextText = 0;
   var _nextReasoning = 0;
   var _nextTool = 0;
+  var _nextProvider = 0;
   var _visible = false;
   var _finished = false;
 
@@ -133,6 +134,28 @@ class PartAssembler {
     );
   }
 
+  /// 协议私有块增量（如服务端原生搜索过程与引用来源）：每次交付最新完整快照。
+  void provider(
+    Object key, {
+    required String protocol,
+    required Map<String, dynamic> data,
+    bool visible = true,
+  }) {
+    final block = _block(key, PartKind.provider);
+    if (block.ended) return;
+    _start(block);
+    block.protocol = protocol;
+    block.providerData = Map<String, dynamic>.of(data);
+    if (visible) _visible = true;
+    _emit(
+      ProviderDelta(
+        partId: block.partId,
+        protocol: protocol,
+        data: Map<String, dynamic>.of(data),
+      ),
+    );
+  }
+
   /// 查询某个块已分配的 partId；块还没创建时为 null。
   ///
   /// 协议状态需要绑定到具体块时使用（如 Google 的 functionCall 签名）。
@@ -173,7 +196,7 @@ class PartAssembler {
         PartKind.text => 'text_${_nextText++}',
         PartKind.reasoning => 'reasoning_${_nextReasoning++}',
         PartKind.toolCall => 'tool_${_nextTool++}',
-        PartKind.provider => throw UnsupportedError('组装器不产生 provider 块'),
+        PartKind.provider => 'provider_${_nextProvider++}',
       }, kind);
       _order.add(block);
       return block;
@@ -216,7 +239,12 @@ class PartAssembler {
       toolCallId: block.callId ?? block.partId,
       providerData: block.providerData,
     ),
-    PartKind.provider => throw UnsupportedError('组装器不产生 provider 块'),
+    PartKind.provider => ProviderPart(
+      partId: block.partId,
+      protocol: block.protocol ?? '',
+      modelId: '',
+      data: block.providerData ?? const {},
+    ),
   };
 }
 
@@ -226,6 +254,7 @@ class _Block {
   final String partId;
   final PartKind kind;
   final text = StringBuffer();
+  String? protocol;
   Map<String, dynamic>? providerData;
   String? callId;
   var started = false;

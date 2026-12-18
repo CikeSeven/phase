@@ -28,7 +28,6 @@ import app.xiangyue.phase.vision.GestureBounds
 import app.xiangyue.phase.vision.GestureCoordinates
 import app.xiangyue.phase.vision.GesturePlan
 import app.xiangyue.phase.vision.GestureStep
-import android.app.NotificationManager
 import kotlin.math.roundToInt
 import android.content.Context
 import android.content.Intent
@@ -50,9 +49,13 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     val shizuku = ShizukuDeviceHost(context, ::stopFromSystem)
     val rootDisplay = ShizukuDeviceHost(context, ::stopFromSystem, rootBacked = true)
     internal val applications = ApplicationCatalog(context)
+    internal val notifications = MessageNotificationCenter(context)
     private val appLabelCache = mutableMapOf<String, String>()
-    val setup = ExecutionSetup(context, applications)
+    val setup = ExecutionSetup(context, applications, notifications, ::refreshCapabilities)
     private val sessions = mutableMapOf<String, ExecutionSession>()
+    private val runNotificationPreviews = mutableMapOf<String, String?>()
+    private var pendingOpenConversationId: String? = null
+    private var flutterOpenListenerReady = false
     private val startGate = Mutex()
     private val deviceQueue = DeviceActionQueue()
     private enum class MainScreenBackend { ROOT, SHIZUKU, ACCESSIBILITY }
@@ -114,8 +117,29 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         private set
 
     init {
+        notifications.ensureChannels()
         shizuku.addStatusListener(::accessibilityChanged)
         rootDisplay.addStatusListener(::accessibilityChanged)
+    }
+
+    fun refreshCapabilities() {
+        send { flutter.capabilityChanged(queryCapabilities()) }
+    }
+
+    fun handleLaunchIntent(intent: Intent?) {
+        val conversationId = intent
+            ?.getStringExtra(MessageNotificationCenter.EXTRA_CONVERSATION_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+        // 移除已消费的跳转参数，避免 Activity 重建或旋转屏幕时重复切换会话。
+        intent.removeExtra(MessageNotificationCenter.EXTRA_CONVERSATION_ID)
+        notifications.clearConversation(conversationId)
+        if (flutterOpenListenerReady) {
+            send { flutter.openConversationRequested(conversationId) }
+        } else {
+            pendingOpenConversationId = conversationId
+        }
     }
 
     private fun resolveMainScreenBackend(): MainScreenBackend? = when {
@@ -135,9 +159,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     override fun cancel(toolCallId: String) = tasks.cancel(toolCallId)
 
     override fun queryCapabilities(): ExecutionCapabilities {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val channelEnabled = Build.VERSION.SDK_INT < 26 ||
-            manager.getNotificationChannel(ExecutionService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+        val notificationsAllowed = notifications.areNotificationsAllowed()
         val accessibility = PhaseAccessibilityService.instance
         val connected = accessibility != null
         val screenshots = Build.VERSION.SDK_INT >= 34 &&
@@ -167,7 +189,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                     else it == ExecutionAction.LIST_APPS || mainScreenReady) &&
                     (it != ExecutionAction.CAPTURE_SCREEN || canCaptureScreen)
             },
-            manager.areNotificationsEnabled() && channelEnabled,
+            notificationsAllowed,
             resumed,
             connected,
             storageAccessGranted,
@@ -235,10 +257,13 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
                 lastMainScreenPackage = null
             }
         }
+        val conversationId = session.conversationId?.takeIf { it.isNotBlank() }
+            ?: existing?.conversationId
         val registeredSession = ExecutionSession(
             runId,
             deviceRequested,
             session.fileUris,
+            conversationId,
         )
         sessions[runId] = registeredSession
         if (deviceActive && deviceRunId == runId) return HostReply()
@@ -248,6 +273,7 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             val intent = Intent(context, ExecutionService::class.java)
                 .putExtra(ExecutionService.RUN_ID, runId)
                 .putExtra(ExecutionService.DEVICE_TASK, registeredSession.deviceTask)
+                .putExtra(ExecutionService.IS_CHAT, registeredSession.conversationId != null)
             if (service == null && Build.VERSION.SDK_INT >= 26) {
                 context.startForegroundService(intent)
             } else {
@@ -283,6 +309,9 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
     fun serviceStarted(host: ExecutionService, runId: String): Boolean {
         if (!expectsStart(runId)) return false
         service = host
+        if (runNotificationPreviews.containsKey(runId)) {
+            host.updateRunNotification(runId, runNotificationPreviews[runId])
+        }
         starting[runId]?.complete(HostReply())
         return true
     }
@@ -310,9 +339,33 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         rootDisplay.endOwner(runId)
         tasks.end(runId)
         sessions.remove(runId)
+        runNotificationPreviews.remove(runId)
+        notifications.clearRun(runId, stoppedByUser = true)
         refreshOverlay()
         starting.remove(runId)?.complete(HostReply(ChannelError.CANCELLED))
         service?.finishTask(runId)
+    }
+
+    override fun updateRunNotification(runId: String, previewText: String?) {
+        if (!tasks.contains(runId)) return
+        val normalized = previewText?.trim()?.takeIf { it.isNotEmpty() }
+        runNotificationPreviews[runId] = normalized
+        service?.updateRunNotification(runId, normalized)
+    }
+
+    override fun notifyMessageEvent(payload: MessageNotificationPayload) {
+        notifications.notifyMessageEvent(payload, isForeground = resumed)
+    }
+
+    override fun clearConversationNotification(conversationId: String) {
+        notifications.clearConversation(conversationId)
+    }
+
+    override fun takePendingOpenConversation(): String? {
+        flutterOpenListenerReady = true
+        val pending = pendingOpenConversationId
+        pendingOpenConversationId = null
+        return pending
     }
 
     fun externalOwnerStopped(owner: String) { scope.launch { stopFromSystem(owner, "serviceStopped") } }
@@ -355,6 +408,8 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
             }
         }
         if (confirmation?.runId == runId) clearConfirmation()
+        runNotificationPreviews.remove(runId)
+        notifications.clearRun(runId, stoppedByUser = true)
         refreshOverlay()
         send { flutter.stopRequested(runId, reason) }
         service?.finishTask(runId)
@@ -676,15 +731,6 @@ class ExecutionCoordinator(private val context: Context, private val flutter: Ex
         val wasWaiting = panel.waitingForUser
         panel.update(snapshot)
         if (wasWaiting && !panel.waitingForUser) clearHandoffTarget()
-        service?.updatePhase(
-            when (snapshot.phase) {
-                TaskPanelPhase.WAITING_MODEL -> "正在请求模型"
-                TaskPanelPhase.THINKING -> "模型思考中"
-                TaskPanelPhase.RESPONDING -> "正在接收回复"
-                TaskPanelPhase.PREPARING_TOOL, TaskPanelPhase.EXECUTING_TOOL -> "正在执行设备操作"
-                TaskPanelPhase.WAITING_USER -> "等待确认或操作"
-            },
-        )
         refreshOverlay()
     }
 

@@ -21,7 +21,11 @@ class DeepseekSearchProvider implements WebSearchProvider {
     final json = await client.json(
       searchEndpoint(profile, 'messages'),
       scope,
-      headers: {'x-api-key': apiKey!, 'anthropic-version': '2023-06-01'},
+      headers: {
+        'x-api-key': apiKey!,
+        'Authorization': 'Bearer $apiKey',
+        'anthropic-version': '2023-06-01',
+      },
       body: {
         'model': profile.resolvedModel,
         'max_tokens': profile.maxTokens,
@@ -43,6 +47,8 @@ class DeepseekSearchProvider implements WebSearchProvider {
             'max_uses': profile.maxUses,
           },
         ],
+        // 辅助搜索丢弃自然语言正文，显式关闭思考避免无消费推理 token 消耗。
+        'thinking': {'type': 'disabled'},
       },
     );
     final blocks = resultObjects(json['content']);
@@ -78,7 +84,7 @@ class DeepseekSearchProvider implements WebSearchProvider {
           WebSearchSource(
             url: source.url,
             title: source.title,
-            snippet: snippets[source.url],
+            snippet: source.snippet ?? snippets[source.url],
             publishedAt: source.publishedAt,
           ),
         );

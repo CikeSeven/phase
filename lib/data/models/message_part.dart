@@ -285,11 +285,15 @@ class ProviderPart extends MessagePart {
     required this.protocol,
     required this.modelId,
     required this.data,
+    this.partId,
   });
 
+  final String? partId;
   final String protocol;
   final String modelId;
   final Map<String, dynamic> data;
+
+  bool get isNativeWebSearch => data['kind'] == 'native_web_search';
 
   @override
   String get type => 'provider';
@@ -297,12 +301,14 @@ class ProviderPart extends MessagePart {
   @override
   Map<String, dynamic> toJson() => {
     'type': type,
+    if (partId != null) 'partId': partId,
     'protocol': protocol,
     'modelId': modelId,
     'data': data,
   };
 
   factory ProviderPart.fromJson(Map<String, dynamic> json) => ProviderPart(
+    partId: json['partId'] as String?,
     protocol: json['protocol'] as String,
     modelId: json['modelId'] as String? ?? '',
     data: json['data'] as Map<String, dynamic>? ?? const {},

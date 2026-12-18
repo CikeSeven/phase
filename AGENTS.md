@@ -86,15 +86,16 @@
 
 - 必须：与用户的沟通一律使用简体中文；标识符、命令、路径与报错保持原文。
 - 必须：高耗时构建或代码生成前说明目的与预计耗时。
-- 必须：Dart 改动完成后在当前工作区根目录执行检查并回报实际结果：
+- 必须：Dart 改动完成后在当前工作区根目录执行与 CI 一致的静态检查并回报实际结果（`pigeons/` 改动须先重生成并确认无未提交差异；`native/phase_core/` 改动须在 `native/phase_core` 执行 `cargo test --workspace`；`android/` 改动须在 `android` 执行 `gradle :app:testDebugUnitTest`）：
 
   ```bash
   dart format --output=none --set-exit-if-changed lib test
-  flutter analyze
+  python3 tool/ci_analyze.py --no-pub
   git diff --check
   ```
 
-- 例外：只改文档 / 注释 / 纯资源时可跳过 `dart format` 与 `flutter analyze`，并说明原因。
+- 禁止：静态分析只抽检改动文件或仅过滤 `error` 绕过 `python3 tool/ci_analyze.py --no-pub` 全库门禁。
+- 例外：只改文档 / 注释 / 纯资源时可跳过 `dart format` 与 `tool/ci_analyze.py`，并说明原因。
 - 必须：常用代码生成与原生构建命令按需在仓库根目录执行：
   - Drift / Riverpod / JSON：`dart run build_runner build --delete-conflicting-outputs`
   - Pigeon 原生桥接：`bash tool/generate_execution_bridge.sh`
@@ -111,12 +112,14 @@
   adb -s "$DEVICE" shell am start -W -n app.xiangyue.phase/.MainActivity
   ```
 
-- 必须：在工作树本地构建 Android 包时，若缺少未入库的 `build/linux-native/jniLibs`，先执行 `bash tool/build_linux_native.sh`（或软链接主目录构建产物）；若启用正式 release 签名，将主目录被忽略的 `android/key.properties` 与对应 keystore 软链接进工作树 `android/`（禁止复制提交或修改原文件），主目录也缺失时则按签名缺失停止。
+- 必须：在工作树本地构建 Android 包或运行依赖 Rust FFI 的宿主机测试时，若缺少未入库的 `build/linux-native/jniLibs`、`build/rust-core/jniLibs` 或 `build/rust-core/host/libphase_core.so`，先运行对应构建脚本（或软链接主目录构建产物）；若启用正式 release 签名，将主目录被忽略的 `android/key.properties` 与对应 keystore 软链接进工作树 `android/`（禁止复制提交或修改原文件），主目录也缺失时则按签名缺失停止。
 - 禁止：更新已有安装时使用 `flutter install`、`adb uninstall`、`pm clear` 等破坏性或丢数据操作（只用 `adb install -r`）；禁止在多台 USB Android 设备时猜测目标，禁止通过修改应用 ID 或签名绕过安装错误。安装失败时保留设备数据并报告实际错误，不将构建成功当作安装成功；Debug 包仅用于调试，不作为真机 UI / 性能验收包。
 
 ## 8. 测试与验收规范
 
 - 必须：功能改动至少覆盖“主流程 + 一个异常 / 边界路径”，并执行对应范围的 `flutter test` 回报实际结果。
+- 必须：修改共享组件、全局 Provider、数据库或页面公共入口（如 `ChatInputBar`、`ChatPage`、`AppDatabase`、路由或默认设置项等）时，先用 `rg -l` 排查并回归所有依赖该符号的测试文件及受影响的 `test/ui/` 端到端用例；大范围公共改动须跑全量 `flutter test`（或全部 `tool/ci_test_shard.py` 分片）。
+- 必须：涉及单行 / 折行排版或动态数字 / 文案宽度的 UI 改动，测试须覆盖极值宽度文案（如 4 位以上数值或长标签）与窄屏大字号组合，确认无 `RenderFlex` 溢出。
 - 必须：测试按行为命名，文件遵循 `*_test.dart`。
 - 禁止：按审查轮次堆砌测试文件（如 `*_round1_fixes_test.dart`）或为过度防御补丁编写低价值臆想边界测试；回归用例须归位至对应业务模块测试并保持精炼。
 - 必须：验证结果只陈述实际执行过的内容；不把静态检查、构建或生成代码等同于运行时验收。
@@ -133,7 +136,7 @@
 - 禁止：提交说明添加 `Co-Authored-By` 等署名；夹带无关改动。
 - 禁止：擅自回退用户改动、执行破坏性 git 操作（如 `git reset --hard`）或改写历史（如 `commit --amend`）。
 - 例外：用户明确授权时可执行，并先说明影响。
-- 必须：合入 `main` 或开 PR 前先 `git fetch origin`，有新提交时在工作树分支执行 `git merge origin/main`（已推送分支不 rebase），解决冲突并重跑相关检查后再合并、推送或提交 PR（合并与推送均按用户要求执行）。
+- 必须：合入 `main` 或开 PR 前先 `git fetch origin`，有新提交时在工作树分支执行 `git merge origin/main`（已推送分支不 rebase），解决冲突并重跑全库 `python3 tool/ci_analyze.py --no-pub` 与受影响测试后再合并、推送或提交 PR（合并与推送均按用户要求执行）。
 
 ## 10. 维护机制
 

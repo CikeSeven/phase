@@ -1791,6 +1791,10 @@ class ChatController extends _$ChatController {
         ChatAttachmentsChanged(:final attachments) => session.copyWith(
           attachments: attachments,
         ),
+        ChatGenerationSpeedChanged(:final speed) => session.copyWith(
+          generationSpeed: speed,
+          clearGenerationSpeed: speed == null,
+        ),
       };
     });
   }

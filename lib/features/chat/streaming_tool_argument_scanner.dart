@@ -183,6 +183,7 @@ class StreamingToolArgumentScanner {
               },
       ),
       'web_search' => firstQuery,
+      r'$web_search' => query ?? firstQuery,
       'read_skill' => switch ((skillTarget, relativePath)) {
         (final String id, final String rel) when rel != 'SKILL.md' =>
           '$id / $rel',

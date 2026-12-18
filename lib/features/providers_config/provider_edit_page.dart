@@ -19,6 +19,7 @@ import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/openai_compat.dart';
 import '../../../data/models/profile_model.dart';
+import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/presets/provider_preset.dart';
@@ -30,6 +31,7 @@ import 'provider_gateway_section.dart';
 import 'provider_headers_sheet.dart';
 import 'provider_model_dialog.dart';
 import 'provider_model_editor.dart';
+import 'provider_native_search_section.dart';
 import 'provider_preset_sheet.dart';
 import 'provider_proxy_dialog.dart';
 import '../../core/widgets/icons/icons.dart';
@@ -327,6 +329,20 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
                               _scheduleAutoSave();
                             },
                           ),
+                          ProviderNativeSearchSection(
+                            protocol: _protocol,
+                            presetId: _presetId,
+                            baseUrl: _baseUrlController.text.trim(),
+                            config: _gatewayDraft.config.nativeSearch,
+                            enabled: !_busy,
+                            onChanged: (next) {
+                              if (_busy) return;
+                              setState(() {
+                                _gatewayDraft.setNativeSearch(next);
+                              });
+                              _scheduleAutoSave();
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -424,6 +440,15 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
     if (_busy || protocol == _protocol) return;
     setState(() {
       _protocol = protocol;
+      final currentStrategy = _gatewayDraft.config.nativeSearch.strategy;
+      if (!supportedNativeSearchStrategies(protocol)
+          .contains(currentStrategy)) {
+        _gatewayDraft.setNativeSearch(
+          _gatewayDraft.config.nativeSearch.copyWith(
+            strategy: NativeSearchStrategy.auto,
+          ),
+        );
+      }
       _invalidateTest();
     });
     _scheduleAutoSave();

@@ -171,6 +171,8 @@ class ChatRunFactory {
         memoryManagementCue: detectMemoryManagementCue(latestUserMessageText),
       ),
       allowTaskRecovery: allowTaskRecovery,
+      providerProfile: selection.profile,
+      modelId: selection.model,
     );
     return ChatRunPreview(
       RunConfiguration(

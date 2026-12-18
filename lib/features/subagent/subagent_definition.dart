@@ -42,6 +42,7 @@ const subagentExploreAllowedTools = <String>{
   'grep',
   'glob',
   'web_search',
+  r'$web_search',
   'web_fetch',
   'read_skill',
   'read_memory',

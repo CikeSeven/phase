@@ -792,7 +792,7 @@ class _ExecutionSettingsPageState extends ConsumerState<ExecutionSettingsPage>
                           ? true
                           : null,
                       title: '任务通知',
-                      subtitle: '后台完成或需确认时提醒',
+                      subtitle: '后台回复完成或失败时提醒',
                       showChevron: false,
                       trailing: value.capabilities.when(
                         loading: () => Semantics(

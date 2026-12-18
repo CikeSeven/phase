@@ -12,6 +12,7 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../../../data/datasources/local/model_catalog_cache.dart';
+import '../../../data/models/generation_speed.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
@@ -409,8 +410,12 @@ class RequestUsageTile extends StatelessWidget {
   final RequestCostEstimate? costEstimate;
 
   String _subtitleText() {
-    final base =
+    var base =
         '${record.requestedModelId}${record.isInherited ? ' · 继承记录，不计本会话消耗' : ''}';
+    final tps = record.timing?.tokensPerSecond;
+    if (tps != null) {
+      base = '$base · ${formatTokensPerSecond(tps)}';
+    }
     final est = costEstimate;
     if (est == null) return base;
     return switch (est.status) {
@@ -545,6 +550,40 @@ class RequestUsageTile extends StatelessWidget {
                     ),
                   ),
                 ),
+            ],
+            if (record.timing case final timing?) ...[
+              if (timing.tokensPerSecond case final tps?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    '生成速度：${formatTokensPerSecond(tps)}'
+                    '（${timing.tokenSource == OutputTokenSource.reported ? '服务端用量' : '本地估算'} · '
+                    '${timing.durationBasis == GenerationDurationBasis.decode ? '纯解码' : '整请求'}）',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 18 / 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: qy.ink,
+                      fontFeatures: QiaoyueTypography.tabularFeatures,
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  [
+                    if (timing.firstTokenLatencyMs case final ttft?)
+                      '首字延迟 ${formatSpeedDuration(ttft)}',
+                    '${timing.durationBasis == GenerationDurationBasis.decode ? '解码耗时' : '请求耗时'} ${formatSpeedDuration(timing.effectiveDurationMs)}',
+                  ].join(' · '),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 17 / 11.5,
+                    color: qy.ink2,
+                    fontFeatures: QiaoyueTypography.tabularFeatures,
+                  ),
+                ),
+              ),
             ],
             if (!record.usageComplete)
               Padding(

@@ -20,6 +20,7 @@ import '../../../data/repositories/queued_message_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
+import '../../execution/message_notification_formatter.dart';
 import '../../execution/task_activity.dart';
 import '../../memory/memory_tools.dart';
 import '../../tools/agent_loop.dart';
@@ -66,12 +67,11 @@ class ChatRunDriver implements AgentLoopHost {
     this._takePendingSteers,
     this._onSteersSettled,
     this._queuedMessages,
-    void Function(MemoryMutationEvent event)? onMemoryMutated,
+    this._onMemoryMutated,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
        _toolFactory = tools,
-       _modelFactory = models,
-       _onMemoryMutated = onMemoryMutated;
+       _modelFactory = models;
 
   AgentRun _run;
   PermissionMode _permissionMode;
@@ -105,6 +105,8 @@ class ChatRunDriver implements AgentLoopHost {
   ModelTurnRunner? _models;
   String? _turnTailId;
   RunFinishReason? _turnFailure;
+  String? _lastTurnErrorText;
+  String? _conversationTitle;
   TaskPanelTerminalState _terminalState = TaskPanelTerminalState.completed;
   String? _failureTitle;
   String? _failureDetail;
@@ -241,6 +243,10 @@ class ChatRunDriver implements AgentLoopHost {
         execution: _execution,
         hasPendingSteering: _hasPendingSteering,
         dynamicSession: _dynamicContextSession,
+        onRetryFailure: (errorText) {
+          _lastTurnErrorText = errorText;
+          unawaited(_notifyBackgroundRetryFailure(errorText));
+        },
       );
       _runStarted(run.id);
       _tools!.listenStops(stop);
@@ -254,6 +260,7 @@ class ChatRunDriver implements AgentLoopHost {
       String? taskTitle;
       try {
         final initialThread = await _repository.getThread(run.conversationId);
+        _conversationTitle = initialThread?.conversation.title;
         final branch = initialThread?.branch;
         var inputMessage = branch
             ?.where((m) => m.id == run.inputMessageId)
@@ -280,6 +287,7 @@ class ChatRunDriver implements AgentLoopHost {
       _execution.beginRun(
         run.id,
         stop: stop,
+        conversationId: run.conversationId,
         scope: run.configuration.executionScope,
         darkTheme: darkTheme,
         taskTitle: taskTitle,
@@ -397,6 +405,11 @@ class ChatRunDriver implements AgentLoopHost {
         () => resumedWorkspace?.close(),
         failureMessage: '恢复运行的工作区租约未能释放',
       );
+      try {
+        await _notifyTerminalIfNeeded();
+      } on Object {
+        AppLogger.warning('后台消息通知推送失败');
+      }
       await _operation.cleanup(
         () => _execution.endRun(
           run.id,
@@ -415,6 +428,77 @@ class ChatRunDriver implements AgentLoopHost {
       _tools = null;
       _attachments = const {};
     }
+  }
+
+  Future<void> _notifyBackgroundRetryFailure(String errorText) async {
+    if (_closed || isCancelled) return;
+    try {
+      final thread = await _repository.getThread(_run.conversationId);
+      if (_closed || isCancelled) return;
+      final title = MessageNotificationFormatter.conversationTitle(
+        thread?.conversation.title ?? _conversationTitle,
+      );
+      final body = MessageNotificationFormatter.failureBody(
+        errorText,
+        retrying: true,
+      );
+      await _execution.notifyMessageEvent(
+        runId: _run.id,
+        conversationId: _run.conversationId,
+        title: title,
+        body: body,
+        kind: MessageNotificationKind.retrying,
+      );
+    } on Object {
+      AppLogger.warning('后台重试失败通知推送异常');
+    }
+  }
+
+  Future<void> _notifyTerminalIfNeeded() async {
+    if (_terminalState == TaskPanelTerminalState.stopped) return;
+    ConversationThread? thread;
+    try {
+      thread = await _repository.getThread(_run.conversationId);
+    } on Object {
+      // 存储异常时回退运行期缓存标题。
+    }
+    final title = MessageNotificationFormatter.conversationTitle(
+      thread?.conversation.title ?? _conversationTitle,
+    );
+    if (_terminalState == TaskPanelTerminalState.completed) {
+      final lastAssistant = thread?.branch
+          .where((m) => m.runId == _run.id && m.role == ChatRole.assistant)
+          .lastOrNull;
+      final rawReply = lastAssistant?.parts
+          .whereType<TextPart>()
+          .map((part) => part.text)
+          .where((text) => text.trim().isNotEmpty)
+          .join('\n');
+      final body = MessageNotificationFormatter.twoLinePreview(
+        rawReply ?? '',
+        fallback: MessageNotificationFormatter.completedFallback,
+      );
+      await _execution.notifyMessageEvent(
+        runId: _run.id,
+        conversationId: _run.conversationId,
+        title: title,
+        body: body,
+        kind: MessageNotificationKind.completed,
+      );
+      return;
+    }
+    final reason = _lastTurnErrorText ?? _failureDetail ?? _failureTitle;
+    final body = MessageNotificationFormatter.failureBody(
+      reason,
+      retrying: false,
+    );
+    await _execution.notifyMessageEvent(
+      runId: _run.id,
+      conversationId: _run.conversationId,
+      title: title,
+      body: body,
+      kind: MessageNotificationKind.failed,
+    );
   }
 
   Future<void> _finishUnexpectedRun() async {
@@ -565,6 +649,7 @@ class ChatRunDriver implements AgentLoopHost {
         attachments: _attachments,
       );
       _turnFailure = result.failure;
+      _lastTurnErrorText = _models!.lastSafeErrorText;
       return result.turn;
     } finally {
       // 请求或写入异常也保留已创建的响应位置；空占位撤回时回退到前驱节点。

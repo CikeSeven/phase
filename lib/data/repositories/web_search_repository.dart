@@ -9,14 +9,18 @@ import '../../core/utils/id.dart';
 import '../../core/utils/logger.dart';
 import '../datasources/local/secure_key_storage.dart';
 import '../datasources/local/settings_storage.dart';
+import '../datasources/remote/dio_client.dart';
 import '../datasources/remote/web_fetch_client.dart';
 import '../datasources/remote/web_page_text.dart';
 import '../datasources/remote/web_request_scope.dart';
 import '../datasources/remote/web_search/api_search_providers.dart';
+import '../datasources/remote/web_search/codex_search_provider.dart';
+import '../datasources/remote/web_search/deepseek_api_search_provider.dart';
 import '../datasources/remote/web_search/deepseek_search_provider.dart';
 import '../datasources/remote/web_search/duckduckgo_search_provider.dart';
 import '../datasources/remote/web_search/web_http_client.dart';
 import '../datasources/remote/web_search/web_search_provider.dart';
+import '../models/provider_gateway.dart';
 import '../models/web_search_result.dart';
 import '../models/web_search_settings.dart';
 import 'web_result_budget.dart';
@@ -284,6 +288,92 @@ class WebSearchRepository {
     );
   }
 
+  /// 使用当前对话供应商自身的直连原生搜索端点（如 DeepSeek `/v1/tools/search` 或 Codex `alpha/search`）。
+  ///
+  /// 复用查询去重、轮询合并、取消传递、超时和输出预算，不读取 `设置 → 网页搜索` 密钥。
+  Future<WebSearchResult> searchWithDirectProvider({
+    required WebSearchSettings snapshot,
+    required ResolvedNativeSearch nativeSearch,
+    required String providerBaseUrl,
+    required String modelId,
+    required ProviderRuntimeCredentials credentials,
+    required List<String> queries,
+    int? maxResults,
+    Future<void>? cancellation,
+  }) async {
+    final accepted = validateQueries(queries, snapshot.maxQueries);
+    final effectiveMax = (maxResults ?? snapshot.maxResults).clamp(1, 20);
+    final isCodex =
+        nativeSearch.strategy == NativeSearchStrategy.codexStandaloneSearch;
+    final endpointBase = isCodex
+        ? providerBaseUrl.trim().replaceFirst(RegExp(r'/+$'), '')
+        : deriveDeepseekSearchApiBaseUrl(providerBaseUrl);
+    final tempProfile = WebSearchProfile(
+      id: 'provider-native',
+      name: nativeSearch.strategy.shortLabel,
+      kind: isCodex
+          ? WebSearchProviderKind.codexSearch
+          : WebSearchProviderKind.deepseekApi,
+      baseUrl: endpointBase,
+      model: modelId,
+    );
+    final scope = _request(
+      Duration(seconds: snapshot.searchTimeoutSeconds),
+      cancellation,
+    );
+    Dio? scopedDio;
+    try {
+      final httpClient =
+          credentials.proxy.isCustomProxy ||
+              credentials.proxy.mode == ProxyMode.direct
+          ? WebHttpClient(
+              scopedDio = createAppDio(
+                baseUrl: endpointBase,
+                proxy: credentials.proxy,
+              ),
+            )
+          : _http;
+      final WebSearchProvider provider = isCodex
+          ? CodexSearchProvider(
+              httpClient,
+              extraHeaders: credentials.customHeaders,
+              accessMode: nativeSearch.accessMode,
+              contextSize: nativeSearch.contextSize,
+            )
+          : DeepseekApiSearchProvider(
+              httpClient,
+              extraHeaders: credentials.customHeaders,
+            );
+      Object? firstFailure;
+      final pages = List<WebSearchPage?>.filled(accepted.length, null);
+      await Future.wait(
+        accepted.indexed.map((entry) async {
+          try {
+            pages[entry.$1] = await provider.search(
+              query: entry.$2,
+              maxResults: effectiveMax,
+              profile: tempProfile,
+              apiKey: credentials.apiKey,
+              scope: scope,
+            );
+          } on Object catch (error) {
+            firstFailure ??= error;
+            scope.abort(const WebFailure('batchCancelled', '搜索批次已停止'));
+          }
+        }),
+      );
+      if (firstFailure != null) {
+        if (firstFailure is Failure) throw firstFailure!;
+        throw const WebFailure('invalidResponse', '搜索服务返回的结果无法解析');
+      }
+      scope.check();
+      return _merge(accepted, pages.cast<WebSearchPage>(), effectiveMax);
+    } finally {
+      scopedDio?.close(force: true);
+      _closeRequest(scope);
+    }
+  }
+
   /// 手动检查只使用用户提供的草稿；密钥仅驻留本次请求，不写普通设置。
   Future<WebSearchResult> checkProfile(
     WebSearchProfile profile, {
@@ -396,10 +486,14 @@ class WebSearchRepository {
     }
   }
 
+  late final _deepseekApiProvider = DeepseekApiSearchProvider(_http);
+
   WebSearchProvider _provider(WebSearchProviderKind kind) => switch (kind) {
     WebSearchProviderKind.duckDuckGo => DuckduckgoSearchProvider(_http),
     WebSearchProviderKind.bing => BingSearchProvider(_http),
+    WebSearchProviderKind.deepseekApi => _deepseekApiProvider,
     WebSearchProviderKind.deepseek => DeepseekSearchProvider(_http),
+    WebSearchProviderKind.codexSearch => CodexSearchProvider(_http),
     WebSearchProviderKind.exa => ExaSearchProvider(_http),
     WebSearchProviderKind.brave => BraveSearchProvider(_http),
     WebSearchProviderKind.tavily => TavilySearchProvider(_http),

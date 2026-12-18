@@ -154,6 +154,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _clearVisibleConversationNotification();
+  }
+
+  void _clearVisibleConversationNotification() {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    if (!ref.read(executionControllerProvider).foreground) return;
+    final conversationId = ref.read(activeConversationProvider).conversationId;
+    if (conversationId == null || conversationId.isEmpty) return;
+    ref
+        .read(executionControllerProvider.notifier)
+        .clearConversationNotification(conversationId);
+  }
+
   void _syncSelectionState() {
     final hasSelection = _selectionController.hasSelection;
     if (_hasSelection.value != hasSelection) {
@@ -494,6 +510,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       }
       _showMemoryMutationToast(next.event);
     });
+    ref.listen<bool>(executionControllerProvider.select((s) => s.foreground), (
+      previous,
+      foreground,
+    ) {
+      if (foreground && previous != true) {
+        _clearVisibleConversationNotification();
+      }
+    });
     ref.listen<String?>(
       activeConversationProvider.select((s) => s.conversationId),
       (previous, next) {
@@ -501,6 +525,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           _drawerPushBack.invalidateSnapshots();
           if (next == null && _workbenchOpen.value) {
             _workbenchDrawer.close();
+          }
+          if (next != null) {
+            _clearVisibleConversationNotification();
           }
         }
         final target = _editingTarget.value;

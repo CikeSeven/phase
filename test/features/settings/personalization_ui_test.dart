@@ -30,7 +30,6 @@ import 'package:phase/data/repositories/personalization_repository.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/context/awareness/context_awareness_models.dart';
-import 'package:phase/features/chat/context/awareness/context_orchestrator.dart';
 import 'package:phase/features/chat/context/chat_context_coordinator.dart';
 import 'package:phase/features/chat/context/context_budget_governance.dart';
 import 'package:phase/features/chat/context/context_debug_sheet.dart';

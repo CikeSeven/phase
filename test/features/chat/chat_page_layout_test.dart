@@ -28,6 +28,7 @@ import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/context_summary.dart';
+import 'package:phase/data/models/generation_speed.dart';
 import 'package:phase/data/models/model_request_record.dart';
 import 'package:phase/data/models/token_usage.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
@@ -118,6 +119,7 @@ class _MemoryRequests implements ModelRequestRepository {
     required TokenUsage? usage,
     required int revision,
     bool usageComplete = false,
+    ModelRequestTiming? timing,
     String? responseModelId,
     String? errorCode,
     Future<void> Function()? persistResult,

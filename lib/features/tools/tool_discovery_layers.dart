@@ -63,6 +63,7 @@ abstract final class ToolDiscoveryLayers {
   /// Chat 模式常驻高频核心（T1）。
   static const Set<String> t1ChatCore = {
     'web_search',
+    r'$web_search',
     'web_fetch',
     'read_history',
     'read_memory',
@@ -254,7 +255,10 @@ abstract final class ToolDiscoveryLayers {
     'shizuku_display' ||
     'android_shell' ||
     'wait_for_user' => 'device',
-    'http_request' || 'web_search' || 'web_fetch' => 'network',
+    'http_request' ||
+    'web_search' ||
+    r'$web_search' ||
+    'web_fetch' => 'network',
     'generate_image' || 'generate_video' => 'media',
     'read_memory' ||
     'write_memory' ||

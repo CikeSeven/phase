@@ -14,13 +14,17 @@ import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
 import 'package:phase/features/chat/chat_transcript.dart';
 import 'package:phase/features/chat/choreography_primitives.dart';
+import 'package:phase/features/chat/message_bubble.dart';
 import 'package:phase/features/chat/qiaoyue_thread_rail.dart';
+import 'package:phase/features/chat/thinking_panel.dart';
 import 'package:phase/features/chat/turn_bead_flight.dart';
 import 'package:phase/features/chat/turn_choreography.dart';
 import 'package:phase/features/chat/turn_section_widgets.dart';
+import 'package:phase/features/chat/turn_stitch_row.dart';
 import 'package:phase/features/execution/application_names.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_screenshot_preview.dart';
+import 'package:phase/features/web_search/native_web_search_card.dart';
 
 class _MemoryToolCalls implements ToolCallRepository {
   _MemoryToolCalls(this._records);
@@ -977,6 +981,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已收起 3 条'), findsOneWidget);
       expect(find.byKey(const ValueKey('tool-card-tc-3')), findsOneWidget);
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
+      await tester.pumpAndSettle();
       expect(find.byTooltip('回到底部'), findsOneWidget);
 
       // 2) 用户自由往上滑看历史：新消息继续涌入时，绝不被往下拉！
@@ -995,7 +1001,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(pos().pixels, closeTo(userScrollOffset, 1.5));
 
-      // 3) 点按「回到底部」：自动解除全部钉住，已暂停的消息立刻收进针脚行并贴底！
+      // 3) 停稳后点按「回到底部」：自动解除全部钉住，已暂停的消息立刻收进针脚行并贴底！
+      await tester.pump(ChatTranscript.returnButtonRevealDelay);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('回到底部'));
       await tester.pumpAndSettle();
       expect(find.text('已收起 8 条'), findsOneWidget);
@@ -2453,6 +2461,388 @@ void main() {
               .length;
       expect(historyCount, 8);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('原生搜索与思考混合的长回复重进会话仍走回合编排针脚行，不退化为平铺分片', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final longAnswer = '新模型有三个时间点：\n\n${'这是完整的中文分析结论段落，用于触发长文本阈值。' * 60}';
+      final userMsg = ChatMessage(
+        id: 'u-ns-long',
+        conversationId: 'c-ns-long',
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '搜搜最近动态')],
+        createdAt: baseTime,
+      );
+      final assistantMsg = ChatMessage(
+        id: 'a-ns-long',
+        conversationId: 'c-ns-long',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        modelLabel: 'gpt-6.2-astra',
+        thinkingDurationMs: 25000,
+        parts: [
+          const ReasoningPart(
+            publicText: '**梳理检索方向**\n先搜索近期发布记录与官网新闻。',
+            durationMs: 1200,
+          ),
+          const ProviderPart(
+            partId: 'provider_0',
+            protocol: 'openai_responses',
+            modelId: 'gpt-6.2-astra',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'completed',
+              'action': 'search',
+              'queries': ['latest release news'],
+            },
+          ),
+          const ProviderPart(
+            partId: 'provider_1',
+            protocol: 'openai_responses',
+            modelId: 'gpt-6.2-astra',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'completed',
+              'action': 'open_page',
+              'url': 'https://example.com/news',
+              'sources': [
+                {'url': 'https://example.com/news', 'title': 'Release News'},
+              ],
+            },
+          ),
+          const ReasoningPart(
+            publicText: '**汇总时间线**\n交叉核对三处公告内容后整理回答。',
+            durationMs: 22400,
+          ),
+          TextPart(text: longAnswer),
+        ],
+        createdAt: baseTime,
+      );
+
+      for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey(theme.brightness),
+            theme: theme,
+            home: Scaffold(
+              body: ChatTranscript(
+                conversationId: 'c-ns-long-${theme.brightness.name}',
+                messages: [userMsg, assistantMsg],
+                isGenerating: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 必须走 MessageBubble + TurnStitchRow，绝不落入纯思考平铺分片。
+        expect(find.byType(MessageActivitySlice), findsNothing);
+        expect(find.byType(ThinkingPanel), findsNothing);
+        expect(find.byType(TurnStitchRow), findsOneWidget);
+        expect(find.text('搜索 1 次 · 抓取 1 个网页'), findsOneWidget);
+        expect(find.textContaining('新模型有三个时间点'), findsOneWidget);
+
+        // 展开顶部针脚行可看到全部思考行与原生搜索卡片，并可再次收起。
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProcessThinkingRow), findsNWidgets(2));
+        expect(find.byType(NativeWebSearchCard), findsNWidgets(2));
+        expect(find.text('收起过程'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('收起过程'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('收起过程'));
+        await tester.pumpAndSettle();
+        expect(find.byType(NativeWebSearchCard), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('无思考的原生搜索流式全过程保持巧月三态动效、钉住交互与正文不丢卡', (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      ProviderPart makeSearch(
+        int idx, {
+        String status = 'completed',
+        String action = 'search',
+      }) => ProviderPart(
+        partId: 'provider_$idx',
+        protocol: 'openai_responses',
+        modelId: 'gpt-6.2-astra',
+        data: {
+          'kind': 'native_web_search',
+          'status': status,
+          'action': action,
+          if (action == 'search') 'queries': ['query $idx'],
+          if (action == 'open_page') 'url': 'https://example.com/p$idx',
+          if (status == 'completed')
+            'sources': [
+              {'url': 'https://example.com/s$idx', 'title': 'Source $idx'},
+            ],
+        },
+      );
+
+      final userMsg = ChatMessage(
+        id: 'u-ns-live',
+        conversationId: 'c-ns-live',
+        role: ChatRole.user,
+        status: MessageStatus.completed,
+        parts: const [TextPart(text: '查一下资料')],
+        createdAt: baseTime,
+      );
+      final messagesNotifier = ValueNotifier<List<ChatMessage>>([
+        userMsg,
+        ChatMessage(
+          id: 'a-ns-live',
+          conversationId: 'c-ns-live',
+          role: ChatRole.assistant,
+          status: MessageStatus.streaming,
+          modelLabel: 'gpt-6.2-astra',
+          parts: [makeSearch(0, status: 'searching')],
+          createdAt: baseTime,
+        ),
+      ]);
+      final generatingNotifier = ValueNotifier<bool>(true);
+      addTearDown(messagesNotifier.dispose);
+      addTearDown(generatingNotifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ValueListenableBuilder<List<ChatMessage>>(
+              valueListenable: messagesNotifier,
+              builder: (_, msgs, _) => ValueListenableBuilder<bool>(
+                valueListenable: generatingNotifier,
+                builder: (_, generating, _) => ChatTranscript(
+                  conversationId: 'c-ns-live',
+                  messages: msgs,
+                  isGenerating: generating,
+                  windowSize: 3,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // 1) 运行中抬升为 CARD_ON 卡片并展示微光状态。
+      final liveCard = tester.widget<NativeWebSearchCard>(
+        find.byType(NativeWebSearchCard),
+      );
+      expect(liveCard.isActive, isTrue);
+      expect(liveCard.displayMode, ToolCardDisplayMode.windowPreview);
+      expect(find.text('搜索中…'), findsOneWidget);
+
+      // 2) 搜索完成转入窗口平铺预览（CARD_FLAT），点按标题可钉住展开（windowPinned）。
+      messagesNotifier.value = [
+        userMsg,
+        ChatMessage(
+          id: 'a-ns-live',
+          conversationId: 'c-ns-live',
+          role: ChatRole.assistant,
+          status: MessageStatus.streaming,
+          modelLabel: 'gpt-6.2-astra',
+          parts: [makeSearch(0), makeSearch(1)],
+          createdAt: baseTime,
+        ),
+      ];
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Source 0'), findsOneWidget);
+
+      await tester.tap(find.text('query 0').first);
+      await tester.pump(const Duration(milliseconds: 200));
+      final pinnedCard = tester
+          .widgetList<NativeWebSearchCard>(find.byType(NativeWebSearchCard))
+          .first;
+      expect(pinnedCard.displayMode, ToolCardDisplayMode.windowPinned);
+
+      // 再次点按取消钉住。
+      await tester.tap(find.text('query 0').first);
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // 3) 超过窗口容量 W=3 并开始流出正文（无思考块）：不得切入纯文本分片吞掉搜索卡。
+      messagesNotifier.value = [
+        userMsg,
+        ChatMessage(
+          id: 'a-ns-live',
+          conversationId: 'c-ns-live',
+          role: ChatRole.assistant,
+          status: MessageStatus.streaming,
+          modelLabel: 'gpt-6.2-astra',
+          parts: [
+            makeSearch(0),
+            makeSearch(1),
+            makeSearch(2),
+            makeSearch(3),
+            const TextPart(text: '这是流式写出的回答正文。'),
+          ],
+          createdAt: baseTime,
+        ),
+      ];
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(find.byType(MessageBubble), findsAtLeastNWidgets(2));
+      expect(find.byType(TurnStitchRow), findsOneWidget);
+      expect(find.text('已收起 1 条'), findsOneWidget);
+      expect(find.textContaining('这是流式写出的回答正文'), findsOneWidget);
+
+      // 4) 回合结束：所有原生搜索步骤收进顶部针脚行，正文清晰保留。
+      generatingNotifier.value = false;
+      messagesNotifier.value = [
+        userMsg,
+        ChatMessage(
+          id: 'a-ns-live',
+          conversationId: 'c-ns-live',
+          role: ChatRole.assistant,
+          status: MessageStatus.completed,
+          modelLabel: 'gpt-6.2-astra',
+          parts: [
+            makeSearch(0),
+            makeSearch(1),
+            makeSearch(2),
+            makeSearch(3),
+            const TextPart(text: '这是最终整理好的回答正文。'),
+          ],
+          createdAt: baseTime,
+        ),
+      ];
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(find.byType(TurnStitchRow), findsOneWidget);
+      expect(find.text('搜索 4 次'), findsOneWidget);
+      expect(find.byType(NativeWebSearchCard), findsNothing);
+      expect(find.textContaining('这是最终整理好的回答正文'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('原生搜索编排边界：尾部引用块归位、非流式遗留 searching 收口、重复 partId 去重', () {
+      // 1) Gemini / OpenRouter 风格：正文后追加已完成的引用/grounding 块，正文不得被吞进针脚行。
+      final trailingCitationsMsg = ChatMessage(
+        id: 'm-tail-cite',
+        conversationId: 'c-edge',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: const [
+          TextPart(text: '这是基于联网检索整理出的完整回答。'),
+          ProviderPart(
+            partId: 'provider_0',
+            protocol: 'google_generative_ai',
+            modelId: 'gemini-2.5-pro',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'completed',
+              'action': 'search',
+              'queries': ['gemini grounding'],
+              'sources': [
+                {'url': 'https://ai.google.dev', 'title': 'Google AI'},
+              ],
+            },
+          ),
+        ],
+        createdAt: baseTime,
+      );
+      final compiledTail = compileTurnChoreography(
+        message: trailingCitationsMsg,
+        isRunning: false,
+        isError: false,
+        showEndActions: true,
+      );
+      expect(compiledTail.hasProcess, isTrue);
+      expect(compiledTail.finalAnswer, '这是基于联网检索整理出的完整回答。');
+      expect(compiledTail.steps, hasLength(1));
+      expect(compiledTail.steps.single, isA<NativeWebSearchChoreographyRow>());
+      expect(compiledTail.isTurnSettled, isTrue);
+      expect(compiledTail.foldCount, 1);
+
+      // 2) 非流式终态下若遗留 status=searching 快照，不应卡死 isTurnSettled 导致永不折叠。
+      final staleSearchingMsg = ChatMessage(
+        id: 'm-stale-ns',
+        conversationId: 'c-edge',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: const [
+          ProviderPart(
+            partId: 'provider_0',
+            protocol: 'openai_responses',
+            modelId: 'gpt-6.2-astra',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'searching',
+              'action': 'search',
+              'queries': ['stale search'],
+            },
+          ),
+          TextPart(text: '回答已落库。'),
+        ],
+        createdAt: baseTime,
+      );
+      final compiledStale = compileTurnChoreography(
+        message: staleSearchingMsg,
+        isRunning: false,
+        isError: false,
+        showEndActions: true,
+      );
+      expect(compiledStale.isTurnSettled, isTrue);
+      expect(compiledStale.steps.single.isActive, isFalse);
+      expect(compiledStale.foldCount, 1);
+
+      // 3) 合并多子轮后出现相同 partId 的原生搜索块，stableId 必须唯一避免重复 Key。
+      final duplicatePartIdMsg = ChatMessage(
+        id: 'm-dup-ns',
+        conversationId: 'c-edge',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        parts: const [
+          ProviderPart(
+            partId: 'provider_0',
+            protocol: 'openai_responses',
+            modelId: 'gpt-6.2-astra',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'completed',
+              'action': 'search',
+              'queries': ['first'],
+            },
+          ),
+          ProviderPart(
+            partId: 'provider_0',
+            protocol: 'openai_responses',
+            modelId: 'gpt-6.2-astra',
+            data: {
+              'kind': 'native_web_search',
+              'status': 'completed',
+              'action': 'open_page',
+              'url': 'https://example.com',
+            },
+          ),
+          TextPart(text: '完成。'),
+        ],
+        createdAt: baseTime,
+      );
+      final compiledDup = compileTurnChoreography(
+        message: duplicatePartIdMsg,
+        isRunning: false,
+        isError: false,
+        showEndActions: true,
+      );
+      expect(compiledDup.steps, hasLength(2));
+      expect(
+        compiledDup.steps[0].stableId,
+        isNot(compiledDup.steps[1].stableId),
+      );
+      expect(compiledDup.summaryText, '搜索 1 次 · 抓取 1 个网页');
     });
   });
 }

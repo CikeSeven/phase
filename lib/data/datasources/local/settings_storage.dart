@@ -335,6 +335,24 @@ class SettingsStorage {
     }
   }
 
+  static const _generationSpeedDisplayKey = 'generation_speed_display_v1';
+
+  /// 输入框模型生成速度（tok/s）展示开关；默认开启。
+  bool readGenerationSpeedDisplayEnabled() =>
+      _prefs.getBool(_generationSpeedDisplayKey) ?? true;
+
+  Future<void> writeGenerationSpeedDisplayEnabled(bool enabled) async {
+    try {
+      if (!await _prefs.setBool(_generationSpeedDisplayKey, enabled)) {
+        throw const StorageFailure('生成速度显示设置保存失败');
+      }
+    } on Failure {
+      rethrow;
+    } on Object {
+      throw const StorageFailure('生成速度显示设置保存失败');
+    }
+  }
+
   static const _settingsPredictiveBackKey = 'settings_predictive_back_v1';
 
   /// 设置与助手页预测性返回预览开关；默认关闭（松手后水平退出）。

@@ -3,10 +3,13 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::error::map_protocol_error;
+use crate::proto::native_search::NativeSearchBlockState;
 use crate::proto::part_assembler::PartAssembler;
 use crate::proto::{ApiProtocol, ProtoEvent, ProtocolStreamDecoder};
 use crate::think_tag::ThinkTagSplitter;
 use crate::usage::UsageDecoder;
+
+const SEARCH_KEY: u64 = u64::MAX - 1;
 
 /// OpenAI Chat Completions SSE stream decoder with exact parity to
 /// `lib/providers/openai_completions/sse_decoder.dart`.
@@ -15,6 +18,7 @@ pub struct OpenAiCompletionsDecoder {
     think: ThinkTagSplitter,
     usage_decoder: UsageDecoder,
     details: BTreeMap<i64, Map<String, Value>>,
+    search: Option<NativeSearchBlockState>,
     terminated: bool,
     finished: bool,
     normal_finish: Option<bool>,
@@ -33,6 +37,7 @@ impl OpenAiCompletionsDecoder {
             think: ThinkTagSplitter::new(),
             usage_decoder: UsageDecoder::new(ApiProtocol::OpenaiCompletions),
             details: BTreeMap::new(),
+            search: None,
             terminated: false,
             finished: false,
             normal_finish: None,
@@ -61,9 +66,15 @@ impl OpenAiCompletionsDecoder {
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
             self.normal_finish = Some(matches!(reason, "stop" | "tool_calls" | "function_call"));
         }
+        if let Some(message) = choice.get("message").and_then(Value::as_object) {
+            self.parse_annotations(message.get("annotations"));
+            self.parse_search_info(message.get("search_info"));
+        }
         let Some(delta) = choice.get("delta").and_then(Value::as_object) else {
             return;
         };
+        self.parse_annotations(delta.get("annotations"));
+        self.parse_search_info(delta.get("search_info"));
 
         if let Some((text, provider_data)) = self.parse_reasoning(delta) {
             self.parts.reasoning(0, &text, provider_data, out);
@@ -191,6 +202,172 @@ impl OpenAiCompletionsDecoder {
             }
         }
     }
+
+    fn ensure_search(&mut self) -> &mut NativeSearchBlockState {
+        self.search
+            .get_or_insert_with(|| NativeSearchBlockState::new(None, "completed"))
+    }
+
+    fn parse_top_level_search(&mut self, obj: &Map<String, Value>) {
+        self.parse_search_info(obj.get("search_info"));
+        self.parse_zhipu_web_search(obj.get("web_search"));
+        self.parse_search_results(obj.get("search_results"));
+        self.parse_citations(obj.get("citations"));
+    }
+
+    fn parse_annotations(&mut self, value: Option<&Value>) {
+        let Some(items) = value.and_then(Value::as_array) else {
+            return;
+        };
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            if obj.get("type").and_then(Value::as_str) != Some("url_citation") {
+                continue;
+            }
+            let src = obj
+                .get("url_citation")
+                .and_then(Value::as_object)
+                .unwrap_or(obj);
+            let Some(url) = src.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            if url.trim().is_empty() {
+                continue;
+            }
+            let title = src.get("title").and_then(Value::as_str);
+            let snippet = src
+                .get("content")
+                .and_then(Value::as_str)
+                .or_else(|| src.get("snippet").and_then(Value::as_str));
+            self.ensure_search()
+                .add_source(Some(url), title, snippet, None);
+        }
+    }
+
+    fn parse_search_info(&mut self, value: Option<&Value>) {
+        let Some(results) = value
+            .and_then(Value::as_object)
+            .and_then(|o| o.get("search_results"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+        for item in results {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let Some(url) = obj.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            if url.trim().is_empty() {
+                continue;
+            }
+            let title = obj.get("title").and_then(Value::as_str);
+            let snippet = obj
+                .get("snippet")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("site_name").and_then(Value::as_str));
+            self.ensure_search()
+                .add_source(Some(url), title, snippet, None);
+        }
+    }
+
+    fn parse_zhipu_web_search(&mut self, value: Option<&Value>) {
+        let Some(items) = value.and_then(Value::as_array) else {
+            return;
+        };
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let url = obj
+                .get("link")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("url").and_then(Value::as_str));
+            let Some(url) = url else {
+                continue;
+            };
+            if url.trim().is_empty() {
+                continue;
+            }
+            let title = obj.get("title").and_then(Value::as_str);
+            let snippet = obj
+                .get("content")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("snippet").and_then(Value::as_str));
+            let published_at = obj.get("publish_date").and_then(Value::as_str);
+            self.ensure_search()
+                .add_source(Some(url), title, snippet, published_at);
+        }
+    }
+
+    fn parse_search_results(&mut self, value: Option<&Value>) {
+        let Some(items) = value.and_then(Value::as_array) else {
+            return;
+        };
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let Some(url) = obj.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            if url.trim().is_empty() {
+                continue;
+            }
+            let title = obj.get("title").and_then(Value::as_str);
+            let snippet = obj.get("snippet").and_then(Value::as_str);
+            let published_at = obj
+                .get("date")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("last_updated").and_then(Value::as_str));
+            self.ensure_search()
+                .add_source(Some(url), title, snippet, published_at);
+        }
+    }
+
+    fn parse_citations(&mut self, value: Option<&Value>) {
+        let Some(items) = value.and_then(Value::as_array) else {
+            return;
+        };
+        for item in items {
+            if let Some(url) = item.as_str() {
+                if !url.trim().is_empty() {
+                    self.ensure_search().add_source(Some(url), None, None, None);
+                }
+            } else if let Some(obj) = item.as_object() {
+                let url = obj
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .or_else(|| obj.get("link").and_then(Value::as_str));
+                let Some(url) = url else {
+                    continue;
+                };
+                if url.trim().is_empty() {
+                    continue;
+                }
+                let title = obj.get("title").and_then(Value::as_str);
+                let snippet = obj.get("snippet").and_then(Value::as_str);
+                self.ensure_search()
+                    .add_source(Some(url), title, snippet, None);
+            }
+        }
+    }
+
+    fn emit_search_if_dirty(&mut self, out: &mut Vec<ProtoEvent>) {
+        let snapshot = match self.search.as_mut() {
+            Some(state) if state.has_content() && state.should_emit() => {
+                Some(state.take_snapshot())
+            }
+            _ => None,
+        };
+        if let Some(data) = snapshot {
+            self.parts
+                .provider(SEARCH_KEY, "openai_completions", data, true, out);
+        }
+    }
 }
 
 impl ProtocolStreamDecoder for OpenAiCompletionsDecoder {
@@ -232,6 +409,7 @@ impl ProtocolStreamDecoder for OpenAiCompletionsDecoder {
         if let Some(usage) = self.usage_decoder.add(obj.get("usage")) {
             out.push(ProtoEvent::Usage(usage));
         }
+        self.parse_top_level_search(obj);
         if let Some(first_choice) = obj
             .get("choices")
             .and_then(Value::as_array)
@@ -240,6 +418,7 @@ impl ProtocolStreamDecoder for OpenAiCompletionsDecoder {
         {
             self.parse_choice(first_choice, &mut out);
         }
+        self.emit_search_if_dirty(&mut out);
         out
     }
 

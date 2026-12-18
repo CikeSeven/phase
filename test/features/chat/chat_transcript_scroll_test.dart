@@ -284,10 +284,7 @@ void main() {
       const Offset(0, 700),
     );
     await tester.pumpAndSettle();
-    await tester.drag(
-      find.byKey(const ValueKey('transcript-long')),
-      const Offset(0, -80),
-    );
+    await tester.pump(ChatTranscript.returnButtonRevealDelay);
     await tester.pumpAndSettle();
     expect(find.byTooltip('回到底部'), findsOneWidget);
 

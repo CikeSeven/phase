@@ -1,3 +1,4 @@
+import 'generation_speed.dart';
 import 'token_usage.dart';
 
 enum ModelRequestPurpose {
@@ -39,6 +40,7 @@ class ModelRequestRecord {
     this.usage,
     this.usageRevision = 0,
     this.usageComplete = false,
+    this.timing,
     this.contextSnapshot = const {},
     this.originRequestId,
     this.isInherited = false,
@@ -63,6 +65,7 @@ class ModelRequestRecord {
   final TokenUsage? usage;
   final int usageRevision;
   final bool usageComplete;
+  final ModelRequestTiming? timing;
 
   /// 只保存估算、指纹与覆盖 ID；不复制正文或连接凭据。
   final Map<String, dynamic> contextSnapshot;

@@ -118,7 +118,7 @@ String buildEmbeddingModelKey({
     'profileId': profileId.trim(),
     'endpoint': endpointFingerprint.trim(),
     'modelId': modelId.trim(),
-    if (outputDimension != null) 'dim': outputDimension,
+    'dim': ?outputDimension,
     'encoding': encodingProfile.trim(),
   });
   final digest = sha256

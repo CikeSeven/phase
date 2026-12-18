@@ -109,7 +109,8 @@ class ChatMessage {
       ToolCallPart() || ToolResultPart() || IncompleteToolCallPart() => true,
       GeneratedUiPart() || WritingBlockPart() => true,
       UiEventPart() => part.kind != UiEventKind.stateSnapshot,
-      ProviderPart() || RuntimeContextPart() => false,
+      ProviderPart() => part.isNativeWebSearch,
+      RuntimeContextPart() => false,
     },
   );
 

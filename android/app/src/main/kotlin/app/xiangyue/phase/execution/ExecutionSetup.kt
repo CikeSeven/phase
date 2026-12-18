@@ -37,8 +37,12 @@ import java.io.File
 import java.util.UUID
 
 /** User-driven setup only. Picker cancellation does not change the saved selection. */
-class ExecutionSetup(private val context: Context,
-    private val applications: ApplicationCatalog) : ExecutionSetupApi {
+class ExecutionSetup(
+    private val context: Context,
+    private val applications: ApplicationCatalog,
+    private val notifications: MessageNotificationCenter,
+    private val onCapabilitiesChanged: () -> Unit,
+) : ExecutionSetupApi {
     private var activity = WeakReference<MainActivity>(null)
     private var pending: CompletableDeferred<Uri?>? = null
     private var pendingMultiple: CompletableDeferred<List<Uri>>? = null
@@ -123,6 +127,11 @@ class ExecutionSetup(private val context: Context,
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
+        if (requestCode == MessageNotificationCenter.REQUEST_NOTIFICATION_PERMISSION ||
+            requestCode == MessageNotificationCenter.REQUEST_STARTUP_PERMISSIONS ||
+            permissions.contains(Manifest.permission.POST_NOTIFICATIONS)) {
+            onCapabilitiesChanged()
+        }
         if (requestCode != pendingStoragePermissionCode) return
         val pendingPerm = pendingStoragePermission ?: return
         if (pendingPerm.isCompleted) return
@@ -677,6 +686,16 @@ class ExecutionSetup(private val context: Context,
                     throw FlutterError("unavailable", "无法打开悬浮窗权限设置", null)
                 }
             }
+            return
+        }
+        if (screen == PermissionScreen.NOTIFICATIONS &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            notifications.canRequestInSettings(host)) {
+            notifications.markPostNotificationsRequested()
+            host.requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                MessageNotificationCenter.REQUEST_NOTIFICATION_PERMISSION,
+            )
             return
         }
         val intent = if (screen == PermissionScreen.ACCESSIBILITY) Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)

@@ -12,6 +12,7 @@ import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_chunk.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/generation_speed.dart';
 import '../../../data/models/message_part.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/provider_gateway.dart';
@@ -52,6 +53,7 @@ import '../streaming_tool_argument_scanner.dart';
 import '../streaming_tool_call.dart';
 import 'chat_run_update.dart';
 import 'chat_tool_runtime.dart';
+import 'generation_speed_tracker.dart';
 
 class ModelTurnResult {
   const ModelTurnResult(this.turn, this.failure, this.tailId);
@@ -112,6 +114,7 @@ class ModelTurnRunnerFactory {
     required ExecutionController execution,
     bool Function()? hasPendingSteering,
     RunDynamicContextSession? dynamicSession,
+    void Function(String safeErrorText)? onRetryFailure,
   }) => ModelTurnRunner(
     run: run,
     selection: selection,
@@ -121,6 +124,7 @@ class ModelTurnRunnerFactory {
     execution: execution,
     hasPendingSteering: hasPendingSteering,
     dynamicSession: dynamicSession,
+    onRetryFailure: onRetryFailure,
     conversations: conversations,
     runs: runs,
     requests: requests,
@@ -145,6 +149,7 @@ class ModelTurnRunner {
     required this._execution,
     this._hasPendingSteering,
     this._dynamicSession,
+    this._onRetryFailure,
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
@@ -176,6 +181,7 @@ class ModelTurnRunner {
   final ExecutionController _execution;
   final bool Function()? _hasPendingSteering;
   final RunDynamicContextSession? _dynamicSession;
+  final void Function(String safeErrorText)? _onRetryFailure;
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
@@ -209,11 +215,21 @@ class ModelTurnRunner {
   static const _flushInterval = Duration(milliseconds: 500);
   static const _publishInterval = Duration(milliseconds: 16);
   static const _activityPushInterval = Duration(milliseconds: 120);
+  static const _speedTickInterval = Duration(milliseconds: 250);
   static const _silentFastRetryDelay = Duration(milliseconds: 500);
   StreamSubscription<ChatChunk>? _subscription;
   Completer<void>? _doneCompleter;
   Timer? _flushTimer;
   Timer? _publishTimer;
+  Timer? _speedTickTimer;
+  GenerationSpeedTracker? _speedTracker;
+  ModelRequestTiming? _turnTiming;
+  bool _emittedLiveSpeedForAttempt = false;
+  bool _settledAttemptSpeed = false;
+  GenerationSpeedSnapshot? _lastSettledSpeed;
+  int _runTimedRequests = 0;
+  int _runTotalOutputTokens = 0;
+  int _runTotalDurationMs = 0;
   DateTime? _lastActivityPushAt;
   TaskPanelPhase? _lastActivityPhase;
   String? _streamingMessageId;
@@ -242,6 +258,7 @@ class ModelTurnRunner {
   int? _turnThinkingDurationMs;
   String? _turnTailId;
   RunFinishReason? _turnFailure;
+  String? _lastSafeErrorText;
   bool _responseComplete = false;
   final _cacheDiagnostics = CacheDiagnostics.enabled
       ? CacheDiagnostics()
@@ -255,6 +272,7 @@ class ModelTurnRunner {
       isCancelled || _stoppedManually || _steerInterrupted;
   RunCancellation get _activeCancellation => _turnCancellation ?? _cancellation;
   String? get tailId => _turnTailId;
+  String? get lastSafeErrorText => _lastSafeErrorText;
 
   /// 最近一次上下文测算估算出的剩余可用上下文空间（字节，供工具目录大 Schema 降级判定）。
   int? get lastRemainingContextBudgetBytes {
@@ -275,6 +293,7 @@ class ModelTurnRunner {
     _attachments = attachments;
     _turnFailure = null;
     _turnTailId = null;
+    _lastSafeErrorText = null;
     _steerInterrupted = false;
     final turnCancellation = RunCancellation();
     _turnCancellation = turnCancellation;
@@ -356,6 +375,11 @@ class ModelTurnRunner {
     _acceptingChunks = false;
     _flushTimer?.cancel();
     _publishTimer?.cancel();
+    _stopSpeedTick();
+    _speedTracker = null;
+    _turnTiming = null;
+    _emittedLiveSpeedForAttempt = false;
+    _settledAttemptSpeed = false;
     _streamingMessageId = null;
     await operation.cleanup(
       () async => _subscription?.cancel(),
@@ -461,6 +485,9 @@ class ModelTurnRunner {
     _turnThinkingDurationMs = null;
     _turnParts = const [];
     _turnUsage = null;
+    _turnTiming = null;
+    _emittedLiveSpeedForAttempt = false;
+    _settledAttemptSpeed = false;
     _turnFailure = null;
     _turnTailId = assistantMessage.id;
     _observe(
@@ -588,7 +615,8 @@ class ModelTurnRunner {
             GeneratedUiPart() ||
             WritingBlockPart() ||
             UiEventPart() => true,
-            ProviderPart() || RuntimeContextPart() => false,
+            ProviderPart() => part.isNativeWebSearch,
+            RuntimeContextPart() => false,
           },
         );
         _turnFailure = null;
@@ -705,6 +733,8 @@ class ModelTurnRunner {
                 toolCallId: records[callIndex++].id,
                 providerData: part.providerData,
               )
+            else if (part.isVisibleProvider)
+              part.toFinalProviderPart()
             else if (part.kind != PartKind.provider &&
                 (part.buffer.isNotEmpty || part.providerData != null))
               part.toPart(),
@@ -743,6 +773,16 @@ class ModelTurnRunner {
         toolCalls: toolCalls,
       );
     } finally {
+      _stopSpeedTick();
+      if (_emittedLiveSpeedForAttempt && !_settledAttemptSpeed) {
+        _observe(
+          ChatGenerationSpeedChanged(
+            _run.id,
+            _run.conversationId,
+            _lastSettledSpeed,
+          ),
+        );
+      }
       // 在落库事务提交后再撤掉流式投影，避免流式工具卡片与正式卡片切换时出现空窗闪烁。
       _observe(ChatStreamingFinished(_run.id, _run.conversationId));
       _streamingMessageId = null;
@@ -795,12 +835,14 @@ class ModelTurnRunner {
       usage: _turnUsage,
       revision: _usageRevision,
       usageComplete: _responseComplete && _turnUsage != null,
+      timing: _turnTiming,
       responseModelId: _responseModelId,
       errorCode:
           _streamError?.category.name ??
           (status == ModelRequestStatus.failed ? _turnFailure?.name : null),
       persistResult: persist,
     );
+    _publishSettledSpeed();
     if (_turnUsage != null && _requestId != null) {
       _onRequestUsageRecorded?.call(
         conversationId: _run.conversationId,
@@ -880,6 +922,7 @@ class ModelTurnRunner {
         await _repository.appendMessage(message);
         _turnTailId = message.id;
         _turnFailure = RunFinishReason.contextLimit;
+        _lastSafeErrorText = failure.userMessage;
         return StreamedTurn(
           messageId: message.id,
           parts: message.parts,
@@ -904,6 +947,19 @@ class ModelTurnRunner {
           steered: true,
         );
       }
+      final fallbackNativeSearch = resolveNativeSearch(
+        protocol: selection.profile.protocol,
+        presetId: selection.profile.presetId,
+        baseUrl: selection.profile.baseUrl,
+        config: selection.profile.gatewayConfig.nativeSearch,
+      );
+      final effectiveFallbackNativeSearch =
+          fallbackNativeSearch == null ||
+              fallbackNativeSearch.usesProviderDirectApi ||
+              (fallbackNativeSearch.usesClientPassthroughTool &&
+                  !selection.supportsTools)
+          ? null
+          : fallbackNativeSearch;
       var request = _withDispatchObserver(
         context.preparedRequest ??
             ChatRequest(
@@ -912,6 +968,7 @@ class ModelTurnRunner {
               systemPrompt: systemPrompt,
               messages: context.messages,
               tools: tools,
+              nativeSearch: effectiveFallbackNativeSearch,
               // 模型不支持推理时不下发任何推理字段。
               reasoningEffort: selection.supportsReasoning
                   ? selection.effort
@@ -953,6 +1010,7 @@ class ModelTurnRunner {
           apiKey: credentials.apiKey,
           extraSecrets: credentials.redactionSecrets,
         );
+        _lastSafeErrorText = safeErrorText;
         // 上游报 413 / 容量超限时，若当前保留了多轮视觉截图，先无损降级为仅留最新 1 轮重试；
         // 避免先触发耗时的摘要压缩，或在最近工具组不可摘要时直接失败。
         if (error.category == ProviderErrorCategory.contextLimit &&
@@ -1092,6 +1150,7 @@ class ModelTurnRunner {
         final delay = policy.delayFor(error, retry);
         if (delay == null) return turn;
         retries = retry;
+        _onRetryFailure?.call(safeErrorText);
         {
           _observe(
             ChatRetryChanged(
@@ -1243,6 +1302,14 @@ class ModelTurnRunner {
     StreamSubscription<ChatChunk>? subscription;
     _doneCompleter = done;
     _acceptingChunks = true;
+    _stopSpeedTick();
+    _turnTiming = null;
+    _speedTracker = GenerationSpeedTracker(
+      protocol: provider.protocol,
+      requestId: _requestId,
+      runId: _run.id,
+      initialModelId: _selection.model,
+    )..start();
     try {
       subscription = provider
           .streamChat(request)
@@ -1275,6 +1342,11 @@ class ModelTurnRunner {
       _streamError = mapProviderException(error);
     } finally {
       _acceptingChunks = false;
+      _stopSpeedTick();
+      _turnTiming = _speedTracker?.finish(
+        finalUsage: _turnUsage,
+        responseComplete: _responseComplete,
+      );
       _finishThinking();
       try {
         await subscription?.cancel();
@@ -1337,6 +1409,16 @@ class ModelTurnRunner {
 
   void _onChunk(ChatChunk chunk) {
     if (!_acceptingChunks || isCancelled) return;
+    final speedTracker = _speedTracker;
+    if (speedTracker != null) {
+      speedTracker.onChunk(chunk);
+      if (speedTracker.hasFirstOutput && _speedTickTimer == null) {
+        _speedTickTimer = Timer.periodic(
+          _speedTickInterval,
+          (_) => _emitLiveSpeed(),
+        );
+      }
+    }
     switch (chunk) {
       case PartStart():
         if (chunk.kind == PartKind.toolCall) {
@@ -1387,6 +1469,12 @@ class ModelTurnRunner {
           part.buffer.write(fragment);
           part.scanner?.addFragment(fragment);
         }
+      case ProviderDelta(:final partId, :final protocol, :final data):
+        if (data['kind'] == 'native_web_search') _finishThinking();
+        final part = _livePart(partId, PartKind.provider);
+        part.protocol = protocol;
+        part.providerData = Map<String, dynamic>.of(data);
+        _displayPartsRevision++;
       case PartEnd():
         final part = _liveParts.where((entry) => entry.partId == chunk.partId);
         if (part.isEmpty) break;
@@ -1412,6 +1500,10 @@ class ModelTurnRunner {
             part.first.callId = toolCallId;
             part.first.providerData = providerData ?? part.first.providerData;
             part.first.toolEnded = true;
+          case ProviderPart(:final protocol, :final data):
+            part.first.protocol = protocol;
+            part.first.providerData = Map<String, dynamic>.of(data);
+            _displayPartsRevision++;
           default:
             break;
         }
@@ -1489,6 +1581,74 @@ class ModelTurnRunner {
     return total;
   }
 
+  void _stopSpeedTick() {
+    _speedTickTimer?.cancel();
+    _speedTickTimer = null;
+  }
+
+  void _emitLiveSpeed() {
+    if (!_acceptingChunks || isCancelled) return;
+    final tracker = _speedTracker;
+    if (tracker == null) return;
+    var snapshot = tracker.liveSnapshot();
+    if (snapshot == null) return;
+    if (_runTimedRequests > 0 && snapshot.effectiveDurationMs != null) {
+      final totalOutput = _runTotalOutputTokens + snapshot.outputTokens;
+      final totalDuration = _runTotalDurationMs + snapshot.effectiveDurationMs!;
+      if (totalOutput > 0 && totalDuration > 0) {
+        snapshot = snapshot.copyWith(
+          runRequestCount: _runTimedRequests + 1,
+          runAverageTokensPerSecond: (totalOutput * 1000.0) / totalDuration,
+          runTotalOutputTokens: totalOutput,
+          runTotalDurationMs: totalDuration,
+        );
+      }
+    }
+    _emittedLiveSpeedForAttempt = true;
+    _observe(
+      ChatGenerationSpeedChanged(_run.id, _run.conversationId, snapshot),
+    );
+  }
+
+  void _publishSettledSpeed() {
+    _settledAttemptSpeed = true;
+    final timing = _turnTiming;
+    if (timing != null && timing.tokensPerSecond != null) {
+      _runTimedRequests++;
+      _runTotalOutputTokens += timing.outputTokens;
+      _runTotalDurationMs += timing.effectiveDurationMs;
+      var snapshot = _speedTracker?.settledSnapshotFrom(timing);
+      if (snapshot != null &&
+          _runTimedRequests > 1 &&
+          _runTotalOutputTokens > 0 &&
+          _runTotalDurationMs > 0) {
+        snapshot = snapshot.copyWith(
+          runRequestCount: _runTimedRequests,
+          runAverageTokensPerSecond:
+              (_runTotalOutputTokens * 1000.0) / _runTotalDurationMs,
+          runTotalOutputTokens: _runTotalOutputTokens,
+          runTotalDurationMs: _runTotalDurationMs,
+        );
+      }
+      if (snapshot != null) {
+        _lastSettledSpeed = snapshot;
+        _observe(
+          ChatGenerationSpeedChanged(_run.id, _run.conversationId, snapshot),
+        );
+        return;
+      }
+    }
+    if (_emittedLiveSpeedForAttempt) {
+      _observe(
+        ChatGenerationSpeedChanged(
+          _run.id,
+          _run.conversationId,
+          _lastSettledSpeed,
+        ),
+      );
+    }
+  }
+
   void _scheduleFlush() {
     _publishTimer ??= Timer(_publishInterval, _publishNow);
     _flushTimer ??= Timer(_flushInterval, _flushNow);
@@ -1518,9 +1678,19 @@ class ModelTurnRunner {
     );
     final runId = _run.id;
     if (isCancelled) return;
+    final turnText = _cachedDisplayParts
+        .whereType<TextPart>()
+        .map((part) => part.text)
+        .where((text) => text.isNotEmpty)
+        .join('\n');
+    if (turnText.isNotEmpty) {
+      _execution.updateNotificationPreview(runId, turnText);
+    }
     final visible = _liveParts.where(
       (part) => part.kind == PartKind.toolCall
           ? (part.toolName?.isNotEmpty == true)
+          : part.kind == PartKind.provider
+          ? part.isVisibleProvider
           : part.buffer.isNotEmpty,
     );
     final last = visible.lastOrNull;
@@ -1528,6 +1698,10 @@ class ModelTurnRunner {
       PartKind.reasoning => TaskPanelPhase.thinking,
       PartKind.text => TaskPanelPhase.responding,
       PartKind.toolCall => TaskPanelPhase.preparingTool,
+      PartKind.provider =>
+        last?.providerData?['status'] == 'searching'
+            ? TaskPanelPhase.executingTool
+            : TaskPanelPhase.waitingModel,
       _ => TaskPanelPhase.waitingModel,
     };
     final now = DateTime.now();
@@ -1613,6 +1787,7 @@ class ModelTurnRunner {
           TaskPanelPhase.preparingTool => _preparingToolStatus(
             activeStreamingTool,
           ),
+          TaskPanelPhase.executingTool => '正在原生搜索',
           _ => activity.waitingStatus,
         },
         observingCapture: phase == TaskPanelPhase.preparingTool
@@ -1757,10 +1932,14 @@ class _LivePart {
   String? callId;
   String? toolName;
   String? displayLabel;
+  String? protocol;
   bool isMcp = false;
   bool toolEnded = false;
   DateTime? thinkingStartedAt;
   int? thinkingDurationMs;
+
+  bool get isVisibleProvider =>
+      kind == PartKind.provider && providerData?['kind'] == 'native_web_search';
 
   int? get currentThinkingDurationMs {
     final started = thinkingStartedAt;
@@ -1821,10 +2000,42 @@ class _LivePart {
         startedAt: thinkingStartedAt,
         durationMs: thinkingDurationMs,
       ),
-      // 工具调用以 ToolCallPart（引用记录 id）补进消息，协议块不落库。
-      PartKind.toolCall ||
-      PartKind.provider => TextPart(text: '', partId: partId),
+      // 工具调用以 ToolCallPart（引用记录 id）补进消息。
+      PartKind.toolCall => TextPart(text: '', partId: partId),
+      PartKind.provider => ProviderPart(
+        partId: partId,
+        protocol: protocol ?? '',
+        modelId: '',
+        data: providerData == null
+            ? const {}
+            : Map<String, dynamic>.of(providerData!),
+      ),
     };
+  }
+
+  /// 终态收口时把仍停留在 `searching` 的原生搜索块归一化为 `completed`（中断/取消时为 `failed`）。
+  ProviderPart toFinalProviderPart({
+    IncompleteToolCallReason? incompleteReason,
+  }) {
+    final data = providerData == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.of(providerData!);
+    if (data['status'] == 'searching') {
+      if (incompleteReason != null) {
+        data['status'] = 'failed';
+        data['error'] ??= incompleteReason == IncompleteToolCallReason.cancelled
+            ? '搜索已取消'
+            : '搜索在完成前中断';
+      } else {
+        data['status'] = 'completed';
+      }
+    }
+    return ProviderPart(
+      partId: partId,
+      protocol: protocol ?? '',
+      modelId: '',
+      data: data,
+    );
   }
 }
 
@@ -1832,7 +2043,9 @@ class _LivePart {
 List<MessagePart> _persistablePartsFromLive(List<_LivePart> liveParts) {
   return [
     for (final part in liveParts)
-      if (part.kind != PartKind.toolCall &&
+      if (part.isVisibleProvider)
+        part.toPart()
+      else if (part.kind != PartKind.toolCall &&
           part.kind != PartKind.provider &&
           (part.buffer.isNotEmpty || part.providerData != null))
         part.toPart(),
@@ -1850,6 +2063,8 @@ List<MessagePart> _displayPartsFromLive(List<_LivePart> liveParts) {
           toolCallId: part.recordId!,
           providerData: part.providerData,
         )
+      else if (part.isVisibleProvider)
+        part.toPart()
       else if (part.kind != PartKind.toolCall &&
           part.kind != PartKind.provider &&
           (part.buffer.isNotEmpty || part.providerData != null))
@@ -1867,7 +2082,7 @@ Map<String, StreamingToolCall> _streamingToolCallsFromLive(
     final hasContent = switch (part.kind) {
       PartKind.toolCall => part.toolName?.isNotEmpty == true,
       PartKind.text || PartKind.reasoning => part.buffer.isNotEmpty,
-      PartKind.provider => false,
+      PartKind.provider => part.isVisibleProvider,
     };
     if (hasContent) lastVisibleIndex = i;
   }
@@ -1897,6 +2112,8 @@ List<MessagePart> _incompletePartsFromLive(
       if (snapshot != null) {
         result.add(snapshot.toIncompletePart(reason));
       }
+    } else if (part.isVisibleProvider) {
+      result.add(part.toFinalProviderPart(incompleteReason: reason));
     } else if (part.kind != PartKind.provider &&
         (part.buffer.isNotEmpty || part.providerData != null)) {
       result.add(part.toPart());

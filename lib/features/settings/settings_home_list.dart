@@ -42,6 +42,7 @@ import 'default_permission_mode_controller.dart';
 import 'default_permission_mode_sheet.dart';
 import 'generating_send_mode_controller.dart';
 import 'generating_send_mode_sheet.dart';
+import 'generation_speed_display_controller.dart';
 import 'input_text_animation_controller.dart';
 import 'model_routing_controller.dart';
 import 'predictive_back_controller.dart';
@@ -63,6 +64,7 @@ class SettingsHomeList extends ConsumerStatefulWidget {
 class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     with WidgetsBindingObserver {
   bool _savingInputTextAnimation = false;
+  bool _savingGenerationSpeedDisplay = false;
   bool _savingPredictiveBack = false;
   bool _savingUiPerception = false;
 
@@ -132,6 +134,29 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     }
   }
 
+  Future<void> _toggleGenerationSpeedDisplay(bool next) async {
+    if (_savingGenerationSpeedDisplay) return;
+    setState(() => _savingGenerationSpeedDisplay = true);
+    try {
+      await ref
+          .read(generationSpeedDisplayControllerProvider.notifier)
+          .setEnabled(next);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildAppSnackBar(
+            content: Text(
+              error is Failure ? error.userMessage : '生成速度显示设置保存失败',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _savingGenerationSpeedDisplay = false);
+    }
+  }
+
   Future<void> _togglePredictiveBack(bool next) async {
     if (_savingPredictiveBack) return;
     setState(() => _savingPredictiveBack = true);
@@ -184,6 +209,9 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
     final themeMode = ref.watch(themeModeControllerProvider);
     final inputTextAnimationEnabled = ref.watch(
       inputTextAnimationControllerProvider,
+    );
+    final generationSpeedDisplayEnabled = ref.watch(
+      generationSpeedDisplayControllerProvider,
     );
     final settingsPredictiveBackEnabled = ref.watch(
       settingsPredictiveBackControllerProvider,
@@ -500,7 +528,7 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               iconMotion: QiaoyueMotions.bell,
               iconTrigger: notificationsOk ? true : null,
               title: '任务通知',
-              subtitle: '后台完成或需确认时提醒',
+              subtitle: '后台回复完成或失败时提醒',
               showChevron: false,
               trailing: AppElasticSwitch(
                 value: notificationsOk,
@@ -639,6 +667,26 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                   ? null
                   : () => unawaited(
                       _toggleInputTextAnimation(!inputTextAnimationEnabled),
+                    ),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-generation-speed-display'),
+              icon: QiaoyueIcons.gauge,
+              title: '显示生成速度',
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                key: const ValueKey('settings-generation-speed-display-switch'),
+                value: generationSpeedDisplayEnabled,
+                onChanged: _savingGenerationSpeedDisplay
+                    ? null
+                    : (next) => unawaited(_toggleGenerationSpeedDisplay(next)),
+              ),
+              onTap: _savingGenerationSpeedDisplay
+                  ? null
+                  : () => unawaited(
+                      _toggleGenerationSpeedDisplay(
+                        !generationSpeedDisplayEnabled,
+                      ),
                     ),
             ),
             QiaoyueSettingsRow(

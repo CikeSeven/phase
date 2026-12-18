@@ -406,6 +406,7 @@ abstract final class PhaseNetClient {
           frb_net.FfiPartKind.text => PartKind.text,
           frb_net.FfiPartKind.reasoning => PartKind.reasoning,
           frb_net.FfiPartKind.toolCall => PartKind.toolCall,
+          frb_net.FfiPartKind.provider => PartKind.provider,
         },
       ),
       frb_net.FfiProtoEventKind.textDelta => TextDelta(
@@ -423,6 +424,11 @@ abstract final class PhaseNetClient {
         argumentsFragment: ev.argumentsFragment,
         providerData: decodeProviderData(ev.providerDataJson),
       ),
+      frb_net.FfiProtoEventKind.providerDelta => ProviderDelta(
+        partId: ev.partId,
+        protocol: ev.text,
+        data: decodeProviderData(ev.providerDataJson) ?? const {},
+      ),
       frb_net.FfiProtoEventKind.partEnd => PartEnd(
         partId: ev.partId,
         part: switch (ev.partKind) {
@@ -439,6 +445,12 @@ abstract final class PhaseNetClient {
           frb_net.FfiPartKind.toolCall => ToolCallPart(
             toolCallId: ev.callId ?? ev.partId,
             providerData: decodeProviderData(ev.providerDataJson),
+          ),
+          frb_net.FfiPartKind.provider => ProviderPart(
+            partId: ev.partId,
+            protocol: ev.text,
+            modelId: '',
+            data: decodeProviderData(ev.providerDataJson) ?? const {},
           ),
         },
       ),

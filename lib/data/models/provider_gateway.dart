@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 export 'gateway_validation.dart';
+export 'native_search_config.dart';
+import 'native_search_config.dart';
 
 /// Anthropic Messages 显式 Prompt Caching 保留策略。
 enum AnthropicCacheRetention {
@@ -311,6 +313,7 @@ class ProviderGatewayConfig {
     this.apiKeys = const [],
     this.activeApiKeyId,
     this.apiKeyRotationMode = ApiKeyRotationMode.manual,
+    this.nativeSearch = const ProviderNativeSearchConfig(),
   });
 
   final PromptCacheRouting promptCacheRouting;
@@ -320,6 +323,7 @@ class ProviderGatewayConfig {
   final List<ProviderApiKeyMeta> apiKeys;
   final String? activeApiKeyId;
   final ApiKeyRotationMode apiKeyRotationMode;
+  final ProviderNativeSearchConfig nativeSearch;
 
   bool get isDefault =>
       promptCacheRouting == PromptCacheRouting.auto &&
@@ -328,7 +332,8 @@ class ProviderGatewayConfig {
       customHeaders.isEmpty &&
       apiKeys.isEmpty &&
       activeApiKeyId == null &&
-      apiKeyRotationMode == ApiKeyRotationMode.manual;
+      apiKeyRotationMode == ApiKeyRotationMode.manual &&
+      nativeSearch.isDefault;
 
   List<ProviderApiKeyMeta> get enabledApiKeys => [
     for (final key in apiKeys)
@@ -344,6 +349,7 @@ class ProviderGatewayConfig {
     String? activeApiKeyId,
     bool clearActiveApiKeyId = false,
     ApiKeyRotationMode? apiKeyRotationMode,
+    ProviderNativeSearchConfig? nativeSearch,
   }) => ProviderGatewayConfig(
     promptCacheRouting: promptCacheRouting ?? this.promptCacheRouting,
     anthropicCacheRetention:
@@ -355,6 +361,7 @@ class ProviderGatewayConfig {
         ? null
         : activeApiKeyId ?? this.activeApiKeyId,
     apiKeyRotationMode: apiKeyRotationMode ?? this.apiKeyRotationMode,
+    nativeSearch: nativeSearch ?? this.nativeSearch,
   );
 
   Map<String, dynamic> toJson() => {
@@ -368,12 +375,14 @@ class ProviderGatewayConfig {
     if (activeApiKeyId != null) 'activeApiKeyId': activeApiKeyId,
     if (apiKeyRotationMode != ApiKeyRotationMode.manual)
       'apiKeyRotationMode': apiKeyRotationMode.name,
+    if (!nativeSearch.isDefault) 'nativeSearch': nativeSearch.toJson(),
   };
 
   factory ProviderGatewayConfig.fromJson(Map<String, dynamic> json) {
     final rawProxy = json['proxy'];
     final rawHeaders = json['customHeaders'];
     final rawKeys = json['apiKeys'];
+    final rawNativeSearch = json['nativeSearch'];
     return ProviderGatewayConfig(
       promptCacheRouting:
           PromptCacheRouting.values.asNameMap()[json['promptCacheRouting']] ??
@@ -407,6 +416,9 @@ class ProviderGatewayConfig {
       apiKeyRotationMode: ApiKeyRotationMode.fromName(
         json['apiKeyRotationMode'] as String?,
       ),
+      nativeSearch: rawNativeSearch is Map<String, dynamic>
+          ? ProviderNativeSearchConfig.fromJson(rawNativeSearch)
+          : const ProviderNativeSearchConfig(),
     );
   }
 

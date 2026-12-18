@@ -1046,8 +1046,8 @@ void main() {
       scrollFrames.add(sw.elapsedMicroseconds / 1000.0);
     }
 
-    // 向下拖动触发“回到底部”按钮，并测试一键返回底部耗时
-    await tester.drag(listFinder, const Offset(0, -180));
+    // 停稳等待“回到底部”按钮浮现，并测试一键返回底部耗时
+    await tester.pump(ChatTranscript.returnButtonRevealDelay);
     await tester.pumpAndSettle();
     final returnBtn = find.byKey(const ValueKey('chat-scroll-to-bottom'));
     expect(returnBtn, findsOneWidget);

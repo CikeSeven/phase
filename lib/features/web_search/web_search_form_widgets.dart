@@ -93,7 +93,12 @@ class WebSearchProviderBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    if (kind == WebSearchProviderKind.deepseek) {
+    if (kind == WebSearchProviderKind.deepseek ||
+        kind == WebSearchProviderKind.deepseekApi ||
+        kind == WebSearchProviderKind.codexSearch) {
+      final asset = kind == WebSearchProviderKind.codexSearch
+          ? 'assets/provider_logos/openai.svg'
+          : 'assets/provider_logos/deepseek.svg';
       return ExcludeSemantics(
         child: Container(
           width: size,
@@ -104,11 +109,7 @@ class WebSearchProviderBadge extends StatelessWidget {
             borderRadius: AppRadius.innerAll,
             border: Border.all(color: qy.line),
           ),
-          child: SvgPicture.asset(
-            'assets/provider_logos/deepseek.svg',
-            width: iconSize,
-            height: iconSize,
-          ),
+          child: SvgPicture.asset(asset, width: iconSize, height: iconSize),
         ),
       );
     }
@@ -123,7 +124,9 @@ class WebSearchProviderBadge extends StatelessWidget {
       WebSearchProviderKind.bocha => QiaoyueIcons.webSearch,
       WebSearchProviderKind.serper => QiaoyueIcons.webSearch,
       WebSearchProviderKind.jina => QiaoyueIcons.webSearch,
-      WebSearchProviderKind.deepseek => QiaoyueIcons.webSearch,
+      WebSearchProviderKind.deepseek ||
+      WebSearchProviderKind.deepseekApi ||
+      WebSearchProviderKind.codexSearch => QiaoyueIcons.webSearch,
     };
     return ExcludeSemantics(
       child: Container(
@@ -144,7 +147,11 @@ String webSearchProviderDescription(WebSearchProviderKind kind) =>
     switch (kind) {
       WebSearchProviderKind.duckDuckGo => '免 API Key，内置支持，开箱即用',
       WebSearchProviderKind.bing => '免 API Key，内置支持，基于 Bing 网页搜索',
-      WebSearchProviderKind.deepseek => '基于 DeepSeek 模型的原生网络搜索能力',
+      WebSearchProviderKind.deepseek => '基于 DeepSeek Messages 协议的原生网络搜索',
+      WebSearchProviderKind.deepseekApi =>
+        'DeepSeek 直连搜索接口（/v1/tools/search），零额外模型消耗',
+      WebSearchProviderKind.codexSearch =>
+        'Codex / OpenAI 独立搜索端点（/alpha/search）',
       WebSearchProviderKind.exa => '专为 AI 优化的神经语义与关键词检索',
       WebSearchProviderKind.brave => '基于独立网页索引的高性能隐私搜索',
       WebSearchProviderKind.tavily => '专为 AI Agent 设计的实时网络搜索',
@@ -159,6 +166,8 @@ AppTone webSearchProviderTone(WebSearchProviderKind kind) => switch (kind) {
   WebSearchProviderKind.duckDuckGo => AppTone.teal,
   WebSearchProviderKind.bing => AppTone.teal,
   WebSearchProviderKind.deepseek => AppTone.teal,
+  WebSearchProviderKind.deepseekApi => AppTone.teal,
+  WebSearchProviderKind.codexSearch => AppTone.primary,
   WebSearchProviderKind.exa => AppTone.lavender,
   WebSearchProviderKind.brave => AppTone.gold,
   WebSearchProviderKind.tavily => AppTone.teal,
