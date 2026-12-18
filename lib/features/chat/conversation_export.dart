@@ -656,17 +656,21 @@ Future<Directory> exportDirectory(Ref ref) async {
   return Directory(p.join(documents.path, 'exports'));
 }
 
+/// 文本文件导出落盘存储：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
+@Riverpod(keepAlive: true)
+Future<ConversationExportStorage> conversationExportStorage(Ref ref) async {
+  if (Platform.isAndroid) {
+    final setupApi = ref.watch(executionSetupApiProvider);
+    return AndroidDownloadsExportStorage(setupApi: setupApi);
+  }
+  final directory = await ref.watch(exportDirectoryProvider.future);
+  return DirectoryExportStorage(directory);
+}
+
 /// 会话导出器：Android 写入系统公共下载文件夹（`Download`），其他平台写入下载目录。
 @Riverpod(keepAlive: true)
 Future<ConversationExporter> conversationExporter(Ref ref) async {
   final repository = await ref.watch(conversationRepositoryProvider.future);
-  if (Platform.isAndroid) {
-    final setupApi = ref.watch(executionSetupApiProvider);
-    return ConversationExporter(
-      conversations: repository,
-      storage: AndroidDownloadsExportStorage(setupApi: setupApi),
-    );
-  }
-  final directory = await ref.watch(exportDirectoryProvider.future);
-  return ConversationExporter(conversations: repository, directory: directory);
+  final storage = await ref.watch(conversationExportStorageProvider.future);
+  return ConversationExporter(conversations: repository, storage: storage);
 }

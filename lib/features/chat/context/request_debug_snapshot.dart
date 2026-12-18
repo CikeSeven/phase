@@ -674,6 +674,34 @@ class RedactedRequestPayloadRecord {
     'headers': redactedHeaders,
     'payload': redactedPayload,
   });
+
+  /// 生成脱敏请求正文的 JSON 导出文件名（`context-<protocol>-<model>-<timestamp>.json`）。
+  String exportFileName() {
+    final local = dispatchedAt.toLocal();
+    final stamp =
+        '${local.year}${_twoDigits(local.month)}${_twoDigits(local.day)}-'
+        '${_twoDigits(local.hour)}${_twoDigits(local.minute)}${_twoDigits(local.second)}';
+    final safeModel = _sanitizeFileSegment(modelId);
+    if (safeModel.isEmpty) {
+      return 'context-${protocol.name}-$stamp.json';
+    }
+    return 'context-${protocol.name}-$safeModel-$stamp.json';
+  }
+
+  static String _twoDigits(int value) => value.toString().padLeft(2, '0');
+
+  static String _sanitizeFileSegment(String raw) {
+    var cleaned = raw
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f\s]+'), '_')
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^[._]+|[._]+$'), '');
+    final runes = cleaned.runes.toList();
+    if (runes.length > 40) {
+      cleaned = String.fromCharCodes(runes.take(40))
+          .replaceAll(RegExp(r'[._]+$'), '');
+    }
+    return cleaned;
+  }
 }
 
 /// 从已解析请求消息中抽取记忆/历史工具回读的脱敏统计（绝不含回执正文、查询词、向量或密钥）。
