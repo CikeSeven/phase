@@ -43,6 +43,7 @@ String requestPurposeLabel(ModelRequestPurpose purpose) => switch (purpose) {
   ModelRequestPurpose.conversationTitle => '会话标题',
   ModelRequestPurpose.subagent => '子代理',
   ModelRequestPurpose.memoryConsolidation => '自动记忆整理',
+  ModelRequestPurpose.memoryEmbedding => '记忆向量',
 };
 
 String requestStatusLabel(ModelRequestStatus status) => switch (status) {

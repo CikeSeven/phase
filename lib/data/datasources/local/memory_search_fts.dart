@@ -37,10 +37,12 @@ Future<void> upsertMemorySearchFts(
   required String memoryId,
   required String content,
   required bool enabled,
+  String topic = '',
 }) async {
   await deleteMemorySearchFts(db, memoryId);
   if (!enabled) return;
-  final normalized = normalizeTextForFts(content);
+  final combined = topic.trim().isEmpty ? content : '${topic.trim()} $content';
+  final normalized = normalizeTextForFts(combined);
   if (normalized.isEmpty) return;
 
   final rowid = await db.customInsert(
@@ -74,21 +76,27 @@ Future<void> deleteMemorySearchFts(AppDatabase db, String memoryId) async {
   }
 }
 
-/// 全量重建/回填现有长期记忆的 FTS5 索引（供 schema 升级 v22 → v23 调用）。
+/// 全量重建/回填现有长期记忆的 FTS5 索引（供 schema 升级调用）。
 Future<void> backfillMemorySearchFts(AppDatabase db) async {
   await db.customStatement('DELETE FROM memory_search_fts');
   await db.customStatement('DELETE FROM memory_search_fts_index');
 
-  final rows = await db
-      .customSelect(
-        'SELECT id, content, enabled FROM memory_entries WHERE enabled = 1',
-      )
-      .get();
+  final cols = {
+    for (final row
+        in await db.customSelect('PRAGMA table_info("memory_entries")').get())
+      row.read<String>('name'),
+  };
+  final hasTopic = cols.contains('topic');
+  final sql = hasTopic
+      ? 'SELECT id, content, topic, enabled FROM memory_entries WHERE enabled = 1'
+      : 'SELECT id, content, enabled FROM memory_entries WHERE enabled = 1';
+  final rows = await db.customSelect(sql).get();
   for (final row in rows) {
     await upsertMemorySearchFts(
       db,
       memoryId: row.read<String>('id'),
       content: row.read<String>('content'),
+      topic: hasTopic ? (row.readNullable<String>('topic') ?? '') : '',
       enabled: true,
     );
   }

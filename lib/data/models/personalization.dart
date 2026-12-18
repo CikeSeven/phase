@@ -19,6 +19,9 @@ enum ResponseVerbosity {
 
   static ResponseVerbosity fromName(String? raw) =>
       values.where((v) => v.name == raw).firstOrNull ?? balanced;
+
+  static ResponseVerbosity? tryParse(String? raw) =>
+      values.where((v) => v.name == raw).firstOrNull;
 }
 
 /// 交流语气偏好。
@@ -35,6 +38,9 @@ enum CommunicationTone {
 
   static CommunicationTone fromName(String? raw) =>
       values.where((v) => v.name == raw).firstOrNull ?? balanced;
+
+  static CommunicationTone? tryParse(String? raw) =>
+      values.where((v) => v.name == raw).firstOrNull;
 }
 
 /// 记忆读取/写入作用域档位（按权限宽窄有序，子级不可突破全局上限）。
@@ -75,7 +81,7 @@ enum MemoryAccessScope {
   };
 }
 
-/// 后台自动整理（Dreaming）的写入策略。
+/// 旧版后台整理写入策略（保留反序列化兼容，运行时由 [MemoryUpdateMode] 接管）。
 enum DreamingWritePolicy {
   reviewOnly('仅生成待审批候选', '整理结果全部进入待审批清单，由你确认后写入'),
   approvalRequired('按审批策略确认', '遵循当前写入审批策略；需确认时进入待审批清单'),
@@ -90,7 +96,416 @@ enum DreamingWritePolicy {
       values.where((v) => v.name == raw).firstOrNull ?? approvalRequired;
 }
 
-/// 用户档案：由用户手动维护，自动整理不得覆盖。
+/// 后台记忆更新方式（按收紧程度有序：autoUpdate < confirmBeforeUpdate < explicitOnly）。
+enum MemoryUpdateMode {
+  autoUpdate('自动更新', '常规新增、纠正推断、去重合并与摘要更新直接提交，仅冲突留待处理'),
+  confirmBeforeUpdate('更新前确认', '后台生成可批量查看和处理的建议，批准前不参与注入'),
+  explicitOnly('仅按明确要求记住', '关闭后台自动提取；明确的保存、修改与忘记走主会话策略');
+
+  const MemoryUpdateMode(this.label, this.description);
+
+  final String label;
+  final String description;
+
+  /// 取两者中更严格的模式（局部覆盖只允许收紧，不可突破全局上限）。
+  static MemoryUpdateMode stricter(MemoryUpdateMode a, MemoryUpdateMode b) =>
+      a.index >= b.index ? a : b;
+
+  static MemoryUpdateMode? tryParse(String? raw) =>
+      values.where((v) => v.name == raw).firstOrNull;
+
+  static MemoryUpdateMode fromName(
+    String? raw, {
+    MemoryUpdateMode fallback = explicitOnly,
+  }) => tryParse(raw) ?? fallback;
+}
+
+/// 助手级分项交流风格覆盖（兼容量化分项覆盖与旧版自由文本覆盖，不静默改写旧值）。
+class AssistantStyleOverride {
+  const AssistantStyleOverride({
+    this.preferredLanguage,
+    this.verbosity,
+    this.tone,
+    this.styleNotes,
+    this.legacyFreeText,
+  });
+
+  static const formatTag = 'phase.style_override.v1';
+
+  final String? preferredLanguage;
+  final ResponseVerbosity? verbosity;
+  final CommunicationTone? tone;
+  final String? styleNotes;
+
+  /// 旧版自由文本风格覆盖；存在时保持原语义，仅经用户确认后转为分项覆盖。
+  final String? legacyFreeText;
+
+  bool get hasStructuredOverride =>
+      (preferredLanguage?.trim().isNotEmpty ?? false) ||
+      verbosity != null ||
+      tone != null ||
+      (styleNotes?.trim().isNotEmpty ?? false);
+
+  bool get isLegacyFreeTextOnly =>
+      !hasStructuredOverride && (legacyFreeText?.trim().isNotEmpty ?? false);
+
+  bool get isEmpty => !hasStructuredOverride && !isLegacyFreeTextOnly;
+
+  bool get isNotEmpty => !isEmpty;
+
+  /// 面向助手身份段的风格覆写摘要。
+  String assistantSummary() {
+    if (isLegacyFreeTextOnly) return legacyFreeText!.trim();
+    final parts = <String>[
+      if (preferredLanguage != null && preferredLanguage!.trim().isNotEmpty)
+        '首选语言：${preferredLanguage!.trim()}',
+      if (verbosity != null) '详略：${verbosity!.label}',
+      if (tone != null) '语气：${tone!.label}',
+      if (styleNotes != null && styleNotes!.trim().isNotEmpty)
+        styleNotes!.trim(),
+    ];
+    return parts.join('；');
+  }
+
+  /// 计算经助手覆盖后仍需继承的剩余全局风格偏好。
+  ///
+  /// - 旧版自由文本覆盖：沿用原语义屏蔽全局风格段（全局自定义指令不受影响）；
+  /// - 分项覆盖：仅屏蔽助手明确指定的维度，其余维度继续继承全局偏好。
+  String remainingGlobalStyleSummary(UserPreferences global) {
+    if (isLegacyFreeTextOnly) return '';
+    final overrideLang = preferredLanguage?.trim().isNotEmpty ?? false;
+    final overrideVerbosity = verbosity != null;
+    final overrideTone = tone != null;
+    final overrideNotes = styleNotes?.trim().isNotEmpty ?? false;
+    final parts = <String>[
+      if (!overrideLang && global.preferredLanguage.trim().isNotEmpty)
+        '首选语言：${global.preferredLanguage.trim()}',
+      if (!overrideVerbosity && global.verbosity != ResponseVerbosity.balanced)
+        '详略：${global.verbosity.label}',
+      if (!overrideTone && global.tone != CommunicationTone.balanced)
+        '语气：${global.tone.label}',
+      if (!overrideNotes && global.styleNotes.trim().isNotEmpty)
+        global.styleNotes.trim(),
+    ];
+    return parts.join('；');
+  }
+
+  String? encode() {
+    if (isEmpty) return null;
+    if (isLegacyFreeTextOnly) return legacyFreeText!.trim();
+    return jsonEncode({
+      '_format': formatTag,
+      if (preferredLanguage != null && preferredLanguage!.trim().isNotEmpty)
+        'preferredLanguage': preferredLanguage!.trim(),
+      if (verbosity != null) 'verbosity': verbosity!.name,
+      if (tone != null) 'tone': tone!.name,
+      if (styleNotes != null && styleNotes!.trim().isNotEmpty)
+        'styleNotes': styleNotes!.trim(),
+    });
+  }
+
+  static AssistantStyleOverride parse(String? raw) {
+    if (raw == null) return const AssistantStyleOverride();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const AssistantStyleOverride();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic> &&
+            decoded['_format'] == formatTag) {
+          final lang = (decoded['preferredLanguage'] as String?)?.trim();
+          final notes = (decoded['styleNotes'] as String?)?.trim();
+          return AssistantStyleOverride(
+            preferredLanguage: (lang == null || lang.isEmpty) ? null : lang,
+            verbosity: ResponseVerbosity.tryParse(
+              decoded['verbosity'] as String?,
+            ),
+            tone: CommunicationTone.tryParse(decoded['tone'] as String?),
+            styleNotes: (notes == null || notes.isEmpty) ? null : notes,
+          );
+        }
+      } on FormatException {
+        // 非结构化 JSON 时按原自由文本兼容。
+      }
+    }
+    return AssistantStyleOverride(legacyFreeText: trimmed);
+  }
+
+  AssistantStyleOverride copyWith({
+    String? preferredLanguage,
+    bool clearPreferredLanguage = false,
+    ResponseVerbosity? verbosity,
+    bool clearVerbosity = false,
+    CommunicationTone? tone,
+    bool clearTone = false,
+    String? styleNotes,
+    bool clearStyleNotes = false,
+    String? legacyFreeText,
+    bool clearLegacyFreeText = false,
+  }) => AssistantStyleOverride(
+    preferredLanguage: clearPreferredLanguage
+        ? null
+        : (preferredLanguage ?? this.preferredLanguage),
+    verbosity: clearVerbosity ? null : (verbosity ?? this.verbosity),
+    tone: clearTone ? null : (tone ?? this.tone),
+    styleNotes: clearStyleNotes ? null : (styleNotes ?? this.styleNotes),
+    legacyFreeText: clearLegacyFreeText
+        ? null
+        : (legacyFreeText ?? this.legacyFreeText),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AssistantStyleOverride &&
+      other.preferredLanguage == preferredLanguage &&
+      other.verbosity == verbosity &&
+      other.tone == tone &&
+      other.styleNotes == styleNotes &&
+      other.legacyFreeText == legacyFreeText;
+
+  @override
+  int get hashCode => Object.hash(
+    preferredLanguage,
+    verbosity,
+    tone,
+    styleNotes,
+    legacyFreeText,
+  );
+}
+
+/// 远端向量服务出站授权：严格独立于 Dreaming 的 `allowCrossProvider` 与 `semanticHybridEnabled`。
+///
+/// 按用途（查询文本、后续记忆、历史回填）、目标服务商/端点/模型与数据范围保存；
+/// 切换目标或扩大范围需重新授权，撤销后递增 [configVersion] 阻止迟到任务写回。
+class EmbeddingOutboundAuthorization {
+  const EmbeddingOutboundAuthorization({
+    this.authorized = false,
+    this.profileId,
+    this.endpointFingerprint,
+    this.modelId,
+    this.allowQueryEmbedding = false,
+    this.allowNewMemoryEmbedding = false,
+    this.allowHistoricalBackfill = false,
+    this.authorizedScopes = const {},
+    this.dailyCostLimitUsd = 0.20,
+    this.dailyTokenLimit = 0,
+    this.authorizedAt,
+    this.configVersion = 1,
+  });
+
+  final bool authorized;
+  final String? profileId;
+  final String? endpointFingerprint;
+  final String? modelId;
+  final bool allowQueryEmbedding;
+  final bool allowNewMemoryEmbedding;
+  final bool allowHistoricalBackfill;
+  final Set<MemoryScopeType> authorizedScopes;
+
+  /// 向量服务每日参考费用上限（美元）；0 表示不限。
+  final double dailyCostLimitUsd;
+
+  /// 向量服务每日 Token 上限；0 表示不限。
+  final int dailyTokenLimit;
+  final DateTime? authorizedAt;
+
+  /// 授权版本号：每次变更目标、收窄范围或撤权单调递增，用于拒绝过期异步写回。
+  final int configVersion;
+
+  bool matchesTarget({
+    required String profileId,
+    required String endpointFingerprint,
+    required String modelId,
+  }) =>
+      authorized &&
+      this.profileId == profileId &&
+      this.endpointFingerprint == endpointFingerprint &&
+      this.modelId == modelId;
+
+  bool allowsScopes(Iterable<MemoryScopeType> scopes) {
+    if (authorizedScopes.isEmpty) return false;
+    for (final scope in scopes) {
+      if (!authorizedScopes.contains(scope)) return false;
+    }
+    return true;
+  }
+
+  bool allowsQuery({
+    required String profileId,
+    required String endpointFingerprint,
+    required String modelId,
+    required Iterable<MemoryScopeType> scopes,
+  }) =>
+      allowQueryEmbedding &&
+      matchesTarget(
+        profileId: profileId,
+        endpointFingerprint: endpointFingerprint,
+        modelId: modelId,
+      ) &&
+      allowsScopes(scopes);
+
+  bool allowsNewMemory({
+    required String profileId,
+    required String endpointFingerprint,
+    required String modelId,
+    required MemoryScopeType scope,
+  }) =>
+      allowNewMemoryEmbedding &&
+      matchesTarget(
+        profileId: profileId,
+        endpointFingerprint: endpointFingerprint,
+        modelId: modelId,
+      ) &&
+      authorizedScopes.contains(scope);
+
+  bool allowsBackfill({
+    required String profileId,
+    required String endpointFingerprint,
+    required String modelId,
+    required MemoryScopeType scope,
+  }) =>
+      allowHistoricalBackfill &&
+      matchesTarget(
+        profileId: profileId,
+        endpointFingerprint: endpointFingerprint,
+        modelId: modelId,
+      ) &&
+      authorizedScopes.contains(scope);
+
+  EmbeddingOutboundAuthorization revoke() => EmbeddingOutboundAuthorization(
+    authorized: false,
+    allowQueryEmbedding: false,
+    allowNewMemoryEmbedding: false,
+    allowHistoricalBackfill: false,
+    authorizedScopes: const {},
+    dailyCostLimitUsd: dailyCostLimitUsd,
+    dailyTokenLimit: dailyTokenLimit,
+    configVersion: configVersion + 1,
+  );
+
+  EmbeddingOutboundAuthorization copyWith({
+    bool? authorized,
+    String? profileId,
+    bool clearProfileId = false,
+    String? endpointFingerprint,
+    bool clearEndpointFingerprint = false,
+    String? modelId,
+    bool clearModelId = false,
+    bool? allowQueryEmbedding,
+    bool? allowNewMemoryEmbedding,
+    bool? allowHistoricalBackfill,
+    Set<MemoryScopeType>? authorizedScopes,
+    double? dailyCostLimitUsd,
+    int? dailyTokenLimit,
+    DateTime? authorizedAt,
+    bool clearAuthorizedAt = false,
+    int? configVersion,
+  }) => EmbeddingOutboundAuthorization(
+    authorized: authorized ?? this.authorized,
+    profileId: clearProfileId ? null : (profileId ?? this.profileId),
+    endpointFingerprint: clearEndpointFingerprint
+        ? null
+        : (endpointFingerprint ?? this.endpointFingerprint),
+    modelId: clearModelId ? null : (modelId ?? this.modelId),
+    allowQueryEmbedding: allowQueryEmbedding ?? this.allowQueryEmbedding,
+    allowNewMemoryEmbedding:
+        allowNewMemoryEmbedding ?? this.allowNewMemoryEmbedding,
+    allowHistoricalBackfill:
+        allowHistoricalBackfill ?? this.allowHistoricalBackfill,
+    authorizedScopes: authorizedScopes ?? this.authorizedScopes,
+    dailyCostLimitUsd: (dailyCostLimitUsd ?? this.dailyCostLimitUsd).clamp(
+      0.0,
+      1000.0,
+    ),
+    dailyTokenLimit: (dailyTokenLimit ?? this.dailyTokenLimit).clamp(
+      0,
+      100000000,
+    ),
+    authorizedAt: clearAuthorizedAt
+        ? null
+        : (authorizedAt ?? this.authorizedAt),
+    configVersion: configVersion ?? this.configVersion,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'authorized': authorized,
+    if (profileId != null) 'profileId': profileId,
+    if (endpointFingerprint != null) 'endpointFingerprint': endpointFingerprint,
+    if (modelId != null) 'modelId': modelId,
+    'allowQueryEmbedding': allowQueryEmbedding,
+    'allowNewMemoryEmbedding': allowNewMemoryEmbedding,
+    'allowHistoricalBackfill': allowHistoricalBackfill,
+    'authorizedScopes': [for (final s in authorizedScopes) s.name],
+    'dailyCostLimitUsd': dailyCostLimitUsd,
+    'dailyTokenLimit': dailyTokenLimit,
+    if (authorizedAt != null) 'authorizedAt': authorizedAt!.toIso8601String(),
+    'configVersion': configVersion,
+  };
+
+  factory EmbeddingOutboundAuthorization.fromJson(
+    Map<String, dynamic> json,
+  ) => EmbeddingOutboundAuthorization(
+    authorized: json['authorized'] as bool? ?? false,
+    profileId: json['profileId'] as String?,
+    endpointFingerprint: json['endpointFingerprint'] as String?,
+    modelId: json['modelId'] as String?,
+    allowQueryEmbedding: json['allowQueryEmbedding'] as bool? ?? false,
+    allowNewMemoryEmbedding: json['allowNewMemoryEmbedding'] as bool? ?? false,
+    allowHistoricalBackfill: json['allowHistoricalBackfill'] as bool? ?? false,
+    authorizedScopes: {
+      for (final item in json['authorizedScopes'] as List? ?? const [])
+        if (item is String) MemoryScopeType.fromName(item),
+    },
+    dailyCostLimitUsd: ((json['dailyCostLimitUsd'] as num?)?.toDouble() ?? 0.20)
+        .clamp(0.0, 1000.0),
+    dailyTokenLimit: ((json['dailyTokenLimit'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      100000000,
+    ),
+    authorizedAt: json['authorizedAt'] is String
+        ? DateTime.tryParse(json['authorizedAt'] as String)
+        : null,
+    configVersion: ((json['configVersion'] as num?)?.toInt() ?? 1).clamp(
+      1,
+      1000000000,
+    ),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is EmbeddingOutboundAuthorization &&
+      other.authorized == authorized &&
+      other.profileId == profileId &&
+      other.endpointFingerprint == endpointFingerprint &&
+      other.modelId == modelId &&
+      other.allowQueryEmbedding == allowQueryEmbedding &&
+      other.allowNewMemoryEmbedding == allowNewMemoryEmbedding &&
+      other.allowHistoricalBackfill == allowHistoricalBackfill &&
+      other.authorizedScopes.length == authorizedScopes.length &&
+      other.authorizedScopes.containsAll(authorizedScopes) &&
+      other.dailyCostLimitUsd == dailyCostLimitUsd &&
+      other.dailyTokenLimit == dailyTokenLimit &&
+      other.authorizedAt == authorizedAt &&
+      other.configVersion == configVersion;
+
+  @override
+  int get hashCode => Object.hash(
+    authorized,
+    profileId,
+    endpointFingerprint,
+    modelId,
+    allowQueryEmbedding,
+    allowNewMemoryEmbedding,
+    allowHistoricalBackfill,
+    Object.hashAllUnordered(authorizedScopes),
+    dailyCostLimitUsd,
+    dailyTokenLimit,
+    authorizedAt,
+    configVersion,
+  );
+}
+
+/// 旧版用户档案结构（v27 起已迁移至长期记忆单一事实源，仅保留反序列化兼容与兼容字段标识）。
 class UserProfile {
   const UserProfile({
     this.nickname = '',
@@ -271,9 +686,12 @@ class ConversationRecallPolicy {
   const ConversationRecallPolicy({
     this.recentConversationsEnabled = true,
     this.crossConversationSearchEnabled = true,
-    this.recentConversationLimit = 5,
+    this.recentConversationLimit = defaultRecentConversationLimit,
     this.lookbackDays = 30,
   });
+
+  /// 新配置默认试测 10 个获准会话（8～15 区间中值），旧配置在 JSON 中显式保留原上限。
+  static const int defaultRecentConversationLimit = 10;
 
   final bool recentConversationsEnabled;
   final bool crossConversationSearchEnabled;
@@ -302,17 +720,21 @@ class ConversationRecallPolicy {
     'lookbackDays': lookbackDays,
   };
 
-  factory ConversationRecallPolicy.fromJson(
-    Map<String, dynamic> json,
-  ) => ConversationRecallPolicy(
-    recentConversationsEnabled:
-        json['recentConversationsEnabled'] as bool? ?? true,
-    crossConversationSearchEnabled:
-        json['crossConversationSearchEnabled'] as bool? ?? true,
-    recentConversationLimit:
-        ((json['recentConversationLimit'] as num?)?.toInt() ?? 5).clamp(1, 20),
-    lookbackDays: ((json['lookbackDays'] as num?)?.toInt() ?? 30).clamp(1, 365),
-  );
+  factory ConversationRecallPolicy.fromJson(Map<String, dynamic> json) =>
+      ConversationRecallPolicy(
+        recentConversationsEnabled:
+            json['recentConversationsEnabled'] as bool? ?? true,
+        crossConversationSearchEnabled:
+            json['crossConversationSearchEnabled'] as bool? ?? true,
+        recentConversationLimit:
+            ((json['recentConversationLimit'] as num?)?.toInt() ??
+                    defaultRecentConversationLimit)
+                .clamp(1, 20),
+        lookbackDays: ((json['lookbackDays'] as num?)?.toInt() ?? 30).clamp(
+          1,
+          365,
+        ),
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -477,7 +899,8 @@ class PersonalizationBudgetConfig {
 /// 异步增量记忆整理（Dreaming）配置。
 class DreamingConfig {
   const DreamingConfig({
-    this.enabled = false,
+    bool? enabled,
+    MemoryUpdateMode? updateMode,
     this.modelSelection,
     this.allowCrossProvider = false,
     this.messageThreshold = 20,
@@ -485,14 +908,27 @@ class DreamingConfig {
     this.dailyCostLimitUsd = 0.50,
     this.dailyTokenLimit = 0,
     this.writePolicy = DreamingWritePolicy.approvalRequired,
-  });
+    this.migratedFromBlockedAutoWrite = false,
+  }) : updateMode =
+           updateMode ??
+           ((enabled ?? false)
+               ? (writePolicy == DreamingWritePolicy.autoWrite
+                     ? MemoryUpdateMode.autoUpdate
+                     : MemoryUpdateMode.confirmBeforeUpdate)
+               : MemoryUpdateMode.explicitOnly),
+       enabled = updateMode != null
+           ? updateMode != MemoryUpdateMode.explicitOnly
+           : (enabled ?? false);
 
   final bool enabled;
 
-  /// 独立配置的整理模型；null 时沿用会话最近使用的同服务商模型。
+  /// v27 后台记忆更新方式（与主会话工具审批完全解耦）。
+  final MemoryUpdateMode updateMode;
+
+  /// 旧版独立配置的整理模型（v27 起已归入 `ModelRoutingRole.memoryConsolidation`，仅作首次迁移回退）。
   final ModelSelection? modelSelection;
 
-  /// 是否允许将对话增量发送至与主会话不同的其他模型服务商；默认关闭。
+  /// 是否允许整理任务将对话增量发送至与主会话不同的其他模型服务商；默认关闭，不授予向量服务。
   final bool allowCrossProvider;
   final int messageThreshold;
   final int idleMinutes;
@@ -504,8 +940,12 @@ class DreamingConfig {
   final int dailyTokenLimit;
   final DreamingWritePolicy writePolicy;
 
+  /// v26 曾选择 `autoWrite` 但受主会话 `ask` 限制而实际走审批的用户标记；用于 UI 提示可一键切至自动更新。
+  final bool migratedFromBlockedAutoWrite;
+
   DreamingConfig copyWith({
     bool? enabled,
+    MemoryUpdateMode? updateMode,
     ModelSelection? modelSelection,
     bool clearModelSelection = false,
     bool? allowCrossProvider,
@@ -514,27 +954,53 @@ class DreamingConfig {
     double? dailyCostLimitUsd,
     int? dailyTokenLimit,
     DreamingWritePolicy? writePolicy,
-  }) => DreamingConfig(
-    enabled: enabled ?? this.enabled,
-    modelSelection: clearModelSelection
-        ? null
-        : (modelSelection ?? this.modelSelection),
-    allowCrossProvider: allowCrossProvider ?? this.allowCrossProvider,
-    messageThreshold: (messageThreshold ?? this.messageThreshold).clamp(5, 200),
-    idleMinutes: (idleMinutes ?? this.idleMinutes).clamp(1, 1440),
-    dailyCostLimitUsd: (dailyCostLimitUsd ?? this.dailyCostLimitUsd).clamp(
-      0.0,
-      1000.0,
-    ),
-    dailyTokenLimit: (dailyTokenLimit ?? this.dailyTokenLimit).clamp(
-      0,
-      100000000,
-    ),
-    writePolicy: writePolicy ?? this.writePolicy,
-  );
+    bool? migratedFromBlockedAutoWrite,
+  }) {
+    final nextWritePolicy = writePolicy ?? this.writePolicy;
+    final MemoryUpdateMode nextMode;
+    if (updateMode != null) {
+      nextMode = updateMode;
+    } else if (enabled != null) {
+      if (!enabled) {
+        nextMode = MemoryUpdateMode.explicitOnly;
+      } else if (this.updateMode != MemoryUpdateMode.explicitOnly) {
+        nextMode = this.updateMode;
+      } else {
+        nextMode = nextWritePolicy == DreamingWritePolicy.reviewOnly
+            ? MemoryUpdateMode.confirmBeforeUpdate
+            : MemoryUpdateMode.autoUpdate;
+      }
+    } else {
+      nextMode = this.updateMode;
+    }
+    return DreamingConfig(
+      updateMode: nextMode,
+      modelSelection: clearModelSelection
+          ? null
+          : (modelSelection ?? this.modelSelection),
+      allowCrossProvider: allowCrossProvider ?? this.allowCrossProvider,
+      messageThreshold: (messageThreshold ?? this.messageThreshold).clamp(
+        5,
+        200,
+      ),
+      idleMinutes: (idleMinutes ?? this.idleMinutes).clamp(1, 1440),
+      dailyCostLimitUsd: (dailyCostLimitUsd ?? this.dailyCostLimitUsd).clamp(
+        0.0,
+        1000.0,
+      ),
+      dailyTokenLimit: (dailyTokenLimit ?? this.dailyTokenLimit).clamp(
+        0,
+        100000000,
+      ),
+      writePolicy: nextWritePolicy,
+      migratedFromBlockedAutoWrite:
+          migratedFromBlockedAutoWrite ?? this.migratedFromBlockedAutoWrite,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
+    'updateMode': updateMode.name,
     if (modelSelection != null) 'modelSelection': modelSelection!.toJson(),
     'allowCrossProvider': allowCrossProvider,
     'messageThreshold': messageThreshold,
@@ -542,6 +1008,7 @@ class DreamingConfig {
     'dailyCostLimitUsd': dailyCostLimitUsd,
     'dailyTokenLimit': dailyTokenLimit,
     'writePolicy': writePolicy.name,
+    if (migratedFromBlockedAutoWrite) 'migratedFromBlockedAutoWrite': true,
   };
 
   factory DreamingConfig.fromJson(Map<String, dynamic> json) {
@@ -553,8 +1020,21 @@ class DreamingConfig {
         selection = ModelSelection.fromJson(map);
       }
     }
+    final parsedEnabled = json['enabled'] as bool? ?? false;
+    final parsedWritePolicy = DreamingWritePolicy.fromName(
+      json['writePolicy'] as String?,
+    );
+    final explicitMode = MemoryUpdateMode.tryParse(
+      json['updateMode'] as String?,
+    );
+    // 旧 JSON 缺少 updateMode 时保守落到 confirmBeforeUpdate，防止未迁移配置静默提权。
+    final resolvedMode =
+        explicitMode ??
+        (parsedEnabled
+            ? MemoryUpdateMode.confirmBeforeUpdate
+            : MemoryUpdateMode.explicitOnly);
     return DreamingConfig(
-      enabled: json['enabled'] as bool? ?? false,
+      updateMode: resolvedMode,
       modelSelection: selection,
       allowCrossProvider: json['allowCrossProvider'] as bool? ?? false,
       messageThreshold: ((json['messageThreshold'] as num?)?.toInt() ?? 20)
@@ -572,7 +1052,9 @@ class DreamingConfig {
         0,
         100000000,
       ),
-      writePolicy: DreamingWritePolicy.fromName(json['writePolicy'] as String?),
+      writePolicy: parsedWritePolicy,
+      migratedFromBlockedAutoWrite:
+          json['migratedFromBlockedAutoWrite'] as bool? ?? false,
     );
   }
 
@@ -580,6 +1062,7 @@ class DreamingConfig {
   bool operator ==(Object other) =>
       other is DreamingConfig &&
       other.enabled == enabled &&
+      other.updateMode == updateMode &&
       other.modelSelection?.profileId == modelSelection?.profileId &&
       other.modelSelection?.modelId == modelSelection?.modelId &&
       other.modelSelection?.reasoningEffort ==
@@ -589,11 +1072,13 @@ class DreamingConfig {
       other.idleMinutes == idleMinutes &&
       other.dailyCostLimitUsd == dailyCostLimitUsd &&
       other.dailyTokenLimit == dailyTokenLimit &&
-      other.writePolicy == writePolicy;
+      other.writePolicy == writePolicy &&
+      other.migratedFromBlockedAutoWrite == migratedFromBlockedAutoWrite;
 
   @override
   int get hashCode => Object.hash(
     enabled,
+    updateMode,
     modelSelection?.profileId,
     modelSelection?.modelId,
     modelSelection?.reasoningEffort,
@@ -603,6 +1088,7 @@ class DreamingConfig {
     dailyCostLimitUsd,
     dailyTokenLimit,
     writePolicy,
+    migratedFromBlockedAutoWrite,
   );
 }
 
@@ -615,6 +1101,7 @@ class GlobalPersonalizationSettings {
     this.memoryEnabled = true,
     this.memoryReadScope = MemoryAccessScope.assistantProjectAndGlobal,
     this.memoryWriteScope = MemoryAccessScope.assistantProjectAndGlobal,
+    this.memoryWriteDisabled = false,
     this.memoryWriteApproval = ToolPolicy.ask,
     this.proactiveInjectionEnabled = true,
     this.recall = const ConversationRecallPolicy(),
@@ -624,10 +1111,14 @@ class GlobalPersonalizationSettings {
     this.semanticHybridEnabled = true,
     this.budget = const PersonalizationBudgetConfig(),
     this.dreaming = const DreamingConfig(),
+    this.embeddingAuthorization = const EmbeddingOutboundAuthorization(),
+    this.profileCompatEntryIds = const {},
+    this.profileMigratedToMemory = false,
+    this.schemaMigrationVersion = 0,
     this.updatedAt,
   });
 
-  /// 个性化总开关；关闭后停止使用个性化来源，不删除任何已有数据。
+  /// 个性化总开关；关闭后停止使用个性化来源，不删除任何已有数据，也不影响独立功能感知开关。
   final bool personalizationEnabled;
   final UserProfile profile;
   final UserPreferences preferences;
@@ -636,6 +1127,11 @@ class GlobalPersonalizationSettings {
   final bool memoryEnabled;
   final MemoryAccessScope memoryReadScope;
   final MemoryAccessScope memoryWriteScope;
+
+  /// 独立的全局记忆写禁令：开启时同时阻止主会话写入工具与后台自动整理/候选生成。
+  final bool memoryWriteDisabled;
+
+  /// 主会话记忆写入工具审批策略（与后台 [DreamingConfig.updateMode] 解耦）。
   final ToolPolicy memoryWriteApproval;
   final bool proactiveInjectionEnabled;
   final ConversationRecallPolicy recall;
@@ -645,6 +1141,18 @@ class GlobalPersonalizationSettings {
   final bool semanticHybridEnabled;
   final PersonalizationBudgetConfig budget;
   final DreamingConfig dreaming;
+
+  /// 远端向量服务独立出站授权。
+  final EmbeddingOutboundAuthorization embeddingAuthorization;
+
+  /// 旧版档案字段与当前迁移后 `MemoryEntry.id` 的兼容映射（供记忆关闭或窄范围时只沿原档案通道读取）。
+  final Map<String, String> profileCompatEntryIds;
+
+  /// 旧版 `profile` 字段是否已完成幂等迁移（防止删除后重启重建）。
+  final bool profileMigratedToMemory;
+
+  /// 已完成的配置迁移版本（v27 迁移提交后置 27）。
+  final int schemaMigrationVersion;
   final DateTime? updatedAt;
 
   GlobalPersonalizationSettings copyWith({
@@ -654,6 +1162,7 @@ class GlobalPersonalizationSettings {
     bool? memoryEnabled,
     MemoryAccessScope? memoryReadScope,
     MemoryAccessScope? memoryWriteScope,
+    bool? memoryWriteDisabled,
     ToolPolicy? memoryWriteApproval,
     bool? proactiveInjectionEnabled,
     ConversationRecallPolicy? recall,
@@ -663,6 +1172,10 @@ class GlobalPersonalizationSettings {
     bool? semanticHybridEnabled,
     PersonalizationBudgetConfig? budget,
     DreamingConfig? dreaming,
+    EmbeddingOutboundAuthorization? embeddingAuthorization,
+    Map<String, String>? profileCompatEntryIds,
+    bool? profileMigratedToMemory,
+    int? schemaMigrationVersion,
     DateTime? updatedAt,
   }) => GlobalPersonalizationSettings(
     personalizationEnabled:
@@ -672,6 +1185,7 @@ class GlobalPersonalizationSettings {
     memoryEnabled: memoryEnabled ?? this.memoryEnabled,
     memoryReadScope: memoryReadScope ?? this.memoryReadScope,
     memoryWriteScope: memoryWriteScope ?? this.memoryWriteScope,
+    memoryWriteDisabled: memoryWriteDisabled ?? this.memoryWriteDisabled,
     memoryWriteApproval: memoryWriteApproval ?? this.memoryWriteApproval,
     proactiveInjectionEnabled:
         proactiveInjectionEnabled ?? this.proactiveInjectionEnabled,
@@ -683,6 +1197,13 @@ class GlobalPersonalizationSettings {
     semanticHybridEnabled: semanticHybridEnabled ?? this.semanticHybridEnabled,
     budget: budget ?? this.budget,
     dreaming: dreaming ?? this.dreaming,
+    embeddingAuthorization:
+        embeddingAuthorization ?? this.embeddingAuthorization,
+    profileCompatEntryIds: profileCompatEntryIds ?? this.profileCompatEntryIds,
+    profileMigratedToMemory:
+        profileMigratedToMemory ?? this.profileMigratedToMemory,
+    schemaMigrationVersion:
+        schemaMigrationVersion ?? this.schemaMigrationVersion,
     updatedAt: updatedAt ?? this.updatedAt,
   );
 
@@ -693,6 +1214,7 @@ class GlobalPersonalizationSettings {
     'memoryEnabled': memoryEnabled,
     'memoryReadScope': memoryReadScope.name,
     'memoryWriteScope': memoryWriteScope.name,
+    'memoryWriteDisabled': memoryWriteDisabled,
     'memoryWriteApproval': memoryWriteApproval.name,
     'proactiveInjectionEnabled': proactiveInjectionEnabled,
     'recall': recall.toJson(),
@@ -702,53 +1224,85 @@ class GlobalPersonalizationSettings {
     'semanticHybridEnabled': semanticHybridEnabled,
     'budget': budget.toJson(),
     'dreaming': dreaming.toJson(),
+    'embeddingAuthorization': embeddingAuthorization.toJson(),
+    if (profileCompatEntryIds.isNotEmpty)
+      'profileCompatEntryIds': profileCompatEntryIds,
+    if (profileMigratedToMemory) 'profileMigratedToMemory': true,
+    if (schemaMigrationVersion > 0)
+      'schemaMigrationVersion': schemaMigrationVersion,
   };
 
   factory GlobalPersonalizationSettings.fromJson(
     Map<String, dynamic> json, {
     DateTime? updatedAt,
-  }) => GlobalPersonalizationSettings(
-    personalizationEnabled: json['personalizationEnabled'] as bool? ?? true,
-    profile: json['profile'] is Map<String, dynamic>
-        ? UserProfile.fromJson(json['profile'] as Map<String, dynamic>)
-        : const UserProfile(),
-    preferences: json['preferences'] is Map<String, dynamic>
-        ? UserPreferences.fromJson(json['preferences'] as Map<String, dynamic>)
-        : const UserPreferences(),
-    memoryEnabled: json['memoryEnabled'] as bool? ?? true,
-    memoryReadScope: MemoryAccessScope.fromName(
-      json['memoryReadScope'] as String?,
-      fallback: MemoryAccessScope.assistantProjectAndGlobal,
-    ),
-    memoryWriteScope: MemoryAccessScope.fromName(
-      json['memoryWriteScope'] as String?,
-      fallback: MemoryAccessScope.assistantProjectAndGlobal,
-    ),
-    memoryWriteApproval: toolPolicyFromName(
-      json['memoryWriteApproval'] as String?,
-    ),
-    proactiveInjectionEnabled:
-        json['proactiveInjectionEnabled'] as bool? ?? true,
-    recall: json['recall'] is Map<String, dynamic>
-        ? ConversationRecallPolicy.fromJson(
-            json['recall'] as Map<String, dynamic>,
-          )
-        : const ConversationRecallPolicy(),
-    projectContextEnabled: json['projectContextEnabled'] as bool? ?? true,
-    environmentContextEnabled:
-        json['environmentContextEnabled'] as bool? ?? true,
-    uiPerceptionEnabled: json['uiPerceptionEnabled'] as bool? ?? true,
-    semanticHybridEnabled: json['semanticHybridEnabled'] as bool? ?? true,
-    budget: json['budget'] is Map<String, dynamic>
-        ? PersonalizationBudgetConfig.fromJson(
-            json['budget'] as Map<String, dynamic>,
-          )
-        : const PersonalizationBudgetConfig(),
-    dreaming: json['dreaming'] is Map<String, dynamic>
-        ? DreamingConfig.fromJson(json['dreaming'] as Map<String, dynamic>)
-        : const DreamingConfig(),
-    updatedAt: updatedAt,
-  );
+  }) {
+    final approval = toolPolicyFromName(json['memoryWriteApproval'] as String?);
+    final hasExplicitWriteDisabled = json.containsKey('memoryWriteDisabled');
+    return GlobalPersonalizationSettings(
+      personalizationEnabled: json['personalizationEnabled'] as bool? ?? true,
+      profile: json['profile'] is Map<String, dynamic>
+          ? UserProfile.fromJson(json['profile'] as Map<String, dynamic>)
+          : const UserProfile(),
+      preferences: json['preferences'] is Map<String, dynamic>
+          ? UserPreferences.fromJson(
+              json['preferences'] as Map<String, dynamic>,
+            )
+          : const UserPreferences(),
+      memoryEnabled: json['memoryEnabled'] as bool? ?? true,
+      memoryReadScope: MemoryAccessScope.fromName(
+        json['memoryReadScope'] as String?,
+        fallback: MemoryAccessScope.assistantProjectAndGlobal,
+      ),
+      memoryWriteScope: MemoryAccessScope.fromName(
+        json['memoryWriteScope'] as String?,
+        fallback: MemoryAccessScope.assistantProjectAndGlobal,
+      ),
+      // 未迁移旧 JSON 若为 deny，保守视为全局写禁令开启，确保后台不生成或提交候选。
+      memoryWriteDisabled: hasExplicitWriteDisabled
+          ? (json['memoryWriteDisabled'] as bool? ?? false)
+          : approval == ToolPolicy.deny,
+      memoryWriteApproval: approval,
+      proactiveInjectionEnabled:
+          json['proactiveInjectionEnabled'] as bool? ?? true,
+      recall: json['recall'] is Map<String, dynamic>
+          ? ConversationRecallPolicy.fromJson(
+              json['recall'] as Map<String, dynamic>,
+            )
+          : const ConversationRecallPolicy(),
+      projectContextEnabled: json['projectContextEnabled'] as bool? ?? true,
+      environmentContextEnabled:
+          json['environmentContextEnabled'] as bool? ?? true,
+      uiPerceptionEnabled: json['uiPerceptionEnabled'] as bool? ?? true,
+      semanticHybridEnabled: json['semanticHybridEnabled'] as bool? ?? true,
+      budget: json['budget'] is Map<String, dynamic>
+          ? PersonalizationBudgetConfig.fromJson(
+              json['budget'] as Map<String, dynamic>,
+            )
+          : const PersonalizationBudgetConfig(),
+      dreaming: json['dreaming'] is Map<String, dynamic>
+          ? DreamingConfig.fromJson(json['dreaming'] as Map<String, dynamic>)
+          : const DreamingConfig(),
+      embeddingAuthorization:
+          json['embeddingAuthorization'] is Map<String, dynamic>
+          ? EmbeddingOutboundAuthorization.fromJson(
+              json['embeddingAuthorization'] as Map<String, dynamic>,
+            )
+          : const EmbeddingOutboundAuthorization(),
+      profileCompatEntryIds: {
+        for (final entry
+            in (json['profileCompatEntryIds'] as Map? ?? const {}).entries)
+          if (entry.key is String &&
+              entry.value is String &&
+              (entry.value as String).isNotEmpty)
+            entry.key as String: entry.value as String,
+      },
+      profileMigratedToMemory:
+          json['profileMigratedToMemory'] as bool? ?? false,
+      schemaMigrationVersion:
+          (json['schemaMigrationVersion'] as num?)?.toInt() ?? 0,
+      updatedAt: updatedAt,
+    );
+  }
 }
 
 /// 助手级上下文与记忆策略覆盖；null 表示继承全局默认，但永远不能突破全局隐私限制。
@@ -757,9 +1311,11 @@ class AssistantContextPolicy {
     this.personalizationEnabled,
     this.memoryReadScope,
     this.memoryWriteScope,
+    this.memoryWriteDisabled,
     this.memoryWriteApproval,
     this.proactiveInjectionEnabled,
     this.autoConsolidationEnabled,
+    this.backgroundUpdateMode,
     this.recentConversationsEnabled,
     this.crossConversationSearchEnabled,
     this.projectContextEnabled,
@@ -771,9 +1327,15 @@ class AssistantContextPolicy {
   final bool? personalizationEnabled;
   final MemoryAccessScope? memoryReadScope;
   final MemoryAccessScope? memoryWriteScope;
+
+  /// 助手级独立写禁令（null 继承全局；true 时禁止主会话写入与后台整理）。
+  final bool? memoryWriteDisabled;
   final ToolPolicy? memoryWriteApproval;
   final bool? proactiveInjectionEnabled;
   final bool? autoConsolidationEnabled;
+
+  /// 助手级后台记忆更新方式覆盖（null 继承全局；局部只允许收紧）。
+  final MemoryUpdateMode? backgroundUpdateMode;
   final bool? recentConversationsEnabled;
   final bool? crossConversationSearchEnabled;
   final bool? projectContextEnabled;
@@ -788,8 +1350,10 @@ class AssistantContextPolicy {
       return const AssistantContextPolicy(
         memoryReadScope: MemoryAccessScope.none,
         memoryWriteScope: MemoryAccessScope.none,
+        memoryWriteDisabled: true,
         proactiveInjectionEnabled: false,
         autoConsolidationEnabled: false,
+        backgroundUpdateMode: MemoryUpdateMode.explicitOnly,
       );
     }
     return AssistantContextPolicy(
@@ -797,6 +1361,7 @@ class AssistantContextPolicy {
       memoryWriteScope: access,
       memoryWriteApproval: ToolPolicy.ask,
       proactiveInjectionEnabled: true,
+      backgroundUpdateMode: MemoryUpdateMode.confirmBeforeUpdate,
     );
   }
 
@@ -804,9 +1369,11 @@ class AssistantContextPolicy {
       personalizationEnabled != null ||
       memoryReadScope != null ||
       memoryWriteScope != null ||
+      memoryWriteDisabled != null ||
       memoryWriteApproval != null ||
       proactiveInjectionEnabled != null ||
       autoConsolidationEnabled != null ||
+      backgroundUpdateMode != null ||
       recentConversationsEnabled != null ||
       crossConversationSearchEnabled != null ||
       projectContextEnabled != null ||
@@ -821,12 +1388,16 @@ class AssistantContextPolicy {
     bool clearMemoryReadScope = false,
     MemoryAccessScope? memoryWriteScope,
     bool clearMemoryWriteScope = false,
+    bool? memoryWriteDisabled,
+    bool clearMemoryWriteDisabled = false,
     ToolPolicy? memoryWriteApproval,
     bool clearMemoryWriteApproval = false,
     bool? proactiveInjectionEnabled,
     bool clearProactiveInjectionEnabled = false,
     bool? autoConsolidationEnabled,
     bool clearAutoConsolidationEnabled = false,
+    MemoryUpdateMode? backgroundUpdateMode,
+    bool clearBackgroundUpdateMode = false,
     bool? recentConversationsEnabled,
     bool clearRecentConversationsEnabled = false,
     bool? crossConversationSearchEnabled,
@@ -849,6 +1420,9 @@ class AssistantContextPolicy {
     memoryWriteScope: clearMemoryWriteScope
         ? null
         : (memoryWriteScope ?? this.memoryWriteScope),
+    memoryWriteDisabled: clearMemoryWriteDisabled
+        ? null
+        : (memoryWriteDisabled ?? this.memoryWriteDisabled),
     memoryWriteApproval: clearMemoryWriteApproval
         ? null
         : (memoryWriteApproval ?? this.memoryWriteApproval),
@@ -858,6 +1432,9 @@ class AssistantContextPolicy {
     autoConsolidationEnabled: clearAutoConsolidationEnabled
         ? null
         : (autoConsolidationEnabled ?? this.autoConsolidationEnabled),
+    backgroundUpdateMode: clearBackgroundUpdateMode
+        ? null
+        : (backgroundUpdateMode ?? this.backgroundUpdateMode),
     recentConversationsEnabled: clearRecentConversationsEnabled
         ? null
         : (recentConversationsEnabled ?? this.recentConversationsEnabled),
@@ -884,12 +1461,15 @@ class AssistantContextPolicy {
       'personalizationEnabled': personalizationEnabled,
     if (memoryReadScope != null) 'memoryReadScope': memoryReadScope!.name,
     if (memoryWriteScope != null) 'memoryWriteScope': memoryWriteScope!.name,
+    if (memoryWriteDisabled != null) 'memoryWriteDisabled': memoryWriteDisabled,
     if (memoryWriteApproval != null)
       'memoryWriteApproval': memoryWriteApproval!.name,
     if (proactiveInjectionEnabled != null)
       'proactiveInjectionEnabled': proactiveInjectionEnabled,
     if (autoConsolidationEnabled != null)
       'autoConsolidationEnabled': autoConsolidationEnabled,
+    if (backgroundUpdateMode != null)
+      'backgroundUpdateMode': backgroundUpdateMode!.name,
     if (recentConversationsEnabled != null)
       'recentConversationsEnabled': recentConversationsEnabled,
     if (crossConversationSearchEnabled != null)
@@ -911,11 +1491,15 @@ class AssistantContextPolicy {
         memoryWriteScope: json['memoryWriteScope'] is String
             ? MemoryAccessScope.fromName(json['memoryWriteScope'] as String)
             : null,
+        memoryWriteDisabled: json['memoryWriteDisabled'] as bool?,
         memoryWriteApproval: json['memoryWriteApproval'] is String
             ? toolPolicyFromName(json['memoryWriteApproval'] as String)
             : null,
         proactiveInjectionEnabled: json['proactiveInjectionEnabled'] as bool?,
         autoConsolidationEnabled: json['autoConsolidationEnabled'] as bool?,
+        backgroundUpdateMode: MemoryUpdateMode.tryParse(
+          json['backgroundUpdateMode'] as String?,
+        ),
         recentConversationsEnabled: json['recentConversationsEnabled'] as bool?,
         crossConversationSearchEnabled:
             json['crossConversationSearchEnabled'] as bool?,
@@ -931,9 +1515,11 @@ class AssistantContextPolicy {
       other.personalizationEnabled == personalizationEnabled &&
       other.memoryReadScope == memoryReadScope &&
       other.memoryWriteScope == memoryWriteScope &&
+      other.memoryWriteDisabled == memoryWriteDisabled &&
       other.memoryWriteApproval == memoryWriteApproval &&
       other.proactiveInjectionEnabled == proactiveInjectionEnabled &&
       other.autoConsolidationEnabled == autoConsolidationEnabled &&
+      other.backgroundUpdateMode == backgroundUpdateMode &&
       other.recentConversationsEnabled == recentConversationsEnabled &&
       other.crossConversationSearchEnabled == crossConversationSearchEnabled &&
       other.projectContextEnabled == projectContextEnabled &&
@@ -946,9 +1532,11 @@ class AssistantContextPolicy {
     personalizationEnabled,
     memoryReadScope,
     memoryWriteScope,
+    memoryWriteDisabled,
     memoryWriteApproval,
     proactiveInjectionEnabled,
     autoConsolidationEnabled,
+    backgroundUpdateMode,
     recentConversationsEnabled,
     crossConversationSearchEnabled,
     projectContextEnabled,
@@ -1076,8 +1664,16 @@ class EffectiveContextPolicy {
     required this.recentConversationLimit,
     required this.lookbackDays,
     required this.budgetConfig,
+    this.memoryWriteDisabled = false,
+    MemoryUpdateMode? backgroundUpdateMode,
+    this.legacyProfileCompatOnly = false,
+    this.restrictionReasons = const [],
     this.assistantBudgetOverrideTokens,
-  });
+  }) : backgroundUpdateMode =
+           backgroundUpdateMode ??
+           (autoConsolidationEnabled
+               ? MemoryUpdateMode.confirmBeforeUpdate
+               : MemoryUpdateMode.explicitOnly);
 
   final bool personalizationEnabled;
   final bool isTemporarySession;
@@ -1085,9 +1681,23 @@ class EffectiveContextPolicy {
   final bool userInstructionsEnabled;
   final MemoryAccessScope memoryReadScope;
   final MemoryAccessScope memoryWriteScope;
+
+  /// 是否命中独立写禁令（全局/助手写禁令、临时会话、暂停个性化或写范围为 none）。
+  final bool memoryWriteDisabled;
+
+  /// 主会话记忆工具审批策略（`allow` / `ask` / `deny`）。
   final ToolPolicy memoryWriteApproval;
   final bool proactiveInjectionEnabled;
   final bool autoConsolidationEnabled;
+
+  /// 最终生效的后台记忆更新方式（与主会话工具审批完全解耦）。
+  final MemoryUpdateMode backgroundUpdateMode;
+
+  /// 旧档案可用但全局记忆未开放时为 true：仅沿原档案兼容通道读取已迁移字段，不开放全局记忆检索。
+  final bool legacyProfileCompatOnly;
+
+  /// 权限受限说明（供界面与调试面板解释为何某项能力未生效）。
+  final List<String> restrictionReasons;
   final bool recentConversationsEnabled;
   final bool crossConversationSearchEnabled;
   final bool projectContextEnabled;
@@ -1099,10 +1709,35 @@ class EffectiveContextPolicy {
   final PersonalizationBudgetConfig budgetConfig;
   final int? assistantBudgetOverrideTokens;
 
+  /// 主会话工具审批别名（与 [memoryWriteApproval] 一致）。
+  ToolPolicy get mainSessionWriteApproval => memoryWriteApproval;
+
   bool get canReadMemory => memoryReadScope != MemoryAccessScope.none;
-  bool get canWriteMemory =>
+
+  /// 主会话工具是否允许写入（受写禁令、写范围与主会话工具审批共同约束）。
+  bool get canWriteMemoryByTool =>
+      !memoryWriteDisabled &&
       memoryWriteScope != MemoryAccessScope.none &&
       memoryWriteApproval != ToolPolicy.deny;
+
+  /// 兼容旧调用点（等同主会话工具可写）。
+  bool get canWriteMemory => canWriteMemoryByTool;
+
+  /// 后台整理是否允许入队与生成候选（独立于主会话 `memoryWriteApproval`）。
+  bool get canRunBackgroundConsolidation =>
+      !memoryWriteDisabled &&
+      autoConsolidationEnabled &&
+      memoryWriteScope != MemoryAccessScope.none &&
+      backgroundUpdateMode != MemoryUpdateMode.explicitOnly;
+
+  /// 后台整理是否允许直接自动提交常规变更（独立于主会话 `allow / ask / deny`）。
+  bool get canAutoCommitBackground =>
+      canRunBackgroundConsolidation &&
+      backgroundUpdateMode == MemoryUpdateMode.autoUpdate;
+
+  /// 是否允许人工审批提交待审候选（只受写禁令与写范围约束，不被主会话工具 `deny` 封死）。
+  bool get canApproveBackgroundCandidates =>
+      !memoryWriteDisabled && memoryWriteScope != MemoryAccessScope.none;
 
   /// 判断 [next] 相比当前冻结快照是否在任意权限维度上发生了收紧。
   bool isTightenedComparedTo(EffectiveContextPolicy previous) {
@@ -1114,8 +1749,12 @@ class EffectiveContextPolicy {
     }
     if (memoryReadScope.index < previous.memoryReadScope.index) return true;
     if (memoryWriteScope.index < previous.memoryWriteScope.index) return true;
+    if (!previous.memoryWriteDisabled && memoryWriteDisabled) return true;
     if (_approvalRank(memoryWriteApproval) >
         _approvalRank(previous.memoryWriteApproval)) {
+      return true;
+    }
+    if (backgroundUpdateMode.index > previous.backgroundUpdateMode.index) {
       return true;
     }
     if (previous.proactiveInjectionEnabled && !proactiveInjectionEnabled) {
@@ -1139,52 +1778,77 @@ class EffectiveContextPolicy {
     return false;
   }
 
-  /// 权限单调交集：用于运行中途取冻结快照与实时策略的更严格边界。
-  EffectiveContextPolicy intersect(
-    EffectiveContextPolicy live,
-  ) => EffectiveContextPolicy(
-    personalizationEnabled:
-        personalizationEnabled && live.personalizationEnabled,
-    isTemporarySession: isTemporarySession || live.isTemporarySession,
-    userProfileEnabled: userProfileEnabled && live.userProfileEnabled,
-    userInstructionsEnabled:
-        userInstructionsEnabled && live.userInstructionsEnabled,
-    memoryReadScope: MemoryAccessScope.restrict(
-      memoryReadScope,
-      live.memoryReadScope,
-    ),
-    memoryWriteScope: MemoryAccessScope.restrict(
+  /// 权限单调交集：用于运行中途与后台任务取冻结快照和实时策略的更严格边界。
+  EffectiveContextPolicy intersect(EffectiveContextPolicy live) {
+    final mergedWriteDisabled = memoryWriteDisabled || live.memoryWriteDisabled;
+    final mergedWriteScope = MemoryAccessScope.restrict(
       memoryWriteScope,
       live.memoryWriteScope,
-    ),
-    memoryWriteApproval: _stricterApproval(
-      memoryWriteApproval,
-      live.memoryWriteApproval,
-    ),
-    proactiveInjectionEnabled:
-        proactiveInjectionEnabled && live.proactiveInjectionEnabled,
-    autoConsolidationEnabled:
-        autoConsolidationEnabled && live.autoConsolidationEnabled,
-    recentConversationsEnabled:
-        recentConversationsEnabled && live.recentConversationsEnabled,
-    crossConversationSearchEnabled:
-        crossConversationSearchEnabled && live.crossConversationSearchEnabled,
-    projectContextEnabled: projectContextEnabled && live.projectContextEnabled,
-    environmentContextEnabled:
-        environmentContextEnabled && live.environmentContextEnabled,
-    uiPerceptionEnabled: uiPerceptionEnabled && live.uiPerceptionEnabled,
-    semanticHybridEnabled: semanticHybridEnabled && live.semanticHybridEnabled,
-    recentConversationLimit:
-        recentConversationLimit < live.recentConversationLimit
-        ? recentConversationLimit
-        : live.recentConversationLimit,
-    lookbackDays: lookbackDays < live.lookbackDays
-        ? lookbackDays
-        : live.lookbackDays,
-    budgetConfig: live.budgetConfig,
-    assistantBudgetOverrideTokens:
-        assistantBudgetOverrideTokens ?? live.assistantBudgetOverrideTokens,
-  );
+    );
+    final mergedBgMode =
+        (mergedWriteDisabled || mergedWriteScope == MemoryAccessScope.none)
+        ? MemoryUpdateMode.explicitOnly
+        : MemoryUpdateMode.stricter(
+            backgroundUpdateMode,
+            live.backgroundUpdateMode,
+          );
+    final mergedAutoConsolidation =
+        autoConsolidationEnabled &&
+        live.autoConsolidationEnabled &&
+        !mergedWriteDisabled &&
+        mergedWriteScope != MemoryAccessScope.none &&
+        mergedBgMode != MemoryUpdateMode.explicitOnly;
+    final mergedReadScope = MemoryAccessScope.restrict(
+      memoryReadScope,
+      live.memoryReadScope,
+    );
+    final mergedUserProfile = userProfileEnabled && live.userProfileEnabled;
+    return EffectiveContextPolicy(
+      personalizationEnabled:
+          personalizationEnabled && live.personalizationEnabled,
+      isTemporarySession: isTemporarySession || live.isTemporarySession,
+      userProfileEnabled: mergedUserProfile,
+      userInstructionsEnabled:
+          userInstructionsEnabled && live.userInstructionsEnabled,
+      memoryReadScope: mergedReadScope,
+      memoryWriteScope: mergedWriteScope,
+      memoryWriteDisabled: mergedWriteDisabled,
+      memoryWriteApproval: mergedWriteDisabled
+          ? ToolPolicy.deny
+          : _stricterApproval(memoryWriteApproval, live.memoryWriteApproval),
+      proactiveInjectionEnabled:
+          proactiveInjectionEnabled && live.proactiveInjectionEnabled,
+      autoConsolidationEnabled: mergedAutoConsolidation,
+      backgroundUpdateMode: mergedBgMode,
+      legacyProfileCompatOnly:
+          mergedUserProfile && !mergedReadScope.allowsGlobal,
+      restrictionReasons: {
+        ...restrictionReasons,
+        ...live.restrictionReasons,
+      }.toList(growable: false),
+      recentConversationsEnabled:
+          recentConversationsEnabled && live.recentConversationsEnabled,
+      crossConversationSearchEnabled:
+          crossConversationSearchEnabled && live.crossConversationSearchEnabled,
+      projectContextEnabled:
+          projectContextEnabled && live.projectContextEnabled,
+      environmentContextEnabled:
+          environmentContextEnabled && live.environmentContextEnabled,
+      uiPerceptionEnabled: uiPerceptionEnabled && live.uiPerceptionEnabled,
+      semanticHybridEnabled:
+          semanticHybridEnabled && live.semanticHybridEnabled,
+      recentConversationLimit:
+          recentConversationLimit < live.recentConversationLimit
+          ? recentConversationLimit
+          : live.recentConversationLimit,
+      lookbackDays: lookbackDays < live.lookbackDays
+          ? lookbackDays
+          : live.lookbackDays,
+      budgetConfig: live.budgetConfig,
+      assistantBudgetOverrideTokens:
+          assistantBudgetOverrideTokens ?? live.assistantBudgetOverrideTokens,
+    );
+  }
 
   /// 稳定的授权指纹，用于判断权限收紧与快照失效。
   String get authorizationFingerprint => sha256
@@ -1199,9 +1863,12 @@ class EffectiveContextPolicy {
     'userInstructionsEnabled': userInstructionsEnabled,
     'memoryReadScope': memoryReadScope.name,
     'memoryWriteScope': memoryWriteScope.name,
+    'memoryWriteDisabled': memoryWriteDisabled,
     'memoryWriteApproval': memoryWriteApproval.name,
     'proactiveInjectionEnabled': proactiveInjectionEnabled,
     'autoConsolidationEnabled': autoConsolidationEnabled,
+    'backgroundUpdateMode': backgroundUpdateMode.name,
+    if (legacyProfileCompatOnly) 'legacyProfileCompatOnly': true,
     'recentConversationsEnabled': recentConversationsEnabled,
     'crossConversationSearchEnabled': crossConversationSearchEnabled,
     'projectContextEnabled': projectContextEnabled,
@@ -1215,46 +1882,73 @@ class EffectiveContextPolicy {
       'assistantBudgetOverrideTokens': assistantBudgetOverrideTokens,
   };
 
-  factory EffectiveContextPolicy.fromJson(
-    Map<String, dynamic> json,
-  ) => EffectiveContextPolicy(
-    personalizationEnabled: json['personalizationEnabled'] as bool? ?? false,
-    isTemporarySession: json['isTemporarySession'] as bool? ?? false,
-    userProfileEnabled: json['userProfileEnabled'] as bool? ?? false,
-    userInstructionsEnabled: json['userInstructionsEnabled'] as bool? ?? false,
-    memoryReadScope: MemoryAccessScope.fromName(
+  /// 从持久化快照恢复授权边界；旧快照缺少 v27 新字段时按旧权限保守映射，不自动放宽为自动提交。
+  factory EffectiveContextPolicy.fromJson(Map<String, dynamic> json) {
+    final readScope = MemoryAccessScope.fromName(
       json['memoryReadScope'] as String?,
-    ),
-    memoryWriteScope: MemoryAccessScope.fromName(
+    );
+    final writeScope = MemoryAccessScope.fromName(
       json['memoryWriteScope'] as String?,
-    ),
-    memoryWriteApproval: toolPolicyFromName(
-      json['memoryWriteApproval'] as String?,
-    ),
-    proactiveInjectionEnabled:
-        json['proactiveInjectionEnabled'] as bool? ?? false,
-    autoConsolidationEnabled:
-        json['autoConsolidationEnabled'] as bool? ?? false,
-    recentConversationsEnabled:
-        json['recentConversationsEnabled'] as bool? ?? false,
-    crossConversationSearchEnabled:
-        json['crossConversationSearchEnabled'] as bool? ?? false,
-    projectContextEnabled: json['projectContextEnabled'] as bool? ?? true,
-    environmentContextEnabled:
-        json['environmentContextEnabled'] as bool? ?? true,
-    uiPerceptionEnabled: json['uiPerceptionEnabled'] as bool? ?? true,
-    semanticHybridEnabled: json['semanticHybridEnabled'] as bool? ?? true,
-    recentConversationLimit:
-        (json['recentConversationLimit'] as num?)?.toInt() ?? 5,
-    lookbackDays: (json['lookbackDays'] as num?)?.toInt() ?? 30,
-    budgetConfig: json['budgetConfig'] is Map<String, dynamic>
-        ? PersonalizationBudgetConfig.fromJson(
-            json['budgetConfig'] as Map<String, dynamic>,
-          )
-        : const PersonalizationBudgetConfig(),
-    assistantBudgetOverrideTokens:
-        (json['assistantBudgetOverrideTokens'] as num?)?.toInt(),
-  );
+    );
+    final approval = toolPolicyFromName(json['memoryWriteApproval'] as String?);
+    final autoConsolidation =
+        json['autoConsolidationEnabled'] as bool? ?? false;
+    final hasWriteDisabled = json.containsKey('memoryWriteDisabled');
+    final writeDisabled = hasWriteDisabled
+        ? (json['memoryWriteDisabled'] as bool? ?? false)
+        : (writeScope == MemoryAccessScope.none || approval == ToolPolicy.deny);
+    final parsedBgMode = MemoryUpdateMode.tryParse(
+      json['backgroundUpdateMode'] as String?,
+    );
+    final bgMode =
+        parsedBgMode ??
+        ((!autoConsolidation ||
+                writeDisabled ||
+                writeScope == MemoryAccessScope.none)
+            ? MemoryUpdateMode.explicitOnly
+            : MemoryUpdateMode.confirmBeforeUpdate);
+    final userProfileOn = json['userProfileEnabled'] as bool? ?? false;
+    return EffectiveContextPolicy(
+      personalizationEnabled: json['personalizationEnabled'] as bool? ?? false,
+      isTemporarySession: json['isTemporarySession'] as bool? ?? false,
+      userProfileEnabled: userProfileOn,
+      userInstructionsEnabled:
+          json['userInstructionsEnabled'] as bool? ?? false,
+      memoryReadScope: readScope,
+      memoryWriteScope: writeScope,
+      memoryWriteDisabled: writeDisabled,
+      memoryWriteApproval: approval,
+      proactiveInjectionEnabled:
+          json['proactiveInjectionEnabled'] as bool? ?? false,
+      autoConsolidationEnabled:
+          autoConsolidation &&
+          !writeDisabled &&
+          bgMode != MemoryUpdateMode.explicitOnly,
+      backgroundUpdateMode: bgMode,
+      legacyProfileCompatOnly:
+          json['legacyProfileCompatOnly'] as bool? ??
+          (userProfileOn && !readScope.allowsGlobal),
+      recentConversationsEnabled:
+          json['recentConversationsEnabled'] as bool? ?? false,
+      crossConversationSearchEnabled:
+          json['crossConversationSearchEnabled'] as bool? ?? false,
+      projectContextEnabled: json['projectContextEnabled'] as bool? ?? true,
+      environmentContextEnabled:
+          json['environmentContextEnabled'] as bool? ?? true,
+      uiPerceptionEnabled: json['uiPerceptionEnabled'] as bool? ?? true,
+      semanticHybridEnabled: json['semanticHybridEnabled'] as bool? ?? true,
+      recentConversationLimit:
+          (json['recentConversationLimit'] as num?)?.toInt() ?? 5,
+      lookbackDays: (json['lookbackDays'] as num?)?.toInt() ?? 30,
+      budgetConfig: json['budgetConfig'] is Map<String, dynamic>
+          ? PersonalizationBudgetConfig.fromJson(
+              json['budgetConfig'] as Map<String, dynamic>,
+            )
+          : const PersonalizationBudgetConfig(),
+      assistantBudgetOverrideTokens:
+          (json['assistantBudgetOverrideTokens'] as num?)?.toInt(),
+    );
+  }
 }
 
 int _approvalRank(ToolPolicy policy) => switch (policy) {
@@ -1282,6 +1976,12 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
           ? AssistantContextPolicy.fromLegacyScope(legacyAssistantMemoryScope)
           : const AssistantContextPolicy());
 
+  final reasons = <String>[];
+  if (isTemporarySession) reasons.add('临时会话已暂停个性化与记忆');
+  if (!global.personalizationEnabled) reasons.add('全局已暂停个性化');
+  if (assistant.personalizationEnabled == false) reasons.add('当前助手已暂停个性化');
+  if (session.personalizationDisabled) reasons.add('当前会话已暂停个性化');
+
   final personalizationOn =
       !isTemporarySession &&
       global.personalizationEnabled &&
@@ -1290,7 +1990,11 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
 
   final userProfileOn =
       personalizationOn && !isTemporarySession && !session.disableUserProfile;
+  if (session.disableUserProfile) reasons.add('当前会话已禁用个人资料');
   final userInstructionsOn = personalizationOn && !isTemporarySession;
+
+  if (!global.memoryEnabled) reasons.add('全局已关闭长期记忆');
+  if (session.disableMemory) reasons.add('当前会话已禁用记忆');
 
   final globalRead = (personalizationOn && global.memoryEnabled)
       ? global.memoryReadScope
@@ -1309,13 +2013,58 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
       ? MemoryAccessScope.none
       : MemoryAccessScope.restrict(globalWrite, assistantWrite);
 
-  final effectiveApproval =
-      (isTemporarySession || !personalizationOn || session.disableMemory)
+  if (assistant.memoryReadScope != null &&
+      assistant.memoryReadScope!.index < globalRead.index) {
+    reasons.add('当前助手收窄了记忆读取范围');
+  }
+  if (assistant.memoryWriteScope != null &&
+      assistant.memoryWriteScope!.index < globalWrite.index) {
+    reasons.add('当前助手收窄了记忆写入范围');
+  }
+
+  final writeDisabled =
+      isTemporarySession ||
+      !personalizationOn ||
+      session.disableMemory ||
+      !global.memoryEnabled ||
+      global.memoryWriteDisabled ||
+      (assistant.memoryWriteDisabled ?? false) ||
+      effectiveWrite == MemoryAccessScope.none;
+  if (global.memoryWriteDisabled) reasons.add('全局已禁止记忆写入');
+  if (assistant.memoryWriteDisabled == true) reasons.add('当前助手已禁止记忆写入');
+
+  final effectiveApproval = writeDisabled
       ? ToolPolicy.deny
       : _stricterApproval(
           global.memoryWriteApproval,
           assistant.memoryWriteApproval ?? global.memoryWriteApproval,
         );
+  if (!writeDisabled && effectiveApproval == ToolPolicy.deny) {
+    reasons.add('主会话记忆写入工具已禁止');
+  } else if (!writeDisabled &&
+      assistant.memoryWriteApproval != null &&
+      _approvalRank(assistant.memoryWriteApproval!) >
+          _approvalRank(global.memoryWriteApproval)) {
+    reasons.add('当前助手收紧了主会话写入审批');
+  }
+
+  var effectiveBgMode = writeDisabled
+      ? MemoryUpdateMode.explicitOnly
+      : global.dreaming.updateMode;
+  if (!writeDisabled && assistant.autoConsolidationEnabled == false) {
+    effectiveBgMode = MemoryUpdateMode.explicitOnly;
+    reasons.add('当前助手已关闭后台自动整理');
+  }
+  if (!writeDisabled && assistant.backgroundUpdateMode != null) {
+    final nextMode = MemoryUpdateMode.stricter(
+      effectiveBgMode,
+      assistant.backgroundUpdateMode!,
+    );
+    if (nextMode != effectiveBgMode) {
+      reasons.add('当前助手收紧了后台记忆更新方式');
+    }
+    effectiveBgMode = nextMode;
+  }
 
   final proactiveOn =
       personalizationOn &&
@@ -1327,14 +2076,9 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
       effectiveRead != MemoryAccessScope.none;
 
   final autoConsolidationOn =
-      personalizationOn &&
-      !isTemporarySession &&
-      !session.disableMemory &&
-      global.memoryEnabled &&
-      global.dreaming.enabled &&
-      (assistant.autoConsolidationEnabled ?? true) &&
+      !writeDisabled &&
       effectiveWrite != MemoryAccessScope.none &&
-      effectiveApproval != ToolPolicy.deny;
+      effectiveBgMode != MemoryUpdateMode.explicitOnly;
 
   final recentOn =
       personalizationOn &&
@@ -1373,9 +2117,13 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
     userInstructionsEnabled: userInstructionsOn,
     memoryReadScope: effectiveRead,
     memoryWriteScope: effectiveWrite,
+    memoryWriteDisabled: writeDisabled,
     memoryWriteApproval: effectiveApproval,
     proactiveInjectionEnabled: proactiveOn,
     autoConsolidationEnabled: autoConsolidationOn,
+    backgroundUpdateMode: effectiveBgMode,
+    legacyProfileCompatOnly: userProfileOn && !effectiveRead.allowsGlobal,
+    restrictionReasons: List.unmodifiable(reasons),
     recentConversationsEnabled: recentOn,
     crossConversationSearchEnabled: crossSearchOn,
     projectContextEnabled: projectOn,

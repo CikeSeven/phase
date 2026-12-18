@@ -10,12 +10,14 @@ import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_selection.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../../chat/active_conversation.dart';
 import '../../chat/chat_operation.dart';
@@ -143,18 +145,34 @@ Future<UiToolInvocationResult> executeGenerativeUiToolAction({
     }
 
     final channels = await runtimeFactory.commandSnapshots();
+    final personalizationRepo = await ref.read(
+      personalizationRepositoryProvider.future,
+    );
+    final globalSettings = await personalizationRepo.load();
+    final effectivePolicy = resolveEffectiveContextPolicy(
+      global: globalSettings,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+      isTemporarySession: thread.conversation.isTemporary,
+      sessionPolicy: thread.conversation.sessionContextPolicy,
+      hasProject: thread.conversation.projectId != null,
+    );
     final initialMode = thread.conversation.permissions.mode;
     final catalog = await runtimeFactory.catalog(
       assistantId: assistant?.id,
       inputMessageId: request.messageId,
       memoryScope: assistant?.memoryScope ?? MemoryScope.disabled,
       mode: initialMode,
+      conversationMode: thread.conversation.conversationMode,
       supportsTools: true,
       supportsImages: true,
       mcpServerIds: assistant?.mcpServerIds ?? const {},
       skillSnapshots: skillSnapshots,
       workspace: workspaceLease?.snapshot,
       channels: channels,
+      conversationId: request.conversationId,
+      projectId: thread.conversation.projectId,
+      effectivePolicy: effectivePolicy,
       generativeUiEnabled: assistant?.generativeUiEnabled ?? true,
     );
 
@@ -190,7 +208,10 @@ Future<UiToolInvocationResult> executeGenerativeUiToolAction({
         inputMessageId: request.messageId,
         configuration: RunConfiguration(
           mode: initialMode,
+          conversationMode: thread.conversation.conversationMode,
           memoryScope: assistant?.memoryScope ?? MemoryScope.disabled,
+          effectiveContextPolicy: effectivePolicy,
+          projectId: thread.conversation.projectId,
           connection: const RunConnection(
             profileId: 'generative_ui',
             protocol: 'openaiResponses',

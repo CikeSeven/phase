@@ -7,6 +7,7 @@ enum ModelRequestPurpose {
   conversationTitle,
   subagent,
   memoryConsolidation,
+  memoryEmbedding,
 }
 
 enum ModelRequestStatus {

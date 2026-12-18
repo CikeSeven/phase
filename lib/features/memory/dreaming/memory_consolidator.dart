@@ -1,12 +1,17 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:drift/drift.dart';
 
 import '../../../core/error/failure.dart';
 import '../../../core/error/provider_error.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
+import '../../../data/datasources/local/app_database.dart';
+import '../../../data/datasources/local/memory_search_fts.dart';
 import '../../../data/datasources/local/secure_key_storage.dart';
+import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/chat_chunk.dart';
 import '../../../data/models/chat_message.dart';
@@ -14,13 +19,15 @@ import '../../../data/models/chat_request.dart';
 import '../../../data/models/memory_consolidation.dart';
 import '../../../data/models/memory_entry.dart';
 import '../../../data/models/message_part.dart';
+import '../../../data/models/model_catalog.dart';
+import '../../../data/models/model_cost.dart';
 import '../../../data/models/model_request_record.dart';
+import '../../../data/models/model_routing.dart';
 import '../../../data/models/personalization.dart';
 import '../../../data/models/provider_gateway.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/token_usage.dart';
-import '../../../data/models/tool_policy.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
@@ -73,6 +80,8 @@ class MemoryConsolidator {
     required this.buildProvider,
     this.runs,
     this.credentials,
+    this.settings,
+    this.loadModelCatalog,
   });
 
   final ConversationRepository conversations;
@@ -85,6 +94,8 @@ class MemoryConsolidator {
   final ProviderProfileRepository profiles;
   final SecureKeyStorage keys;
   final ProviderCredentialResolver? credentials;
+  final SettingsStorage? settings;
+  final Future<ModelCatalog> Function()? loadModelCatalog;
   final AiProvider Function(ProviderProfile, String) buildProvider;
 
   AgentRunRepository get _runRepo =>
@@ -92,26 +103,45 @@ class MemoryConsolidator {
 
   static const int maxInitialScanMessages = 40;
   static const int maxBatchMessages = 40;
+  static const int maxConsecutiveFailures = 3;
+  static const Duration initialFailureBackoff = Duration(minutes: 2);
+
+  /// 计算同一批次连续失败后的指数退避窗口（1 次 2 分钟，2 次 8 分钟，上限 60 分钟）。
+  static Duration failureBackoffForAttempts(int consecutiveFailures) {
+    if (consecutiveFailures <= 0) return Duration.zero;
+    final minutes =
+        initialFailureBackoff.inMinutes *
+        (1 << ((consecutiveFailures - 1) * 2).clamp(0, 6));
+    return Duration(minutes: math.min(60, minutes));
+  }
 
   static const _systemPrompt =
       '你是长期记忆整理器。根据新增对话片段与已有长期记忆，提取稳定、可复用的用户事实、偏好或项目知识，'
-      '去重、合并冲突并淘汰失效条目。仅返回严格 JSON 对象，结构为：'
+      '去重、合并冲突、淘汰失效条目，并按主题增量维护个人摘要。仅返回严格 JSON 对象，结构为：'
       '{"operations":[{"kind":"create|update|replace|merge|disable|rebuildSummary",'
       '"scopeType":"global|assistant|project","targetId":"可选","targetIds":["可选"],'
-      '"expectedRevision":1,"content":"简洁客观的记忆正文","category":"fact|preference|project|experience|assistantKnowledge|other",'
-      '"sourceMessageIds":["消息ID"],"reason":"变更原因","confidence":0.85}]}。'
-      '只提取用户明确陈述或反复体现的稳定信息，不把助手自身的猜测、临时寒暄或一次性问答写入记忆。'
-      '如果没有值得保存或更新的条目，返回 {"operations":[]}。';
+      '"expectedRevision":1,"topic":"主题标签（如称呼/职业/偏好/项目）","content":"简洁客观的记忆正文",'
+      '"category":"fact|preference|project|experience|assistantKnowledge|other",'
+      '"sourceMessageIds":["消息ID"],"reason":"变更原因","confidence":0.85,'
+      '"items":[{"topic":"主题","text":"要点","condition":"可选适用条件",'
+      '"sourceEntryIds":["条目ID"],"sourceRevisions":{"条目ID":1}}]}]}。'
+      '约束：仅提取用户明确陈述或反复体现的稳定信息，不写入临时寒暄或一次性问答；'
+      '不得修改、合并、停用或通过新建同义条目绕过 locked=true 的已锁定记忆，摘要中须保留锁定条目原文与适用条件；'
+      '不得尝试修改助手人格、全局指令、行为模板或权限开关。'
+      '如无需要保存或更新的内容，返回 {"operations":[]}。';
 
-  /// 检查指定会话是否有足够的新增有效消息并按幂等键入队；不扫描临时会话或未授权会话。
+  /// 检查指定会话是否有足够的新增有效消息并按幂等键入队；不扫描临时会话、临时消息或未授权会话。
   Future<MemoryConsolidationJob?> enqueueConversationIfEligible(
     String conversationId, {
     bool ignoreThreshold = false,
+    bool? respectBackoff,
+    DateTime? now,
   }) async {
     final global = await personalization.load();
     if (!global.personalizationEnabled ||
         !global.memoryEnabled ||
-        !global.dreaming.enabled) {
+        global.memoryWriteDisabled ||
+        global.dreaming.updateMode == MemoryUpdateMode.explicitOnly) {
       return null;
     }
     final thread = await conversations.getThread(conversationId);
@@ -131,7 +161,7 @@ class MemoryConsolidator {
       sessionPolicy: conv.sessionContextPolicy,
       hasProject: conv.projectId != null,
     );
-    if (!policy.autoConsolidationEnabled || !policy.canWriteMemory) {
+    if (!policy.canRunBackgroundConsolidation) {
       return null;
     }
 
@@ -152,6 +182,26 @@ class MemoryConsolidator {
         : incremental.sublist(0, maxBatchMessages);
     final messageIds = [for (final m in batch) m.id];
     final versionHash = _messagesVersionHash(batch);
+
+    // 同一增量批次连续失败达上限后暂停入队（直至新消息改变 sourceVersionHash）；未达上限时按指数退避冷却。
+    final failureState = await consolidation.getBatchFailureBackoff(
+      conversationId,
+      versionHash,
+    );
+    if (failureState.count >= maxConsecutiveFailures) {
+      return null;
+    }
+    final enforceBackoff = respectBackoff ?? !ignoreThreshold;
+    if (enforceBackoff &&
+        failureState.count > 0 &&
+        failureState.lastFailedAt != null) {
+      final current = now ?? DateTime.now();
+      final backoff = failureBackoffForAttempts(failureState.count);
+      if (current.difference(failureState.lastFailedAt!) < backoff) {
+        return null;
+      }
+    }
+
     final idempotencyKey = sha256
         .convert(
           utf8.encode(
@@ -171,7 +221,7 @@ class MemoryConsolidator {
       messageIds: messageIds,
       sourceVersionHash: versionHash,
       status: ConsolidationJobStatus.queued,
-      createdAt: DateTime.now(),
+      createdAt: now ?? DateTime.now(),
     );
     final result = await consolidation.enqueueIfAbsent(job);
     return result.job;
@@ -379,11 +429,21 @@ class MemoryConsolidator {
 
     AiProvider? provider;
     ProviderRuntimeCredentials? creds;
+    ModelCatalog? catalog;
     String? requestId;
+    String? promptPayload;
+    final texts = <String, String>{};
     TokenUsage? usage;
     String? responseModel;
     final stopwatch = Stopwatch()..start();
     try {
+      if (loadModelCatalog != null) {
+        try {
+          catalog = await loadModelCatalog!();
+        } on Object {
+          catalog = null;
+        }
+      }
       final resolver = credentials ?? ProviderCredentialResolver(keys);
       creds = await resolver.resolve(targetProfile);
       provider = buildAiProviderWithCredentials(
@@ -466,10 +526,16 @@ class MemoryConsolidator {
           projectId: job.projectId,
         );
       }
+      final existingSummaries = await _loadReadableSummaries(
+        scope: readableWritableScope,
+        assistantId: job.assistantId,
+        projectId: job.projectId,
+      );
 
-      final promptPayload = _buildConsolidationUserPrompt(
+      promptPayload = _buildConsolidationUserPrompt(
         messages: preSendValid,
         existingMemories: existingMemories,
+        existingSummaries: existingSummaries,
         policy: preSendPolicy,
         assistantId: job.assistantId,
         projectId: job.projectId,
@@ -514,7 +580,6 @@ class MemoryConsolidator {
       );
       await requests.start(requestId);
 
-      final texts = <String, String>{};
       var streamCompleted = false;
       var unexpectedToolCall = false;
       await for (final chunk in provider.streamChat(chatRequest)) {
@@ -548,7 +613,23 @@ class MemoryConsolidator {
       stopwatch.stop();
 
       final latencyMs = stopwatch.elapsedMilliseconds;
-      final estimatedCost = estimateConsolidationCostUsd(usage);
+      final responseText = texts.values.join('\n');
+      final fullInputText = '$_systemPrompt\n$promptPayload';
+      final effectiveQuotaUsage = _resolveQuotaUsage(
+        usage,
+        inputText: fullInputText,
+        outputText: responseText,
+      );
+      final estimatedCost = estimateConsolidationCostUsd(
+        usage,
+        catalog: catalog,
+        presetId: targetProfile.presetId,
+        requestedModelId: targetModelId,
+        responseModelId: responseModel,
+        protocol: targetProfile.protocol.name,
+        inputText: fullInputText,
+        outputText: responseText,
+      );
       if (!streamCompleted || unexpectedToolCall) {
         await requests.settle(
           requestId,
@@ -561,7 +642,7 @@ class MemoryConsolidator {
         );
         final incompleteJob = job.copyWith(
           status: ConsolidationJobStatus.failed,
-          usage: usage,
+          usage: effectiveQuotaUsage,
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
           errorMessage: unexpectedToolCall
@@ -594,7 +675,7 @@ class MemoryConsolidator {
       if (postCheck.cancelReason != null) {
         final rejectedLate = job.copyWith(
           status: ConsolidationJobStatus.cancelled,
-          usage: usage,
+          usage: effectiveQuotaUsage,
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
           errorMessage: '迟到提交已拒绝：${postCheck.cancelReason}',
@@ -616,7 +697,7 @@ class MemoryConsolidator {
           _messagesVersionHash(postValidMessages) != effectiveVersionHash) {
         final staleBranchJob = job.copyWith(
           status: ConsolidationJobStatus.cancelled,
-          usage: usage,
+          usage: effectiveQuotaUsage,
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
           errorMessage: '整理期间对话分支或消息内容已变化，已取消提交并重新排队',
@@ -630,10 +711,8 @@ class MemoryConsolidator {
         return settled;
       }
 
-      final liveGlobal = postCheck.global!;
       final livePolicy = postCheck.policy!;
       final processedMessageIds = [for (final m in postValidMessages) m.id];
-      final responseText = texts.values.join('\n');
       final parsed = parseConsolidationResponse(
         responseText,
         defaultAssistantId: job.assistantId,
@@ -643,7 +722,7 @@ class MemoryConsolidator {
       if (!parsed.valid) {
         final invalidJob = job.copyWith(
           status: ConsolidationJobStatus.failed,
-          usage: usage,
+          usage: effectiveQuotaUsage,
           latencyMs: latencyMs,
           estimatedCostUsd: estimatedCost,
           errorMessage: parsed.error ?? '整理模型返回内容格式无效或被截断，稍后将重试',
@@ -659,9 +738,8 @@ class MemoryConsolidator {
         validMessageIds: processedMessageIds.toSet(),
       );
 
-      final canAutoCommit =
-          liveGlobal.dreaming.writePolicy != DreamingWritePolicy.reviewOnly &&
-          livePolicy.memoryWriteApproval == ToolPolicy.allow;
+      // 后台自动提交严格遵循独立的 backgroundUpdateMode（与主会话 memoryWriteApproval 解耦）。
+      final canAutoCommit = livePolicy.canAutoCommitBackground;
 
       try {
         return await memories.db.transaction(() async {
@@ -679,7 +757,7 @@ class MemoryConsolidator {
               sourceVersionHash: effectiveVersionHash,
               status: ConsolidationJobStatus.completed,
               candidateOps: const [],
-              usage: usage,
+              usage: effectiveQuotaUsage,
               latencyMs: latencyMs,
               estimatedCostUsd: estimatedCost,
               finishedAt: DateTime.now(),
@@ -703,7 +781,7 @@ class MemoryConsolidator {
               sourceVersionHash: effectiveVersionHash,
               status: ConsolidationJobStatus.awaitingApproval,
               candidateOps: validatedOps,
-              usage: usage,
+              usage: effectiveQuotaUsage,
               latencyMs: latencyMs,
               estimatedCostUsd: estimatedCost,
             );
@@ -720,24 +798,81 @@ class MemoryConsolidator {
             return awaitingJob;
           }
 
-          // 自动提交模式（仍不越权覆盖或移除用户已确认条目：此类高冲突操作转待审批）。
-          final nextOps = <ConsolidationCandidateOp>[];
+          // 自动更新模式：常规新增、纠正推断、去重合并与摘要直接提交；
+          // 仅涉及 locked 或与已确认/旧不明确认条目存在不可安全消歧冲突的操作转待处理。
+          final resolvedByIndex = List<ConsolidationCandidateOp?>.filled(
+            validatedOps.length,
+            null,
+          );
+          final mutatedScopes = <(MemoryScopeType, String?)>{};
+          final refreshedScopes = <(MemoryScopeType, String?)>{};
           var hasPendingReview = false;
-          for (final op in validatedOps) {
-            final requiresManualReview = await _conflictsWithUserConfirmed(op);
-            if (requiresManualReview) {
-              hasPendingReview = true;
-              nextOps.add(op);
+
+          for (var i = 0; i < validatedOps.length; i++) {
+            final op = validatedOps[i];
+            if (op.kind == ConsolidationCandidateOpKind.rebuildSummary) {
               continue;
             }
-            final ok = await _commitValidatedOp(
+            final reviewCheck = await _requiresManualReviewInAutoMode(op);
+            if (reviewCheck.requiresReview) {
+              hasPendingReview = true;
+              resolvedByIndex[i] = op;
+              continue;
+            }
+            final outcome = await _commitValidatedOp(
               op,
               job: job,
               policy: livePolicy,
-              modelId: targetModelId,
+              modelId: responseModel ?? targetModelId,
+              isManualApproval: false,
+              deferSummaryRefresh: true,
             );
-            nextOps.add(op.copyWith(approved: ok));
+            if (outcome.committed) {
+              mutatedScopes.add((op.scopeType, op.ownerId));
+            }
+            resolvedByIndex[i] = op.copyWith(
+              approved: outcome.committed,
+              resolutionStatus: outcome.status,
+              resolutionDetail: outcome.detail,
+            );
           }
+
+          for (var i = 0; i < validatedOps.length; i++) {
+            final op = validatedOps[i];
+            if (op.kind != ConsolidationCandidateOpKind.rebuildSummary) {
+              continue;
+            }
+            final outcome = await _commitValidatedOp(
+              op,
+              job: job,
+              policy: livePolicy,
+              modelId: responseModel ?? targetModelId,
+              isManualApproval: false,
+              proposedSummaryItems: parsed.summaryItemsByOpId[op.id],
+            );
+            if (outcome.committed) {
+              refreshedScopes.add((op.scopeType, op.ownerId));
+            }
+            resolvedByIndex[i] = op.copyWith(
+              approved: outcome.committed,
+              resolutionStatus: outcome.status,
+              resolutionDetail: outcome.detail,
+            );
+          }
+
+          for (final scope in mutatedScopes) {
+            if (refreshedScopes.contains(scope)) continue;
+            await _refreshStructuredSummaryTx(
+              scopeType: scope.$1,
+              ownerId: scope.$2,
+              sourceModel: 'local-deterministic',
+            );
+          }
+
+          final nextOps = [
+            for (var i = 0; i < validatedOps.length; i++)
+              resolvedByIndex[i] ?? validatedOps[i],
+          ];
 
           final finalJob = job.copyWith(
             messageIds: processedMessageIds,
@@ -746,7 +881,7 @@ class MemoryConsolidator {
                 ? ConsolidationJobStatus.awaitingApproval
                 : ConsolidationJobStatus.completed,
             candidateOps: nextOps,
-            usage: usage,
+            usage: effectiveQuotaUsage,
             latencyMs: latencyMs,
             estimatedCostUsd: estimatedCost,
             finishedAt: hasPendingReview ? null : DateTime.now(),
@@ -782,13 +917,33 @@ class MemoryConsolidator {
               : 'consolidationFailed',
         );
       }
+      final partialOutput = texts.values.join('\n');
+      final hasUsageOrPartial = usage != null || partialOutput.isNotEmpty;
+      final fullInputText = promptPayload == null
+          ? null
+          : '$_systemPrompt\n$promptPayload';
       final failedJob = job.copyWith(
         status: ConsolidationJobStatus.failed,
-        usage: usage,
+        usage: hasUsageOrPartial
+            ? _resolveQuotaUsage(
+                usage,
+                inputText: fullInputText,
+                outputText: partialOutput,
+              )
+            : null,
         latencyMs: stopwatch.elapsedMilliseconds,
-        estimatedCostUsd: usage == null
-            ? null
-            : estimateConsolidationCostUsd(usage),
+        estimatedCostUsd: hasUsageOrPartial
+            ? estimateConsolidationCostUsd(
+                usage,
+                catalog: catalog,
+                presetId: targetProfile.presetId,
+                requestedModelId: targetModelId,
+                responseModelId: responseModel,
+                protocol: targetProfile.protocol.name,
+                inputText: fullInputText,
+                outputText: partialOutput,
+              )
+            : null,
         errorMessage: _formatConsolidationError(
           error,
           creds: creds,
@@ -802,7 +957,7 @@ class MemoryConsolidator {
     }
   }
 
-  /// 用户批准单条待审批整理候选并事务提交（同一任务内串行执行，且实时复核作用域与归属）。
+  /// 用户批准单条待审批整理候选并事务提交（同一任务内串行执行，且实时复核授权、来源非临时、抑制、锁定与目标版本）。
   Future<bool> approveCandidateOp(String jobId, String opId) =>
       consolidation.runSerializedForJob(jobId, () async {
         final job = await consolidation.getJob(jobId);
@@ -817,7 +972,8 @@ class MemoryConsolidator {
         if (check.cancelReason != null) {
           throw OperationFailure(check.cancelReason!);
         }
-        if (check.policy == null || !check.policy!.canWriteMemory) {
+        if (check.policy == null ||
+            !check.policy!.canApproveBackgroundCandidates) {
           throw const OperationFailure('当前记忆写入策略已停用，无法提交该候选');
         }
 
@@ -826,8 +982,22 @@ class MemoryConsolidator {
           throw const OperationFailure('目标记忆作用域已超出当前允许写入范围，无法提交该候选');
         }
 
-        // 审批提交前复核来源消息仍完整位于当前活跃分支且正文未变化，拒绝基于旧分支或已改写消息的候选。
+        // 审批提交前复核来源消息仍完整位于当前活跃分支、非临时消息且正文未变化。
         final currentBranch = check.thread!.branch;
+        final wantedIds = job.messageIds.toSet();
+        final hasTemporarySource = currentBranch.any(
+          (m) => wantedIds.contains(m.id) && m.wasTemporary,
+        );
+        if (hasTemporarySource) {
+          await consolidation.recordCandidateOpDecision(
+            jobId: jobId,
+            opId: opId,
+            approved: false,
+            resolutionStatus: CandidateOpResolutionStatus.invalidated,
+            resolutionDetail: '来源消息属于临时会话内容，不可写入长期记忆',
+          );
+          return false;
+        }
         final resolvedJobMessages = _resolveJobMessages(
           currentBranch,
           job.messageIds,
@@ -846,29 +1016,33 @@ class MemoryConsolidator {
             jobId: jobId,
             opId: opId,
             approved: false,
-            allowRejectedStatus: true,
+            resolutionStatus: CandidateOpResolutionStatus.expired,
+            resolutionDetail: '来源对话分支或消息内容已变化，该建议已过期',
           );
           return false;
         }
 
         return memories.db.transaction(() async {
-          final committed = await _commitValidatedOp(
+          final outcome = await _commitValidatedOp(
             op,
             job: job,
             policy: check.policy!,
             modelId: job.modelId,
+            isManualApproval: true,
             excludeConsolidationJobId: jobId,
             excludeConsolidationOpId: opId,
           );
           final recorded = await consolidation.recordCandidateOpDecision(
             jobId: jobId,
             opId: opId,
-            approved: committed,
+            approved: outcome.committed,
+            resolutionStatus: outcome.status,
+            resolutionDetail: outcome.detail,
           );
           if (!recorded) {
             throw const OperationFailure('候选审批状态已变更，请刷新后重试');
           }
-          return committed;
+          return outcome.committed;
         });
       });
 
@@ -896,6 +1070,7 @@ class MemoryConsolidator {
       opId: opId,
       approved: false,
       allowRejectedStatus: true,
+      resolutionStatus: CandidateOpResolutionStatus.rejected,
     );
   });
 
@@ -920,7 +1095,16 @@ class MemoryConsolidator {
         thread: null,
       );
     }
-    if (!allowWhenDreamingOff && !global.dreaming.enabled) {
+    if (global.memoryWriteDisabled) {
+      return (
+        cancelReason: '全局已禁止记忆写入',
+        global: global,
+        policy: null,
+        thread: null,
+      );
+    }
+    if (!allowWhenDreamingOff &&
+        global.dreaming.updateMode == MemoryUpdateMode.explicitOnly) {
       return (
         cancelReason: '自动记忆整理已关闭',
         global: global,
@@ -978,10 +1162,14 @@ class MemoryConsolidator {
         ? EffectiveContextPolicy.fromJson(job.scopeSnapshot)
         : null;
     final effective = frozen == null ? live : frozen.intersect(live);
-    if (!effective.canWriteMemory ||
-        (!allowWhenDreamingOff && !effective.autoConsolidationEnabled)) {
+    final authorized = allowWhenDreamingOff
+        ? effective.canApproveBackgroundCandidates
+        : effective.canRunBackgroundConsolidation;
+    if (!authorized) {
       return (
-        cancelReason: '助手或会话策略已收紧，禁止自动整理写入',
+        cancelReason: allowWhenDreamingOff
+            ? '当前记忆写入已被禁止或范围已关闭，无法提交该候选'
+            : '助手或会话策略已收紧，禁止自动整理写入',
         global: global,
         policy: effective,
         thread: thread,
@@ -1159,12 +1347,40 @@ class MemoryConsolidator {
         ? sourceProfileIds.single
         : null;
 
-    final configured = global.dreaming.modelSelection;
-    if (configured != null) {
-      final target = byId[configured.profileId];
-      if (target == null) {
-        return (profile: null, modelId: null, error: '指定的整理模型服务商已不存在');
+    // 优先读取按用途模型路由 memoryConsolidation；仅在尚未迁移且未绑定时一次性回退旧 dreaming.modelSelection。
+    var routing = settings?.readModelRouting() ?? const ModelRoutingConfig();
+    if (!routing.memoryConsolidationMigrated &&
+        routing.memoryConsolidation == null &&
+        global.dreaming.modelSelection != null) {
+      final migrated = routing.withBinding(
+        ModelRoutingRole.memoryConsolidation,
+        global.dreaming.modelSelection,
+      );
+      if (settings != null) {
+        try {
+          await settings!.writeModelRouting(migrated);
+        } on Object {
+          // 路由持久化失败时本次仍沿用已解析的回退值，不阻断整理。
+        }
       }
+      routing = migrated;
+    }
+
+    final resolvedRole = resolveModelRole(
+      role: ModelRoutingRole.memoryConsolidation,
+      routing: routing,
+      profiles: allProfiles,
+    );
+    if (resolvedRole.isUnavailable) {
+      return (
+        profile: null,
+        modelId: null,
+        error: resolvedRole.unavailableReason ?? '指定的整理模型不可用',
+      );
+    }
+    if (resolvedRole.isResolved && resolvedRole.selection != null) {
+      final target = resolvedRole.selection!.profile;
+      final modelId = resolvedRole.selection!.model;
       if (!global.dreaming.allowCrossProvider &&
           requiredProfileId != null &&
           target.id != requiredProfileId) {
@@ -1174,17 +1390,25 @@ class MemoryConsolidator {
           error: '整理模型与原会话属于不同服务商，未开启跨服务商传输授权',
         );
       }
-      return (profile: target, modelId: configured.modelId, error: null);
+      return (profile: target, modelId: modelId, error: null);
+    }
+
+    bool isModelUsable(ProviderProfile profile, String modelId) {
+      if (modelId.trim().isEmpty) return false;
+      final matched = profile.models.where((m) => m.id == modelId).firstOrNull;
+      if (matched != null && !matched.enabled) return false;
+      return true;
     }
 
     String? pickModelFor(ProviderProfile profile) {
       final override = thread.conversation.modelSelectionOverride;
       if (override != null &&
           override.profileId == profile.id &&
-          override.modelId.isNotEmpty) {
+          isModelUsable(profile, override.modelId)) {
         return override.modelId;
       }
-      if (profile.defaultModel != null && profile.defaultModel!.isNotEmpty) {
+      if (profile.defaultModel != null &&
+          isModelUsable(profile, profile.defaultModel!)) {
         return profile.defaultModel;
       }
       return profile.models.where((m) => m.enabled).firstOrNull?.id;
@@ -1221,30 +1445,44 @@ class MemoryConsolidator {
     return (profile: null, modelId: null, error: '缺少可用的整理模型');
   }
 
+  /// 仅筛选当前分支中已完成、非临时（`wasTemporary == false`）且位于检查点之后的有效对话消息。
   List<ChatMessage> _selectIncrementalMessages(
     List<ChatMessage> branch, {
     required MemoryConsolidationCheckpoint? checkpoint,
   }) {
+    bool isEligible(ChatMessage m) =>
+        !m.wasTemporary &&
+        (m.role == ChatRole.user || m.role == ChatRole.assistant) &&
+        m.status == MessageStatus.completed &&
+        m.text.trim().isNotEmpty;
+
+    if (checkpoint == null || checkpoint.lastMessageId == null) {
+      return [
+        for (final m in branch)
+          if (isEligible(m)) m,
+      ];
+    }
+    // 先在完整分支中定位锚点消息（允许锚点本身是恢复普通模式前留下的临时消息），仅截取其后的非临时消息。
+    final anchorIndex = branch.indexWhere(
+      (m) => m.id == checkpoint.lastMessageId,
+    );
+    if (anchorIndex >= 0) {
+      if (anchorIndex + 1 >= branch.length) return const [];
+      return [
+        for (final m in branch.sublist(anchorIndex + 1))
+          if (isEligible(m)) m,
+      ];
+    }
     final eligible = [
       for (final m in branch)
-        if ((m.role == ChatRole.user || m.role == ChatRole.assistant) &&
-            m.status == MessageStatus.completed &&
-            m.text.trim().isNotEmpty)
-          m,
+        if (isEligible(m)) m,
     ];
-    if (eligible.isEmpty) return const [];
-    if (checkpoint == null || checkpoint.lastMessageId == null) {
+    if (eligible.isEmpty || checkpoint.lastMessageAt == null) {
       return eligible;
     }
-    final idx = eligible.indexWhere((m) => m.id == checkpoint.lastMessageId);
-    if (idx < 0) {
-      return checkpoint.lastMessageAt == null
-          ? eligible
-          : eligible
-                .where((m) => m.createdAt.isAfter(checkpoint.lastMessageAt!))
-                .toList();
-    }
-    return idx + 1 >= eligible.length ? const [] : eligible.sublist(idx + 1);
+    return eligible
+        .where((m) => m.createdAt.isAfter(checkpoint.lastMessageAt!))
+        .toList();
   }
 
   List<ChatMessage> _resolveJobMessages(
@@ -1255,6 +1493,7 @@ class MemoryConsolidator {
     return [
       for (final m in branch)
         if (wanted.contains(m.id) &&
+            !m.wasTemporary &&
             (m.role == ChatRole.user || m.role == ChatRole.assistant) &&
             m.status == MessageStatus.completed &&
             m.text.trim().isNotEmpty)
@@ -1416,6 +1655,7 @@ class MemoryConsolidator {
           expectedRevision: frozenRevision,
           expectedRevisions: frozenMergeRevisions,
           content: op.content.trim(),
+          topic: op.topic.trim(),
           category: op.category,
           sourceMessageIds: validSources,
           reason: op.reason,
@@ -1445,53 +1685,226 @@ class MemoryConsolidator {
           op.ownerId == job.projectId,
   };
 
-  /// 用户已确认记忆上的任何更新、替换、停用或合并均强制转人工审批，不以模型自报置信度放行。
-  Future<bool> _conflictsWithUserConfirmed(ConsolidationCandidateOp op) async {
+  /// 评估 `autoUpdate` 模式下该候选是否触及保护边界并必须转待处理：
+  /// - 任何目标（主条目或合并次级条目）命中 `locked`、`isUserConfirmed` 或 `legacyConfirmationUnknown`；
+  /// - 新增或改写正文/主题时与同作用域已锁定或已确认条目构成同主题单值冲突或高相似同义绕过。
+  Future<({bool requiresReview, String? reason})>
+  _requiresManualReviewInAutoMode(ConsolidationCandidateOp op) async {
+    if (op.kind == ConsolidationCandidateOpKind.rebuildSummary) {
+      return (requiresReview: false, reason: null);
+    }
     final affectedIds = <String>{
       if (op.targetId != null && op.targetId!.isNotEmpty) op.targetId!,
       for (final id in op.targetIds)
         if (id.isNotEmpty) id,
     };
-    if (affectedIds.isEmpty) return false;
     for (final id in affectedIds) {
       final entry = await memories.getById(id);
-      if (entry != null && entry.isUserConfirmed) {
-        return true;
+      if (entry == null) continue;
+      if (entry.locked) {
+        return (requiresReview: true, reason: '涉及已锁定记忆，后台无权自动改写');
+      }
+      if (entry.isProtectedFromBackgroundOverwrite) {
+        return (requiresReview: true, reason: '涉及已确认记忆，需确认后更改');
       }
     }
-    return false;
+
+    // 防止通过新建或修改非确认条目来同义/同主题绕过锁定或已确认事实。
+    if (op.kind != ConsolidationCandidateOpKind.disable &&
+        op.content.trim().isNotEmpty) {
+      final scopeEntries = await _loadActiveScopeEntries(
+        scopeType: op.scopeType,
+        ownerId: op.ownerId,
+      );
+      final normalizedOpTopic = _normalizeTopicKey(op.topic);
+      for (final existing in scopeEntries) {
+        if (affectedIds.contains(existing.id)) continue;
+        if (!existing.isProtectedFromBackgroundOverwrite) continue;
+
+        final existingTopic = _normalizeTopicKey(_resolveEntryTopic(existing));
+        final sameTopic =
+            normalizedOpTopic.isNotEmpty &&
+            existingTopic.isNotEmpty &&
+            normalizedOpTopic == existingTopic;
+        final similarity = lexicalSemanticSimilarity(
+          op.content,
+          existing.content,
+        );
+
+        if (existing.locked) {
+          if (sameTopic || similarity >= 0.45) {
+            return (requiresReview: true, reason: '与已锁定记忆同主题或内容冲突，禁止后台绕过写入');
+          }
+          continue;
+        }
+        // 已确认或 v26 来源不明条目：仅单值身份维度同主题冲突或高相似同义冲突时留待处理，常规新事实零审批。
+        if ((sameTopic && _isSingleValuedIdentityTopic(normalizedOpTopic)) ||
+            similarity >= 0.55) {
+          return (requiresReview: true, reason: '与已确认记忆存在潜在冲突，留待处理');
+        }
+      }
+    }
+    return (requiresReview: false, reason: null);
   }
 
-  Future<bool> _commitValidatedOp(
+  Future<_CommitOpOutcome> _commitValidatedOp(
     ConsolidationCandidateOp op, {
     required MemoryConsolidationJob job,
     required EffectiveContextPolicy policy,
+    required bool isManualApproval,
     String? modelId,
     String? excludeConsolidationJobId,
     String? excludeConsolidationOpId,
+    bool deferSummaryRefresh = false,
+    List<MemorySummaryItem>? proposedSummaryItems,
   }) async {
-    if (!policy.canWriteMemory ||
+    final authorized = isManualApproval
+        ? policy.canApproveBackgroundCandidates
+        : policy.canAutoCommitBackground;
+    if (!authorized ||
         !_isCandidateScopeAllowed(op, policy: policy, job: job)) {
-      return false;
+      return const _CommitOpOutcome(
+        committed: false,
+        status: CandidateOpResolutionStatus.invalidated,
+        detail: '当前记忆写入策略或作用域不允许提交该建议',
+      );
     }
+
+    final now = DateTime.now();
+    final approvedAt = isManualApproval ? now : null;
     final sources = [
       for (final msgId in op.sourceMessageIds)
         MemorySourceRef(
           conversationId: job.conversationId,
           messageId: msgId,
-          recordedAt: DateTime.now(),
+          recordedAt: now,
         ),
     ];
+
     try {
+      // 对所有写入正文的候选统一复查遗忘抑制，防止审批或更新阶段复活已遗忘主题。
+      if (op.kind == ConsolidationCandidateOpKind.create ||
+          op.kind == ConsolidationCandidateOpKind.update ||
+          op.kind == ConsolidationCandidateOpKind.replace ||
+          op.kind == ConsolidationCandidateOpKind.merge) {
+        final suppressed = await memories.findMatchingSuppression(
+          content: op.content,
+          scopeType: op.scopeType,
+          ownerId: op.ownerId,
+          sourceMessageIds: op.sourceMessageIds,
+        );
+        if (suppressed != null) {
+          return _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.invalidated,
+            detail: '命中遗忘抑制记录（${suppressed.topicLabel}），已阻止写入',
+          );
+        }
+      }
+
+      // 针对已有条目的修改在写入前统一校验目标存在、作用域、锁定状态与乐观锁版本（含合并次级项）。
+      if (op.kind == ConsolidationCandidateOpKind.update ||
+          op.kind == ConsolidationCandidateOpKind.replace ||
+          op.kind == ConsolidationCandidateOpKind.disable ||
+          op.kind == ConsolidationCandidateOpKind.merge) {
+        if (op.targetId == null ||
+            op.targetId!.isEmpty ||
+            op.expectedRevision == null) {
+          return const _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.expired,
+            detail: '候选缺少目标记忆标识或版本快照，已过期',
+          );
+        }
+        final target = await memories.getById(op.targetId!);
+        if (target == null) {
+          return const _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.expired,
+            detail: '目标记忆已删除，该建议已过期',
+          );
+        }
+        if (target.scopeType != op.scopeType || target.ownerId != op.ownerId) {
+          return const _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.invalidated,
+            detail: '目标记忆作用域已不匹配',
+          );
+        }
+        if (target.locked) {
+          return const _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.invalidated,
+            detail: '目标记忆已锁定，后台候选不可覆盖',
+          );
+        }
+        if (target.revision != op.expectedRevision) {
+          return _CommitOpOutcome(
+            committed: false,
+            status: CandidateOpResolutionStatus.expired,
+            detail: '目标记忆已更新（当前 v${target.revision}），该建议已过期',
+          );
+        }
+        if (op.kind == ConsolidationCandidateOpKind.merge) {
+          for (final secondaryId in op.targetIds) {
+            if (secondaryId == op.targetId) continue;
+            final expectedOtherRev = op.expectedRevisions[secondaryId];
+            if (expectedOtherRev == null) {
+              return const _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.expired,
+                detail: '待合并条目的版本快照缺失，该建议已过期',
+              );
+            }
+            final secondary = await memories.getById(secondaryId);
+            if (secondary == null) {
+              return const _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.expired,
+                detail: '待合并记忆已删除，该建议已过期',
+              );
+            }
+            if (secondary.scopeType != op.scopeType ||
+                secondary.ownerId != op.ownerId) {
+              return const _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.invalidated,
+                detail: '待合并记忆作用域已不匹配',
+              );
+            }
+            if (secondary.locked) {
+              return const _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.invalidated,
+                detail: '待合并记忆已锁定，后台候选不可合并覆盖',
+              );
+            }
+            if (secondary.revision != expectedOtherRev) {
+              return _CommitOpOutcome(
+                committed: false,
+                status: CandidateOpResolutionStatus.expired,
+                detail: '待合并记忆已更新（当前 v${secondary.revision}），该建议已过期',
+              );
+            }
+          }
+        }
+      }
+
       switch (op.kind) {
         case ConsolidationCandidateOpKind.create:
-          final suppressed = await memories.findMatchingSuppression(
+          final conflicts = await memories.findConflicts(
             content: op.content,
             scopeType: op.scopeType,
             ownerId: op.ownerId,
-            sourceMessageIds: op.sourceMessageIds,
+            threshold: 0.92,
           );
-          if (suppressed != null) return false;
+          if (conflicts.any((c) => c.isExactDuplicate)) {
+            return const _CommitOpOutcome(
+              committed: false,
+              status: CandidateOpResolutionStatus.invalidated,
+              detail: '已存在相同内容的长期记忆，无需重复写入',
+            );
+          }
           await memories.add(
             content: op.content,
             scopeType: op.scopeType,
@@ -1500,46 +1913,55 @@ class MemoryConsolidator {
                 ? op.ownerId
                 : null,
             category: op.category,
+            topic: op.topic,
             sourceType: MemorySourceType.consolidated,
             sourceConversationId: job.conversationId,
             sourceMessageId: op.sourceMessageIds.firstOrNull,
             sources: sources,
             expiresAt: op.expiresAt,
+            confirmedAt: approvedAt,
+            checkSuppression: true,
+            batchId: job.id,
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.update:
-          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.update(
             op.targetId!,
             content: op.content,
             category: op.category,
+            topic: op.topic.isNotEmpty ? op.topic : null,
             appendSources: sources,
+            confirmedAt: approvedAt,
             expectedRevision: op.expectedRevision,
             expectedScopeType: op.scopeType,
             expectedOwnerId: op.ownerId,
+            respectLock: true,
+            checkSuppression: true,
+            excludeConsolidationJobId: excludeConsolidationJobId,
+            excludeConsolidationOpId: excludeConsolidationOpId,
+            batchId: job.id,
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.replace:
-          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.replace(
             op.targetId!,
             content: op.content,
             expectedRevision: op.expectedRevision!,
             category: op.category,
+            topic: op.topic.isNotEmpty ? op.topic : null,
             appendSources: sources,
             sourceType: MemorySourceType.consolidated,
+            confirmedAt: approvedAt,
             expectedScopeType: op.scopeType,
             expectedOwnerId: op.ownerId,
+            respectLock: true,
+            checkSuppression: true,
+            excludeConsolidationJobId: excludeConsolidationJobId,
+            excludeConsolidationOpId: excludeConsolidationOpId,
+            batchId: job.id,
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.merge:
-          if (op.targetId == null || op.expectedRevision == null) return false;
-          for (final secondaryId in op.targetIds) {
-            if (secondaryId != op.targetId &&
-                !op.expectedRevisions.containsKey(secondaryId)) {
-              return false;
-            }
-          }
           await memories.merge(
             targetId: op.targetId!,
             mergeIds: op.targetIds,
@@ -1547,39 +1969,315 @@ class MemoryConsolidator {
             expectedTargetRevision: op.expectedRevision,
             expectedMergeRevisions: op.expectedRevisions,
             category: op.category,
+            topic: op.topic.isNotEmpty ? op.topic : null,
             extraSources: sources,
+            sourceType: MemorySourceType.consolidated,
+            confirmedAt: approvedAt,
             expectedScopeType: op.scopeType,
             expectedOwnerId: op.ownerId,
+            respectLock: true,
+            checkSuppression: true,
             excludeConsolidationJobId: excludeConsolidationJobId,
             excludeConsolidationOpId: excludeConsolidationOpId,
+            batchId: job.id,
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.disable:
-          if (op.targetId == null || op.expectedRevision == null) return false;
           await memories.update(
             op.targetId!,
             enabled: false,
+            confirmedAt: approvedAt,
             expectedRevision: op.expectedRevision,
             expectedScopeType: op.scopeType,
             expectedOwnerId: op.ownerId,
+            respectLock: true,
+            excludeConsolidationJobId: excludeConsolidationJobId,
+            excludeConsolidationOpId: excludeConsolidationOpId,
+            batchId: job.id,
             actor: 'dreaming',
           );
         case ConsolidationCandidateOpKind.rebuildSummary:
-          await memories.rebuildDeterministicSummary(
+          await _refreshStructuredSummaryTx(
             scopeType: op.scopeType,
             ownerId: op.ownerId,
+            proposedItems: proposedSummaryItems,
+            sourceModel: modelId ?? 'local-deterministic',
           );
       }
-      if (op.kind != ConsolidationCandidateOpKind.rebuildSummary) {
-        await memories.rebuildDeterministicSummary(
+
+      if (op.kind != ConsolidationCandidateOpKind.rebuildSummary &&
+          !deferSummaryRefresh) {
+        await _refreshStructuredSummaryTx(
           scopeType: op.scopeType,
           ownerId: op.ownerId,
+          sourceModel: 'local-deterministic',
         );
       }
-      return true;
-    } on Failure {
-      return false;
+      return const _CommitOpOutcome(
+        committed: true,
+        status: CandidateOpResolutionStatus.approved,
+      );
+    } on Failure catch (error) {
+      return _CommitOpOutcome(
+        committed: false,
+        status: CandidateOpResolutionStatus.failed,
+        detail: _formatConsolidationError(error, fallback: '提交记忆候选失败'),
+      );
     }
+  }
+
+  /// 查询单个作用域内已提交、已启用且未过期的有效记忆条目（严格隔离全局/助手/项目）。
+  Future<List<MemoryEntry>> _loadActiveScopeEntries({
+    required MemoryScopeType scopeType,
+    String? ownerId,
+    DateTime? now,
+  }) async {
+    final normalizedOwner = scopeType == MemoryScopeType.global
+        ? null
+        : ownerId;
+    if (scopeType != MemoryScopeType.global &&
+        (normalizedOwner == null || normalizedOwner.trim().isEmpty)) {
+      return const [];
+    }
+    final rows =
+        await (memories.db.select(memories.db.memoryEntries)
+              ..where(
+                (t) =>
+                    t.scopeType.equals(scopeType.name) &
+                    (normalizedOwner == null
+                        ? t.ownerId.isNull()
+                        : t.ownerId.equals(normalizedOwner)) &
+                    t.enabled.equals(true),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.locked),
+                (t) => OrderingTerm.desc(t.pinned),
+                (t) => OrderingTerm.desc(t.updatedAt),
+              ]))
+            .get();
+    final current = now ?? DateTime.now();
+    return [
+      for (final row in rows)
+        if (!memoryEntryFromRow(row).isExpiredAt(current))
+          memoryEntryFromRow(row),
+    ];
+  }
+
+  /// 仅按读写交集作用域加载现有结构化摘要要点，供整理模型增量更新且绝不泄漏无权读取的作用域。
+  Future<Map<String, List<Map<String, dynamic>>>> _loadReadableSummaries({
+    required MemoryAccessScope scope,
+    required String? assistantId,
+    required String? projectId,
+  }) async {
+    if (scope == MemoryAccessScope.none) return const {};
+    final targets = <(MemoryScopeType, String?)>[
+      if (scope.allowsGlobal) (MemoryScopeType.global, null),
+      if (scope.allowsAssistant && assistantId != null)
+        (MemoryScopeType.assistant, assistantId),
+      if (scope.allowsProject && projectId != null)
+        (MemoryScopeType.project, projectId),
+    ];
+    final result = <String, List<Map<String, dynamic>>>{};
+    for (final (scopeType, ownerId) in targets) {
+      final existing = await _loadSummaryRow(
+        scopeType: scopeType,
+        ownerId: ownerId,
+      );
+      if (existing == null) continue;
+      final active = await _loadActiveScopeEntries(
+        scopeType: scopeType,
+        ownerId: ownerId,
+      );
+      if (active.isEmpty) continue;
+      final byId = {for (final e in active) e.id: e};
+      final items = _decodeSummaryItems(existing.structuredItemsJson)
+          .where((item) => _isSummaryItemValid(item, byId))
+          .toList();
+      if (items.isEmpty) continue;
+      result[scopeType.name] = [for (final item in items) item.toJson()];
+    }
+    return result;
+  }
+
+  Future<MemorySummaryRow?> _loadSummaryRow({
+    required MemoryScopeType scopeType,
+    String? ownerId,
+  }) async {
+    final normalizedOwner = scopeType == MemoryScopeType.global
+        ? null
+        : ownerId?.trim();
+    if (scopeType != MemoryScopeType.global &&
+        (normalizedOwner == null || normalizedOwner.isEmpty)) {
+      return null;
+    }
+    final key = memorySummaryScopeKey(scopeType, normalizedOwner);
+    final byKey = await (memories.db.select(
+      memories.db.memorySummaries,
+    )..where((t) => t.scopeKey.equals(key))).getSingleOrNull();
+    if (byKey != null) return byKey;
+    return (memories.db.select(memories.db.memorySummaries)
+          ..where(
+            (t) =>
+                t.scopeType.equals(scopeType.name) &
+                (normalizedOwner == null
+                    ? t.ownerId.isNull()
+                    : t.ownerId.equals(normalizedOwner)),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  /// 按主题增量刷新单作用域结构化个人摘要：
+  /// 1. 仅使用本作用域已提交、启用且未过期的条目；
+  /// 2. 复核整理模型产出的要点来源、版本及锁定条目原文；
+  /// 3. 模型缺席或校验失败时保留仍有效的旧要点，对其余变更条目走本地确定性主题生成；
+  /// 4. 主题预算严格优先锁定条目与稳定偏好（称呼、偏好、核心事实），防止无关新条目挤出稳定偏好。
+  Future<MemorySummary?> _refreshStructuredSummaryTx({
+    required MemoryScopeType scopeType,
+    String? ownerId,
+    List<MemorySummaryItem>? proposedItems,
+    String? sourceModel,
+    int maxItems = 12,
+    int maxCharacters = 1200,
+    DateTime? now,
+  }) async {
+    final normalizedOwner = scopeType == MemoryScopeType.global
+        ? null
+        : ownerId?.trim();
+    if (scopeType != MemoryScopeType.global &&
+        (normalizedOwner == null || normalizedOwner.isEmpty)) {
+      return null;
+    }
+
+    final activeEntries = await _loadActiveScopeEntries(
+      scopeType: scopeType,
+      ownerId: normalizedOwner,
+      now: now,
+    );
+    if (activeEntries.isEmpty) {
+      await memories.invalidateSummariesTx(scopeType, normalizedOwner);
+      return null;
+    }
+    final entryById = {for (final e in activeEntries) e.id: e};
+
+    final existingRow = await _loadSummaryRow(
+      scopeType: scopeType,
+      ownerId: normalizedOwner,
+    );
+    final validExistingItems = <MemorySummaryItem>[
+      for (final item in _decodeSummaryItems(existingRow?.structuredItemsJson))
+        if (_isSummaryItemValid(item, entryById)) item,
+    ];
+
+    final validatedProposed = <MemorySummaryItem>[
+      if (proposedItems != null)
+        for (final item in proposedItems)
+          if (_isSummaryItemValid(item, entryById)) item,
+    ];
+    final usedModelProposal = validatedProposed.isNotEmpty;
+
+    final candidateItems = <MemorySummaryItem>[];
+    final coveredEntryIds = <String>{};
+
+    void addItem(MemorySummaryItem item) {
+      if (item.sourceEntryIds.every(coveredEntryIds.contains)) return;
+      candidateItems.add(item);
+      coveredEntryIds.addAll(item.sourceEntryIds);
+    }
+
+    // 第一优先级：确保所有已锁定条目始终按原文完整纳入，绝不被摘要改写或丢弃。
+    for (final entry in activeEntries) {
+      if (!entry.locked) continue;
+      final matchedProposed = validatedProposed
+          .where(
+            (item) =>
+                item.sourceEntryIds.length == 1 &&
+                item.sourceEntryIds.first == entry.id,
+          )
+          .firstOrNull;
+      if (matchedProposed != null) {
+        addItem(matchedProposed);
+      } else {
+        addItem(_buildDeterministicSummaryItem(entry));
+      }
+    }
+
+    // 第二优先级：纳入通过来源与版本校验的模型结构化要点。
+    for (final item in validatedProposed) {
+      addItem(item);
+    }
+
+    // 第三优先级：保留来源未变的既有有效要点（增量保留未受影响的主题）。
+    for (final item in validExistingItems) {
+      if (item.sourceEntryIds.any(coveredEntryIds.contains)) continue;
+      addItem(item);
+    }
+
+    // 第四优先级：对新增或已变更但尚未覆盖的条目生成本地确定性结构化要点。
+    final uncoveredEntries =
+        activeEntries
+            .where((entry) => !coveredEntryIds.contains(entry.id))
+            .toList()
+          ..sort(_compareSummaryEntryPriority);
+    for (final entry in uncoveredEntries) {
+      addItem(_buildDeterministicSummaryItem(entry));
+    }
+
+    // 按主题优先级排序：锁定原文 → 称呼/档案/置顶/偏好 → 已确认核心事实 → 其他确认 → 未确认推断 → 经历/其他。
+    candidateItems.sort((a, b) {
+      final rankDiff = _summaryItemPriorityRank(
+        a,
+        entryById,
+      ).compareTo(_summaryItemPriorityRank(b, entryById));
+      if (rankDiff != 0) return rankDiff;
+      final aPinned = a.sourceEntryIds.any((id) => entryById[id]!.pinned);
+      final bPinned = b.sourceEntryIds.any((id) => entryById[id]!.pinned);
+      if (aPinned != bPinned) return aPinned ? -1 : 1;
+      final aUpdated = _latestSourceUpdatedAt(a, entryById);
+      final bUpdated = _latestSourceUpdatedAt(b, entryById);
+      return bUpdated.compareTo(aUpdated);
+    });
+
+    final selectedItems = <MemorySummaryItem>[];
+    final buffer = StringBuffer();
+    for (final item in candidateItems) {
+      if (selectedItems.length >= maxItems) break;
+      final line = _formatSummaryItemLine(item);
+      if (buffer.length + line.length + 1 > maxCharacters &&
+          selectedItems.isNotEmpty) {
+        continue;
+      }
+      if (buffer.isNotEmpty) buffer.writeln();
+      buffer.write(line);
+      selectedItems.add(item);
+    }
+    if (selectedItems.isEmpty) {
+      await memories.invalidateSummariesTx(scopeType, normalizedOwner);
+      return null;
+    }
+
+    final selectedEntries = <MemoryEntry>[];
+    final seenIds = <String>{};
+    for (final item in selectedItems) {
+      for (final id in item.sourceEntryIds) {
+        if (!seenIds.add(id)) continue;
+        final entry = entryById[id];
+        if (entry != null) selectedEntries.add(entry);
+      }
+    }
+
+    final renderedContent = buffer.toString().trim();
+    final effectiveSourceModel = usedModelProposal
+        ? (sourceModel ?? 'model-structured')
+        : 'local-deterministic';
+    return memories.saveSummary(
+      scopeType: scopeType,
+      ownerId: normalizedOwner,
+      content: renderedContent,
+      sourceEntries: selectedEntries,
+      structuredItems: selectedItems,
+      sourceModel: effectiveSourceModel,
+    );
   }
 
   Future<void> _advanceCheckpoint({
@@ -1605,6 +2303,7 @@ class MemoryConsolidator {
   String _buildConsolidationUserPrompt({
     required List<ChatMessage> messages,
     required List<MemoryEntry> existingMemories,
+    required Map<String, List<Map<String, dynamic>>> existingSummaries,
     required EffectiveContextPolicy policy,
     required String? assistantId,
     required String? projectId,
@@ -1624,10 +2323,14 @@ class MemoryConsolidator {
             'revision': m.revision,
             'scopeType': m.scopeType.name,
             'category': m.category.name,
+            if (m.topic.isNotEmpty) 'topic': m.topic,
+            if (m.locked) 'locked': true,
             'userConfirmed': m.isUserConfirmed,
+            if (m.legacyConfirmationUnknown) 'legacyConfirmationUnknown': true,
             'content': m.content,
           },
       ],
+      if (existingSummaries.isNotEmpty) 'existingSummaries': existingSummaries,
       'incrementalMessages': [
         for (final m in messages)
           {
@@ -1643,8 +2346,246 @@ class MemoryConsolidator {
   }
 }
 
-/// 整理模型回执解析结果：显式区分合法空列表与被截断/无效输出。
-({List<ConsolidationCandidateOp> ops, bool valid, String? error})
+class _CommitOpOutcome {
+  const _CommitOpOutcome({
+    required this.committed,
+    required this.status,
+    this.detail,
+  });
+
+  final bool committed;
+  final CandidateOpResolutionStatus status;
+  final String? detail;
+}
+
+const _singleValuedIdentityTopics = <String>{
+  '称呼',
+  '昵称',
+  '姓名',
+  '名字',
+  '职业',
+  '身份',
+  '所在地',
+  '城市',
+  '地区',
+  '常用时区',
+  '时区',
+  'nickname',
+  'name',
+  'occupation',
+  'location',
+  'timezone',
+};
+
+const _stablePreferenceTopics = <String>{
+  ..._singleValuedIdentityTopics,
+  '关于你',
+  '关于我',
+  '偏好',
+  '偏好习惯',
+  '回复偏好',
+  '交流风格',
+  '语言偏好',
+  '核心事实',
+  'aboutuser',
+  'preference',
+};
+
+String _normalizeTopicKey(String raw) =>
+    raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+
+bool _isSingleValuedIdentityTopic(String normalizedTopic) =>
+    _singleValuedIdentityTopics.contains(normalizedTopic);
+
+String _resolveEntryTopic(MemoryEntry entry) {
+  final trimmed = entry.topic.trim();
+  if (trimmed.isNotEmpty) return trimmed;
+  return switch (entry.legacyProfileField) {
+    'nickname' => '称呼',
+    'occupation' => '职业',
+    'location' => '所在地',
+    'timezone' => '常用时区',
+    'aboutUser' => '关于你',
+    'notes' => '补充资料',
+    _ => switch (entry.category) {
+      MemoryCategory.preference => '偏好习惯',
+      MemoryCategory.fact => '核心事实',
+      MemoryCategory.project => '项目知识',
+      MemoryCategory.experience => '共同经历',
+      MemoryCategory.assistantKnowledge => '助手专属',
+      MemoryCategory.other => '其他',
+    },
+  };
+}
+
+int _entryPriorityRank(MemoryEntry entry) {
+  if (entry.locked) return 0;
+  final normalizedTopic = _normalizeTopicKey(_resolveEntryTopic(entry));
+  if (entry.legacyProfileField != null ||
+      entry.pinned ||
+      entry.category == MemoryCategory.preference ||
+      _stablePreferenceTopics.contains(normalizedTopic)) {
+    return entry.isUserConfirmed || entry.pinned ? 1 : 2;
+  }
+  if (entry.isUserConfirmed && entry.category == MemoryCategory.fact) return 2;
+  if (entry.isUserConfirmed) return 3;
+  if (entry.category == MemoryCategory.fact ||
+      entry.category == MemoryCategory.project ||
+      entry.category == MemoryCategory.assistantKnowledge) {
+    return 4;
+  }
+  return 5;
+}
+
+int _compareSummaryEntryPriority(MemoryEntry a, MemoryEntry b) {
+  final rankDiff = _entryPriorityRank(a).compareTo(_entryPriorityRank(b));
+  if (rankDiff != 0) return rankDiff;
+  if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+  if (a.isUserConfirmed != b.isUserConfirmed) {
+    return a.isUserConfirmed ? -1 : 1;
+  }
+  return b.updatedAt.compareTo(a.updatedAt);
+}
+
+int _summaryItemPriorityRank(
+  MemorySummaryItem item,
+  Map<String, MemoryEntry> entryById,
+) {
+  var best = 5;
+  for (final id in item.sourceEntryIds) {
+    final entry = entryById[id];
+    if (entry == null) continue;
+    final rank = _entryPriorityRank(entry);
+    if (rank < best) best = rank;
+  }
+  return best;
+}
+
+DateTime _latestSourceUpdatedAt(
+  MemorySummaryItem item,
+  Map<String, MemoryEntry> entryById,
+) {
+  DateTime? latest;
+  for (final id in item.sourceEntryIds) {
+    final entry = entryById[id];
+    if (entry == null) continue;
+    if (latest == null || entry.updatedAt.isAfter(latest)) {
+      latest = entry.updatedAt;
+    }
+  }
+  return latest ?? DateTime.fromMillisecondsSinceEpoch(0);
+}
+
+bool _isSummaryItemValid(
+  MemorySummaryItem item,
+  Map<String, MemoryEntry> activeById,
+) {
+  final text = item.text.trim();
+  if (text.isEmpty || item.sourceEntryIds.isEmpty) return false;
+  for (final id in item.sourceEntryIds) {
+    final entry = activeById[id];
+    if (entry == null) return false;
+    final expectedRev = item.sourceRevisions[id];
+    if (expectedRev == null || expectedRev != entry.revision) return false;
+    // 锁定条目必须保留原文与适用条件，不得被改写或与其他条目混写。
+    if (entry.locked) {
+      if (item.sourceEntryIds.length != 1) return false;
+      final verbatim = entry.content.trim();
+      final combined =
+          (item.condition != null && item.condition!.trim().isNotEmpty)
+          ? '${item.condition!.trim()} $text'
+          : text;
+      if (text != verbatim &&
+          !text.contains(verbatim) &&
+          !combined.contains(verbatim)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+MemorySummaryItem _buildDeterministicSummaryItem(MemoryEntry entry) {
+  final text = entry.locked
+      ? entry.content.trim()
+      : entry.content.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return MemorySummaryItem(
+    id: generateId(),
+    topic: _resolveEntryTopic(entry),
+    text: text,
+    sourceEntryIds: [entry.id],
+    sourceRevisions: {entry.id: entry.revision},
+  );
+}
+
+String _formatSummaryItemLine(MemorySummaryItem item) {
+  final topic = item.topic.trim().isEmpty ? '其他' : item.topic.trim();
+  final text = item.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final condition = item.condition?.trim();
+  if (condition != null && condition.isNotEmpty && !text.contains(condition)) {
+    return '- [$topic] $text（条件：$condition）';
+  }
+  return '- [$topic] $text';
+}
+
+List<MemorySummaryItem> _decodeSummaryItems(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return [
+      for (final item in decoded)
+        if (item is Map)
+          MemorySummaryItem.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  } on FormatException {
+    return const [];
+  }
+}
+
+List<MemorySummaryItem> _parseSummaryItemsFromRaw(Object? raw) {
+  if (raw is! List) return const [];
+  final parsed = <MemorySummaryItem>[];
+  for (final entry in raw) {
+    if (entry is! Map) continue;
+    final map = Map<String, dynamic>.from(entry);
+    final text = (map['text'] as String? ?? '').trim();
+    if (text.isEmpty) continue;
+    final sourceIds = [
+      for (final id in map['sourceEntryIds'] as List? ?? const [])
+        if (id is String && id.trim().isNotEmpty) id.trim(),
+    ];
+    if (sourceIds.isEmpty) continue;
+    final sourceRevs = <String, int>{
+      for (final rev in (map['sourceRevisions'] as Map? ?? const {}).entries)
+        if (rev.key is String && rev.value is num)
+          (rev.key as String).trim(): (rev.value as num).toInt(),
+    };
+    final topic = (map['topic'] as String? ?? '').trim();
+    final condition = (map['condition'] as String?)?.trim();
+    parsed.add(
+      MemorySummaryItem(
+        id: (map['id'] as String?)?.trim().isNotEmpty == true
+            ? (map['id'] as String).trim()
+            : generateId(),
+        topic: topic.isEmpty ? '其他' : topic,
+        text: text,
+        condition: (condition == null || condition.isEmpty) ? null : condition,
+        sourceEntryIds: sourceIds,
+        sourceRevisions: sourceRevs,
+      ),
+    );
+  }
+  return parsed;
+}
+
+/// 整理模型回执解析结果：显式区分合法空列表与被截断/无效输出，并提取 `rebuildSummary` 结构化要点。
+({
+  List<ConsolidationCandidateOp> ops,
+  Map<String, List<MemorySummaryItem>> summaryItemsByOpId,
+  bool valid,
+  String? error,
+})
 parseConsolidationResponse(
   String rawOutput, {
   String? defaultAssistantId,
@@ -1653,13 +2594,23 @@ parseConsolidationResponse(
 }) {
   final cleaned = _extractJsonObject(rawOutput);
   if (cleaned == null) {
-    return (ops: const [], valid: false, error: '整理模型未返回有效的 JSON 对象');
+    return (
+      ops: const [],
+      summaryItemsByOpId: const {},
+      valid: false,
+      error: '整理模型未返回有效的 JSON 对象',
+    );
   }
   final Object? decoded;
   try {
     decoded = jsonDecode(cleaned);
   } on FormatException {
-    return (ops: const [], valid: false, error: '整理模型返回的 JSON 格式无效或被截断');
+    return (
+      ops: const [],
+      summaryItemsByOpId: const {},
+      valid: false,
+      error: '整理模型返回的 JSON 格式无效或被截断',
+    );
   }
   final List<dynamic> rawList;
   if (decoded is Map<String, dynamic> && decoded['operations'] is List) {
@@ -1667,10 +2618,16 @@ parseConsolidationResponse(
   } else if (decoded is List) {
     rawList = decoded;
   } else {
-    return (ops: const [], valid: false, error: '整理模型回执缺少 operations 列表');
+    return (
+      ops: const [],
+      summaryItemsByOpId: const {},
+      valid: false,
+      error: '整理模型回执缺少 operations 列表',
+    );
   }
 
   final ops = <ConsolidationCandidateOp>[];
+  final summaryItemsByOpId = <String, List<MemorySummaryItem>>{};
   for (final item in rawList) {
     if (item is! Map) continue;
     final map = Map<String, dynamic>.from(item);
@@ -1695,9 +2652,23 @@ parseConsolidationResponse(
           if (entry.key is String && entry.value is num)
             entry.key as String: (entry.value as num).toInt(),
     };
+    final opId = generateId();
+    var content = (map['content'] as String? ?? '').trim();
+    if (kind == ConsolidationCandidateOpKind.rebuildSummary) {
+      final parsedItems = _parseSummaryItemsFromRaw(
+        map['items'] ?? map['structuredItems'],
+      );
+      if (parsedItems.isNotEmpty) {
+        summaryItemsByOpId[opId] = parsedItems;
+        if (content.isEmpty) {
+          content = [for (final s in parsedItems) _formatSummaryItemLine(s)]
+              .join('\n');
+        }
+      }
+    }
     ops.add(
       ConsolidationCandidateOp(
-        id: generateId(),
+        id: opId,
         kind: kind,
         scopeType: scopeType,
         ownerId: ownerId,
@@ -1708,7 +2679,8 @@ parseConsolidationResponse(
         ],
         expectedRevision: (map['expectedRevision'] as num?)?.toInt(),
         expectedRevisions: expectedRevisions,
-        content: (map['content'] as String? ?? '').trim(),
+        content: content,
+        topic: (map['topic'] as String? ?? '').trim(),
         category: MemoryCategory.fromName(map['category'] as String?),
         sourceMessageIds: msgIds.isEmpty ? fallbackMessageIds : msgIds,
         reason: (map['reason'] as String? ?? '').trim(),
@@ -1719,7 +2691,12 @@ parseConsolidationResponse(
       ),
     );
   }
-  return (ops: ops, valid: true, error: null);
+  return (
+    ops: ops,
+    summaryItemsByOpId: summaryItemsByOpId,
+    valid: true,
+    error: null,
+  );
 }
 
 /// 从整理模型输出文本中稳健提取结构化候选操作（支持裸 JSON 或 ```json 代码块）。
@@ -1754,12 +2731,126 @@ String? _extractJsonObject(String raw) {
   return null;
 }
 
-/// 估算单次整理请求的参考美元费用（采用保守轻量模型基准单价；用于每日费用护栏）。
-double estimateConsolidationCostUsd(TokenUsage? usage) {
-  if (usage == null) return 0.0;
-  final prompt = usage.promptTokens ?? 0;
-  final output = usage.outputTokens ?? 0;
-  // 按参考均值输入 $0.50 / 1M、输出 $1.50 / 1M 估算，用于本地预算保护展示。
+/// 估算无服务端 usage 时的保守 Token 下界（按字符/CJK 比例计算，防止上游不回传 usage 绕过每日配额）。
+int _estimateConservativeLowerBoundTokens(String? text) {
+  if (text == null || text.isEmpty) return 0;
+  var cjkCount = 0;
+  var asciiCount = 0;
+  var otherCount = 0;
+  for (final rune in text.runes) {
+    if (rune < 0x80) {
+      asciiCount++;
+    } else if ((rune >= 0x4E00 && rune <= 0x9FFF) ||
+        (rune >= 0x3400 && rune <= 0x4DBF) ||
+        (rune >= 0x3000 && rune <= 0x30FF) ||
+        (rune >= 0xFF00 && rune <= 0xFFEF)) {
+      cjkCount++;
+    } else {
+      otherCount++;
+    }
+  }
+  final total =
+      (asciiCount / 4.0).ceil() +
+      (cjkCount * 0.85).ceil() +
+      (otherCount * 0.75).ceil();
+  return math.max(1, total);
+}
+
+TokenUsage? _resolveQuotaUsage(
+  TokenUsage? usage, {
+  String? inputText,
+  String? outputText,
+}) {
+  final reportedPrompt =
+      usage?.value(UsageField.promptTokens) ??
+      usage?.value(UsageField.uncachedInputTokens);
+  final reportedOutput = usage?.value(UsageField.outputTokens);
+  if (usage != null && reportedPrompt != null && reportedOutput != null) {
+    return usage;
+  }
+  final prompt =
+      reportedPrompt ?? _estimateConservativeLowerBoundTokens(inputText);
+  final output =
+      reportedOutput ?? _estimateConservativeLowerBoundTokens(outputText);
+  if (prompt == 0 && output == 0) return usage;
+  return TokenUsage(
+    promptTokens: prompt,
+    outputTokens: output,
+    totalTokens: prompt + output,
+    sources: {
+      UsageField.promptTokens: reportedPrompt != null
+          ? UsageSource.reported
+          : UsageSource.derived,
+      UsageField.outputTokens: reportedOutput != null
+          ? UsageSource.reported
+          : UsageSource.derived,
+      UsageField.totalTokens: UsageSource.derived,
+    },
+  );
+}
+
+/// 估算单次整理请求的参考美元费用：
+/// - 优先通过 [ModelCatalog] / [ModelCostSpec] 与 `estimateRequestCost` 按模型真实单价（含缓存与阶梯档位）计算；
+/// - 目录缺失该模型价格时回退保守轻量单价；
+/// - 上游未返回 usage 时按输入/输出字符估算保守下界，防止配额绕过。
+double estimateConsolidationCostUsd(
+  TokenUsage? usage, {
+  ModelCatalog? catalog,
+  String presetId = '',
+  String? requestedModelId,
+  String? responseModelId,
+  String? protocol,
+  String? inputText,
+  String? outputText,
+}) {
+  final effectiveUsage = _resolveQuotaUsage(
+    usage,
+    inputText: inputText,
+    outputText: outputText,
+  );
+  if (effectiveUsage == null) return 0.0;
+  final prompt =
+      effectiveUsage.value(UsageField.promptTokens) ??
+      effectiveUsage.value(UsageField.uncachedInputTokens) ??
+      0;
+  final output = effectiveUsage.value(UsageField.outputTokens) ?? 0;
+  if (prompt <= 0 && output <= 0) return 0.0;
+
+  if (catalog != null &&
+      requestedModelId != null &&
+      requestedModelId.trim().isNotEmpty) {
+    final syntheticRecord = ModelRequestRecord(
+      id: 'consolidation-cost',
+      conversationId: '',
+      purpose: ModelRequestPurpose.memoryConsolidation,
+      status: ModelRequestStatus.completed,
+      profileId: '',
+      protocol: protocol ?? '',
+      requestedModelId: requestedModelId,
+      responseModelId: responseModelId,
+      usage: effectiveUsage,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+    );
+    final estimate = estimateRequestCost(
+      syntheticRecord,
+      catalog: catalog,
+      presetId: presetId,
+    );
+    if (estimate.isEstimated && estimate.totalUsd != null) {
+      return estimate.totalUsd!;
+    }
+    final costMatch = catalog.lookupCostMatch(
+      presetId: presetId,
+      requestedModelId: requestedModelId,
+      responseModelId: responseModelId,
+    );
+    if (costMatch != null) {
+      final rates = costMatch.cost.ratesForInputTokens(prompt);
+      return (prompt * rates.input + output * rates.output) / 1000000.0;
+    }
+  }
+
+  // 目录未收录该模型价格时的保守回退单价（输入 $0.50 / 1M，输出 $1.50 / 1M）。
   return (prompt * 0.50 + output * 1.50) / 1000000.0;
 }
 

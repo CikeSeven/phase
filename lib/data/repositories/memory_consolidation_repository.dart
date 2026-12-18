@@ -91,11 +91,12 @@ class MemoryConsolidationRepository {
         if (!recoverable) {
           return (job: existingJob, inserted: false);
         }
-        final hasRecordedUsage =
+        final shouldArchive =
+            existingJob.status == ConsolidationJobStatus.failed ||
             existing.usageJson != null ||
             (existing.estimatedCostUsd != null &&
                 existing.estimatedCostUsd! > 0);
-        if (!hasRecordedUsage) {
+        if (!shouldArchive) {
           final requeued = MemoryConsolidationJob(
             id: existingJob.id,
             idempotencyKey: existingJob.idempotencyKey,
@@ -185,6 +186,7 @@ class MemoryConsolidationRepository {
   /// 校验任务在当前事务或数据库中仍归指定 [claimToken] 所有且处于 `running` 状态。
   Future<bool> isRunningJobOwned(String id, {required String claimToken}) =>
       _guard(() async {
+        if (claimToken.isEmpty) return false;
         final row = await (db.select(
           db.memoryConsolidationJobs,
         )..where((t) => t.id.equals(id))).getSingleOrNull();
@@ -195,32 +197,88 @@ class MemoryConsolidationRepository {
       });
 
   /// 仅当任务仍处于 `running` 且归当前 [claimToken] 所有时原子更新，防止已取消或被重新领取的旧执行回写状态。
+  ///
+  /// 事务内先二次核验 JSON 内的 `claimToken`，SQL `WHERE` 再同时约束 `id`、`status = running`
+  /// 与 `scopeSnapshotJson` 中的 `"_claimToken":"<token>"`，失去所有权时绝不写回。
   Future<bool> updateRunningJobIfOwned(
     MemoryConsolidationJob job, {
     required String claimToken,
-  }) => _guard(() async {
-    final row = await (db.select(
-      db.memoryConsolidationJobs,
-    )..where((t) => t.id.equals(job.id))).getSingleOrNull();
-    if (row == null || row.status != ConsolidationJobStatus.running.name) {
-      return false;
+  }) => _guard(
+    () => db.transaction(() async {
+      if (claimToken.isEmpty) return false;
+      final row = await (db.select(
+        db.memoryConsolidationJobs,
+      )..where((t) => t.id.equals(job.id))).getSingleOrNull();
+      if (row == null || row.status != ConsolidationJobStatus.running.name) {
+        return false;
+      }
+      if (_jobFromRow(row).claimToken != claimToken) {
+        return false;
+      }
+      final tokenFragment =
+          '${jsonEncode(MemoryConsolidationJob.claimTokenKey)}:${jsonEncode(claimToken)}';
+      final nextScope = <String, dynamic>{
+        ...job.scopeSnapshot,
+        MemoryConsolidationJob.claimTokenKey: claimToken,
+      };
+      final updated =
+          await (db.update(db.memoryConsolidationJobs)..where((t) {
+                final base =
+                    t.id.equals(job.id) &
+                    t.status.equals(ConsolidationJobStatus.running.name) &
+                    t.scopeSnapshotJson.equals(row.scopeSnapshotJson);
+                return row.scopeSnapshotJson.contains(tokenFragment)
+                    ? base & t.scopeSnapshotJson.contains(tokenFragment)
+                    : base;
+              }))
+              .write(_jobCompanion(job.copyWith(scopeSnapshot: nextScope)));
+      return updated > 0;
+    }),
+  );
+
+  /// 统计同一会话与同一增量批次（[sourceVersionHash]）自最新记录起的连续失败次数与最近失败时间。
+  ///
+  /// 忽略被策略收紧或分支变更主动取消（`cancelled`）的记录；遇非 `failed` 状态即终止累计。
+  Future<({int count, DateTime? lastFailedAt})> getBatchFailureBackoff(
+    String conversationId,
+    String sourceVersionHash,
+  ) => _guard(() async {
+    final rows =
+        await (db.select(db.memoryConsolidationJobs)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.sourceVersionHash.equals(sourceVersionHash),
+              )
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.createdAt),
+                (t) => OrderingTerm.desc(t.finishedAt),
+              ]))
+            .get();
+    var count = 0;
+    DateTime? lastFailedAt;
+    for (final row in rows) {
+      final status = ConsolidationJobStatus.fromName(row.status);
+      if (status == ConsolidationJobStatus.cancelled) continue;
+      if (status == ConsolidationJobStatus.failed) {
+        count++;
+        final failedAt = row.finishedAt ?? row.startedAt ?? row.createdAt;
+        if (lastFailedAt == null || failedAt.isAfter(lastFailedAt)) {
+          lastFailedAt = failedAt;
+        }
+        continue;
+      }
+      break;
     }
-    if (_jobFromRow(row).claimToken != claimToken) {
-      return false;
-    }
-    final nextScope = <String, dynamic>{
-      ...job.scopeSnapshot,
-      MemoryConsolidationJob.claimTokenKey: claimToken,
-    };
-    final updated =
-        await (db.update(db.memoryConsolidationJobs)..where(
-              (t) =>
-                  t.id.equals(job.id) &
-                  t.status.equals(ConsolidationJobStatus.running.name),
-            ))
-            .write(_jobCompanion(job.copyWith(scopeSnapshot: nextScope)));
-    return updated > 0;
+    return (count: count, lastFailedAt: lastFailedAt);
   });
+
+  /// 统计同一会话与同一消息批次最近连续失败次数，供指数退避与连续失败 3 次暂停入队。
+  Future<int> countConsecutiveFailures(
+    String conversationId,
+    String sourceVersionHash,
+  ) async =>
+      (await getBatchFailureBackoff(conversationId, sourceVersionHash)).count;
 
   /// 在数据库事务中读取最新任务并更新单条候选的审批结果，避免覆盖同任务其他候选的最新决定。
   Future<bool> recordCandidateOpDecision({
@@ -228,6 +286,8 @@ class MemoryConsolidationRepository {
     required String opId,
     required bool approved,
     bool allowRejectedStatus = false,
+    CandidateOpResolutionStatus? resolutionStatus,
+    String? resolutionDetail,
   }) => _guard(
     () => db.transaction(() async {
       final row = await (db.select(
@@ -239,15 +299,49 @@ class MemoryConsolidationRepository {
       if (idx < 0 || latest.candidateOps[idx].approved != null) {
         return false;
       }
+      final effectiveResolution =
+          resolutionStatus ??
+          (approved
+              ? CandidateOpResolutionStatus.approved
+              : CandidateOpResolutionStatus.rejected);
+      final trimmedDetail = resolutionDetail?.trim();
       final nextOps = [...latest.candidateOps];
-      nextOps[idx] = nextOps[idx].copyWith(approved: approved);
+      nextOps[idx] = nextOps[idx].copyWith(
+        approved: approved,
+        resolutionStatus: effectiveResolution,
+        resolutionDetail: (trimmedDetail == null || trimmedDetail.isEmpty)
+            ? null
+            : trimmedDetail,
+      );
       final stillPending = nextOps.any((o) => o.approved == null);
       final anyApproved = nextOps.any((o) => o.approved == true);
-      final nextStatus = stillPending
-          ? ConsolidationJobStatus.awaitingApproval
-          : (anyApproved || !allowRejectedStatus
-                ? ConsolidationJobStatus.completed
-                : ConsolidationJobStatus.rejected);
+      final allUserRejected = nextOps.every(
+        (o) => o.effectiveStatus == CandidateOpResolutionStatus.rejected,
+      );
+      final allExpiredOrInvalidated = nextOps.every(
+        (o) =>
+            o.effectiveStatus == CandidateOpResolutionStatus.expired ||
+            o.effectiveStatus == CandidateOpResolutionStatus.invalidated,
+      );
+      final anyFailed = nextOps.any(
+        (o) => o.effectiveStatus == CandidateOpResolutionStatus.failed,
+      );
+      final ConsolidationJobStatus nextStatus;
+      if (stillPending) {
+        nextStatus = ConsolidationJobStatus.awaitingApproval;
+      } else if (anyApproved) {
+        nextStatus = ConsolidationJobStatus.completed;
+      } else if (allUserRejected && allowRejectedStatus) {
+        nextStatus = ConsolidationJobStatus.rejected;
+      } else if (anyFailed) {
+        nextStatus = ConsolidationJobStatus.failed;
+      } else if (allExpiredOrInvalidated) {
+        nextStatus = ConsolidationJobStatus.cancelled;
+      } else if (allowRejectedStatus) {
+        nextStatus = ConsolidationJobStatus.rejected;
+      } else {
+        nextStatus = ConsolidationJobStatus.completed;
+      }
       await (db.update(
         db.memoryConsolidationJobs,
       )..where((t) => t.id.equals(jobId))).write(
@@ -378,37 +472,6 @@ class MemoryConsolidationRepository {
           ),
         );
       });
-
-  /// 失效引用了指定记忆条目的待审批整理候选，避免删除记忆后旧任务再恢复。
-  Future<void> invalidatePendingOpsForMemory(String memoryId) => _guard(
-    () => db.transaction(() async {
-      final pending = await listAwaitingApprovalJobs();
-      for (final job in pending) {
-        var changed = false;
-        final nextOps = <ConsolidationCandidateOp>[];
-        for (final op in job.candidateOps) {
-          if (op.approved == null &&
-              (op.targetId == memoryId || op.targetIds.contains(memoryId))) {
-            changed = true;
-            nextOps.add(op.copyWith(approved: false));
-          } else {
-            nextOps.add(op);
-          }
-        }
-        if (!changed) continue;
-        final stillPending = nextOps.any((op) => op.approved == null);
-        await updateJob(
-          job.copyWith(
-            candidateOps: nextOps,
-            status: stillPending
-                ? ConsolidationJobStatus.awaitingApproval
-                : ConsolidationJobStatus.cancelled,
-            finishedAt: stillPending ? null : DateTime.now(),
-          ),
-        );
-      }
-    }),
-  );
 
   /// 汇总自动整理的请求次数、当日用量、费用、失败数与平均耗时。
   Future<MemoryConsolidationStats> loadStats({DateTime? now}) =>

@@ -277,13 +277,21 @@ class ConversationRepository {
     return workspace;
   }
 
+  /// 临时会话/源自临时消息的默认中性标题（避免将临时正文泄露到跨会话可见标题）。
+  static const String neutralTemporaryConversationTitle = '新对话';
+
   Future<void> updateConversation(Conversation conversation) {
     return _guard('更新会话失败', () async {
-      await (_db.update(
-        _db.conversations,
-      )..where((t) => t.id.equals(conversation.id))).write(
-        conversationCompanion(conversation.copyWith(updatedAt: DateTime.now())),
-      );
+      await _db.transaction(() async {
+        await (_db.update(
+          _db.conversations,
+        )..where((t) => t.id.equals(conversation.id))).write(
+          conversationCompanion(
+            conversation.copyWith(updatedAt: DateTime.now()),
+          ).copyWith(digestSourceVersion: const Value.absent()),
+        );
+        await _bumpDigestSourceVersionTx(conversation.id);
+      });
     });
   }
 
@@ -307,12 +315,124 @@ class ConversationRepository {
     '更新临时会话状态失败',
     () async {
       await _db.transaction(() async {
-        final changed =
-            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
-                .write(ConversationsCompanion(isTemporary: Value(isTemporary)));
-        if (changed == 0) throw const OperationFailure('会话已不存在');
+        final convRow = await (_db.select(
+          _db.conversations,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (convRow == null) throw const OperationFailure('会话已不存在');
+
         if (isTemporary) {
+          await (_db.update(
+            _db.conversations,
+          )..where((t) => t.id.equals(id))).write(
+            ConversationsCompanion.custom(
+              isTemporary: const Variable<bool>(true),
+              digestSourceVersion:
+                  _db.conversations.digestSourceVersion + const Constant(1),
+            ),
+          );
+          await _invalidateConversationDigestTx(id);
           await _cancelPendingConsolidationJobsTx(id, '会话已切换为临时会话');
+          await deleteConversationSearchFts(_db, id);
+          // 将尚未消费的队列项与仍在生成的流式消息标为临时来源，切回普通模式后仍保持隔离。
+          await (_db.update(
+            _db.queuedChatMessages,
+          )..where((t) => t.conversationId.equals(id))).write(
+            const QueuedChatMessagesCompanion(wasTemporary: Value(true)),
+          );
+          await (_db.update(_db.messages)..where(
+                (t) =>
+                    t.conversationId.equals(id) &
+                    t.status.equalsValue(MessageStatus.streaming),
+              ))
+              .write(const MessagesCompanion(wasTemporary: Value(true)));
+          return;
+        }
+
+        final allRows =
+            await (_db.select(_db.messages)
+                  ..where((t) => t.conversationId.equals(id))
+                  ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+                .get();
+        final allMessages = [for (final row in allRows) messageFromRow(row)];
+        final activeBranch = _resolveActiveBranch(
+          allMessages,
+          convRow.currentMessageId,
+        );
+
+        final firstBranchMessage = activeBranch.isEmpty
+            ? null
+            : activeBranch.first;
+        final firstUserMessage = activeBranch
+            .where((m) => m.role == ChatRole.user)
+            .firstOrNull;
+        final titleDerivedFromTemporary =
+            (firstBranchMessage?.wasTemporary ?? false) ||
+            (firstUserMessage?.wasTemporary ?? false) ||
+            (allMessages.isNotEmpty &&
+                allMessages.every((m) => m.wasTemporary)) ||
+            allMessages.any(
+              (m) =>
+                  m.wasTemporary &&
+                  m.text.trim().isNotEmpty &&
+                  convRow.title == _rawTitleExcerptForMessage(m),
+            );
+        final shouldSanitizeTitle =
+            titleDerivedFromTemporary &&
+            convRow.title != neutralTemporaryConversationTitle &&
+            convRow.title != '新会话';
+
+        await (_db.update(
+          _db.conversations,
+        )..where((t) => t.id.equals(id))).write(
+          ConversationsCompanion.custom(
+            isTemporary: const Variable<bool>(false),
+            title: shouldSanitizeTitle
+                ? const Variable<String>(neutralTemporaryConversationTitle)
+                : null,
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
+          ),
+        );
+        await _invalidateConversationDigestTx(id);
+
+        // 恢复普通模式时在当前活跃分支头部锚定整理检查点，并保留全部既有消息与队列的 wasTemporary 标记。
+        if (activeBranch.isNotEmpty &&
+            (convRow.isTemporary || activeBranch.any((m) => m.wasTemporary))) {
+          final head = activeBranch.last;
+          var latestAt = head.createdAt;
+          for (final msg in activeBranch) {
+            if (msg.createdAt.isAfter(latestAt)) latestAt = msg.createdAt;
+          }
+          await _db
+              .into(_db.memoryConsolidationCheckpoints)
+              .insertOnConflictUpdate(
+                MemoryConsolidationCheckpointsCompanion(
+                  conversationId: Value(id),
+                  lastMessageId: Value(head.id),
+                  lastMessageAt: Value(latestAt),
+                  messageCount: Value(activeBranch.length),
+                  versionHash: Value(
+                    'temp-exit:$id:${head.id}:${activeBranch.length}',
+                  ),
+                  updatedAt: Value(DateTime.now()),
+                ),
+              );
+        }
+
+        // 仅对非临时已完成消息重建 FTS，保留所有 wasTemporary == true 消息的检索隔离。
+        for (final msg in allMessages) {
+          if (msg.wasTemporary || msg.status == MessageStatus.streaming) {
+            continue;
+          }
+          await upsertMessageSearchFts(
+            _db,
+            messageId: msg.id,
+            conversationId: id,
+            role: msg.role,
+            status: msg.status,
+            parts: msg.parts,
+            wasTemporary: false,
+          );
         }
       });
     },
@@ -327,18 +447,69 @@ class ConversationRepository {
           await (_db.update(
             _db.conversations,
           )..where((t) => t.id.equals(id))).write(
-            ConversationsCompanion(
-              sessionContextPolicyJson: Value(
+            ConversationsCompanion.custom(
+              sessionContextPolicyJson: Variable<String>(
                 policy.isDefault ? null : jsonEncode(policy.toJson()),
               ),
+              digestSourceVersion:
+                  _db.conversations.digestSourceVersion + const Constant(1),
             ),
           );
       if (changed == 0) throw const OperationFailure('会话已不存在');
+      await _invalidateConversationDigestTx(id);
       if (policy.personalizationDisabled || policy.disableMemory) {
         await _cancelPendingConsolidationJobsTx(id, '会话已停用记忆与个性化');
       }
     });
   });
+
+  Future<void> _invalidateConversationDigestTx(String conversationId) async {
+    await (_db.delete(
+      _db.conversationDigests,
+    )..where((t) => t.conversationId.equals(conversationId))).go();
+  }
+
+  Future<int> _bumpDigestSourceVersionTx(
+    String conversationId, {
+    DateTime? updatedAt,
+  }) async {
+    final changed =
+        await (_db.update(
+          _db.conversations,
+        )..where((t) => t.id.equals(conversationId))).write(
+          ConversationsCompanion.custom(
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
+            updatedAt: updatedAt == null ? null : Variable<DateTime>(updatedAt),
+          ),
+        );
+    await _invalidateConversationDigestTx(conversationId);
+    return changed;
+  }
+
+  /// 计算消息落库时的有效临时标记：取入队/调用方传入、会话当前临时态与同轮派生父消息的并集。
+  Future<bool> _resolveEffectiveWasTemporaryTx(ChatMessage message) async {
+    if (message.wasTemporary) return true;
+    final convRow = await (_db.select(
+      _db.conversations,
+    )..where((t) => t.id.equals(message.conversationId))).getSingleOrNull();
+    if (convRow?.isTemporary ?? false) return true;
+    if (message.role == ChatRole.user || message.parentId == null) {
+      return false;
+    }
+    final parentRow = await (_db.select(
+      _db.messages,
+    )..where((t) => t.id.equals(message.parentId!))).getSingleOrNull();
+    if (parentRow == null || !parentRow.wasTemporary) return false;
+    return (message.runId != null && parentRow.runId == message.runId) ||
+        message.role == ChatRole.tool ||
+        (message.role == ChatRole.assistant &&
+            (parentRow.role == ChatRole.user ||
+                parentRow.role == ChatRole.tool)) ||
+        (message.role == ChatRole.system &&
+            message.runId != null &&
+            parentRow.role == ChatRole.user);
+  }
 
   Future<void> _cancelPendingConsolidationJobsTx(
     String conversationId,
@@ -364,10 +535,20 @@ class ConversationRepository {
 
   Future<void> setAssistant(String id, String assistantId) =>
       _guard('保存会话助手失败', () async {
-        final changed =
-            await (_db.update(_db.conversations)..where((t) => t.id.equals(id)))
-                .write(ConversationsCompanion(assistantId: Value(assistantId)));
-        if (changed == 0) throw const OperationFailure('会话已不存在');
+        await _db.transaction(() async {
+          final changed =
+              await (_db.update(
+                _db.conversations,
+              )..where((t) => t.id.equals(id))).write(
+                ConversationsCompanion.custom(
+                  assistantId: Variable<String>(assistantId),
+                  digestSourceVersion:
+                      _db.conversations.digestSourceVersion + const Constant(1),
+                ),
+              );
+          if (changed == 0) throw const OperationFailure('会话已不存在');
+          await _invalidateConversationDigestTx(id);
+        });
       });
 
   Future<void> setModelSelection(String id, ModelSelection selection) {
@@ -386,34 +567,51 @@ class ConversationRepository {
 
   Future<void> renameConversation(String id, String title) {
     return _guard('重命名会话失败', () async {
-      await (_db.update(
-        _db.conversations,
-      )..where((t) => t.id.equals(id))).write(
-        ConversationsCompanion(
-          title: Value(title),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+      await _db.transaction(() async {
+        await (_db.update(
+          _db.conversations,
+        )..where((t) => t.id.equals(id))).write(
+          ConversationsCompanion.custom(
+            title: Variable<String>(title),
+            updatedAt: Variable<DateTime>(DateTime.now()),
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
+          ),
+        );
+        await _invalidateConversationDigestTx(id);
+      });
     });
   }
 
-  /// 仅当标题仍是首条消息生成的兜底标题时应用模型标题。
+  /// 仅当标题仍是首条消息生成的兜底标题且会话非临时态时应用模型标题。
   Future<bool> setGeneratedTitleIfUnchanged(
     String id, {
     required String expectedTitle,
     required String title,
   }) {
     return _guard('保存自动标题失败', () async {
-      final changed =
-          await (_db.update(_db.conversations)
-                ..where((t) => t.id.equals(id) & t.title.equals(expectedTitle)))
-              .write(
-                ConversationsCompanion(
-                  title: Value(title),
-                  updatedAt: Value(DateTime.now()),
-                ),
-              );
-      return changed == 1;
+      return _db.transaction(() async {
+        final changed =
+            await (_db.update(_db.conversations)..where(
+                  (t) =>
+                      t.id.equals(id) &
+                      t.title.equals(expectedTitle) &
+                      t.isTemporary.equals(false),
+                ))
+                .write(
+                  ConversationsCompanion.custom(
+                    title: Variable<String>(title),
+                    updatedAt: Variable<DateTime>(DateTime.now()),
+                    digestSourceVersion:
+                        _db.conversations.digestSourceVersion +
+                        const Constant(1),
+                  ),
+                );
+        if (changed == 1) {
+          await _invalidateConversationDigestTx(id);
+        }
+        return changed == 1;
+      });
     });
   }
 
@@ -756,6 +954,8 @@ class ConversationRepository {
         projectId: projectId,
         modelSelectionOverride: source.conversation.modelSelectionOverride,
         isTemporary: source.conversation.isTemporary,
+        assistantVisibilityRestricted:
+            source.conversation.assistantVisibilityRestricted,
         sessionContextPolicy: source.conversation.sessionContextPolicy,
         createdAt: now,
         updatedAt: now,
@@ -859,6 +1059,8 @@ class ConversationRepository {
             final targetBranchId = isFork
                 ? kRootBranchId
                 : (branchIdMap[message.branchId] ?? kRootBranchId);
+            final effectiveWasTemporary =
+                message.wasTemporary || source.conversation.isTemporary;
             await _db
                 .into(_db.messages)
                 .insert(
@@ -871,6 +1073,7 @@ class ConversationRepository {
                           : idMap[message.parentId!],
                       branchId: targetBranchId,
                       parts: newParts,
+                      wasTemporary: effectiveWasTemporary,
                     ),
                   ).copyWith(
                     runId: Value(
@@ -885,6 +1088,7 @@ class ConversationRepository {
               role: message.role,
               status: message.status,
               parts: newParts,
+              wasTemporary: effectiveWasTemporary,
             );
           }
 
@@ -1441,7 +1645,8 @@ class ConversationRepository {
 
   /// 写入一条消息并更新会话当前位置（发送、回答落库共用）。
   ///
-  /// 同一事务内完成分支血缘分配、消息写入、会话 currentMessageId 与 updatedAt。
+  /// 同一事务内完成临时标记合并、分支血缘分配、消息写入、FTS 维护、
+  /// 会话 currentMessageId/updatedAt 与概览版本递增。
   Future<ChatMessage> appendMessage(
     ChatMessage message, {
     bool updateTitle = false,
@@ -1449,7 +1654,12 @@ class ConversationRepository {
     return _guard('写入消息失败', () async {
       late ChatMessage persisted;
       await _db.transaction(() async {
-        persisted = await _resolveAndPersistBranchTx(message);
+        final effectiveWasTemporary = await _resolveEffectiveWasTemporaryTx(
+          message,
+        );
+        persisted = await _resolveAndPersistBranchTx(
+          message.copyWith(wasTemporary: effectiveWasTemporary),
+        );
         await _db.into(_db.messages).insert(messageCompanion(persisted));
         await upsertMessageSearchFts(
           _db,
@@ -1458,18 +1668,26 @@ class ConversationRepository {
           role: persisted.role,
           status: persisted.status,
           parts: persisted.parts,
+          wasTemporary: effectiveWasTemporary,
         );
         await (_db.update(
           _db.conversations,
         )..where((t) => t.id.equals(persisted.conversationId))).write(
-          ConversationsCompanion(
-            currentMessageId: Value(persisted.id),
-            updatedAt: Value(persisted.createdAt),
+          ConversationsCompanion.custom(
+            currentMessageId: Variable<String>(persisted.id),
+            updatedAt: Variable<DateTime>(persisted.createdAt),
             title: updateTitle
-                ? Value(defaultTitleForMessage(persisted))
-                : const Value.absent(),
+                ? Variable<String>(
+                    effectiveWasTemporary
+                        ? neutralTemporaryConversationTitle
+                        : defaultTitleForMessage(persisted),
+                  )
+                : null,
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
           ),
         );
+        await _invalidateConversationDigestTx(persisted.conversationId);
         if (persisted.runId case final runId?) {
           await (_db.update(
             _db.agentRuns,
@@ -1493,41 +1711,43 @@ class ConversationRepository {
     int? thinkingDurationMs,
   }) {
     return _guard('更新消息失败', () async {
-      if (status == MessageStatus.streaming) {
-        await (_db.update(
-          _db.messages,
-        )..where((t) => t.id.equals(messageId))).write(
-          MessagesCompanion(
-            partsJson: Value(encodeMessageParts(parts)),
-            status: Value(status),
-            thinkingDurationMs: Value(thinkingDurationMs),
-          ),
-        );
-        return;
-      }
       await _db.transaction(() async {
-        await (_db.update(
-          _db.messages,
-        )..where((t) => t.id.equals(messageId))).write(
-          MessagesCompanion(
-            partsJson: Value(encodeMessageParts(parts)),
-            status: Value(status),
-            thinkingDurationMs: Value(thinkingDurationMs),
-          ),
-        );
-        final row = await (_db.select(
+        final existing = await (_db.select(
           _db.messages,
         )..where((t) => t.id.equals(messageId))).getSingleOrNull();
-        if (row != null) {
-          await upsertMessageSearchFts(
-            _db,
-            messageId: row.id,
-            conversationId: row.conversationId,
-            role: row.role,
-            status: status,
-            parts: parts,
-          );
-        }
+        if (existing == null) return;
+        final conv =
+            await (_db.select(_db.conversations)
+                  ..where((t) => t.id.equals(existing.conversationId)))
+                .getSingleOrNull();
+        final effectiveWasTemporary =
+            existing.wasTemporary || (conv?.isTemporary ?? false);
+        await (_db.update(
+          _db.messages,
+        )..where((t) => t.id.equals(messageId))).write(
+          MessagesCompanion(
+            partsJson: Value(encodeMessageParts(parts)),
+            status: Value(status),
+            thinkingDurationMs: Value(thinkingDurationMs),
+            wasTemporary: effectiveWasTemporary && !existing.wasTemporary
+                ? const Value(true)
+                : const Value.absent(),
+          ),
+        );
+        if (status == MessageStatus.streaming) return;
+        await upsertMessageSearchFts(
+          _db,
+          messageId: existing.id,
+          conversationId: existing.conversationId,
+          role: existing.role,
+          status: status,
+          parts: parts,
+          wasTemporary: effectiveWasTemporary,
+        );
+        await _bumpDigestSourceVersionTx(
+          existing.conversationId,
+          updatedAt: status == MessageStatus.completed ? DateTime.now() : null,
+        );
       });
     });
   }
@@ -1564,6 +1784,7 @@ class ConversationRepository {
                 currentMessageId: Value(previousMessageId),
               ),
             );
+        await _bumpDigestSourceVersionTx(conversationId);
         if (runId != null) {
           await (_db.update(_db.agentRuns)..where(
                 (t) =>
@@ -1617,7 +1838,7 @@ class ConversationRepository {
 
   /// 工具结果与结果消息在同一事务提交（design 第五部分 §3.3）。
   ///
-  /// 事务内完成：结果消息落库、记录回填 resultMessageId、会话当前位置前移，
+  /// 事务内完成：结果消息落库、记录回填 resultMessageId、会话当前位置前移与概览版本递增，
   /// 避免「结果已记、消息缺失」或反过来的中间态。
   Future<ToolCallRecord> saveToolResult({
     required String toolCallId,
@@ -1625,8 +1846,22 @@ class ConversationRepository {
   }) {
     return _guard('保存工具结果失败', () async {
       await _db.transaction(() async {
-        final persisted = await _resolveAndPersistBranchTx(message);
+        final effectiveWasTemporary = await _resolveEffectiveWasTemporaryTx(
+          message,
+        );
+        final persisted = await _resolveAndPersistBranchTx(
+          message.copyWith(wasTemporary: effectiveWasTemporary),
+        );
         await _db.into(_db.messages).insert(messageCompanion(persisted));
+        await upsertMessageSearchFts(
+          _db,
+          messageId: persisted.id,
+          conversationId: persisted.conversationId,
+          role: persisted.role,
+          status: persisted.status,
+          parts: persisted.parts,
+          wasTemporary: effectiveWasTemporary,
+        );
         final changed =
             await (_db.update(
               _db.toolCalls,
@@ -1638,18 +1873,21 @@ class ConversationRepository {
         }
         await (_db.update(
           _db.conversations,
-        )..where((t) => t.id.equals(message.conversationId))).write(
-          ConversationsCompanion(
-            currentMessageId: Value(message.id),
-            updatedAt: Value(message.createdAt),
+        )..where((t) => t.id.equals(persisted.conversationId))).write(
+          ConversationsCompanion.custom(
+            currentMessageId: Variable<String>(persisted.id),
+            updatedAt: Variable<DateTime>(persisted.createdAt),
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
           ),
         );
-        if (message.runId case final runId?) {
+        await _invalidateConversationDigestTx(persisted.conversationId);
+        if (persisted.runId case final runId?) {
           await (_db.update(
             _db.agentRuns,
           )..where((t) => t.id.equals(runId))).write(
             AgentRunsCompanion(
-              currentMessageId: Value(message.id),
+              currentMessageId: Value(persisted.id),
               activeToolCallId: const Value(null),
             ),
           );
@@ -1664,23 +1902,27 @@ class ConversationRepository {
 
   /// 把当前分支指针移到指定消息（分支切换与重新生成的落点）。
   ///
-  /// [touchUpdatedAt] 设为 false 时仅切换浏览分支，不打乱侧栏会话时间排序。
+  /// 同事务递增 `digestSourceVersion`、失效 `conversation_digests` 并更新会话活跃时间 `updatedAt`；
+  /// [touchUpdatedAt] 参数保留以兼容既有调用方签名。
   Future<void> setCurrentMessage(
     String conversationId,
     String messageId, {
     bool touchUpdatedAt = true,
   }) {
     return _guard('切换分支失败', () async {
-      await (_db.update(
-        _db.conversations,
-      )..where((t) => t.id.equals(conversationId))).write(
-        ConversationsCompanion(
-          currentMessageId: Value(messageId),
-          updatedAt: touchUpdatedAt
-              ? Value(DateTime.now())
-              : const Value.absent(),
-        ),
-      );
+      await _db.transaction(() async {
+        await (_db.update(
+          _db.conversations,
+        )..where((t) => t.id.equals(conversationId))).write(
+          ConversationsCompanion.custom(
+            currentMessageId: Variable<String>(messageId),
+            updatedAt: Variable<DateTime>(DateTime.now()),
+            digestSourceVersion:
+                _db.conversations.digestSourceVersion + const Constant(1),
+          ),
+        );
+        await _invalidateConversationDigestTx(conversationId);
+      });
     });
   }
 
@@ -1790,10 +2032,22 @@ class ConversationRepository {
     List<ChatMessage> messages, {
     Conversation? conversation,
   }) {
-    final byId = {for (final message in messages) message.id: message};
+    return ConversationThread(
+      conversation: conversation ?? conversationFromRow(row),
+      messages: messages,
+      branch: _resolveActiveBranch(messages, row.currentMessageId),
+      currentMessageId: row.currentMessageId,
+    );
+  }
 
+  static List<ChatMessage> _resolveActiveBranch(
+    List<ChatMessage> messages,
+    String? currentMessageId,
+  ) {
+    if (currentMessageId == null || messages.isEmpty) return const [];
+    final byId = {for (final message in messages) message.id: message};
     final reversedBranch = <ChatMessage>[];
-    String? cursor = row.currentMessageId;
+    String? cursor = currentMessageId;
     final seen = <String>{};
     while (cursor != null && seen.add(cursor)) {
       final message = byId[cursor];
@@ -1801,16 +2055,15 @@ class ConversationRepository {
       reversedBranch.add(message);
       cursor = message.parentId;
     }
-
-    return ConversationThread(
-      conversation: conversation ?? conversationFromRow(row),
-      messages: messages,
-      branch: reversedBranch.reversed.toList(growable: false),
-      currentMessageId: row.currentMessageId,
-    );
+    return reversedBranch.reversed.toList(growable: false);
   }
 
   static String defaultTitleForMessage(ChatMessage message) {
+    if (message.wasTemporary) return neutralTemporaryConversationTitle;
+    return _rawTitleExcerptForMessage(message);
+  }
+
+  static String _rawTitleExcerptForMessage(ChatMessage message) {
     final text = message.text.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (text.isEmpty) return '新会话';
     final runes = text.runes.toList();

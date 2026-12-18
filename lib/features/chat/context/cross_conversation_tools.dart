@@ -273,7 +273,8 @@ class ReadConversationTool extends Tool {
 
     final visible = [
       for (final msg in thread.branch)
-        if ((msg.role == ChatRole.user || msg.role == ChatRole.assistant) &&
+        if (!msg.wasTemporary &&
+            (msg.role == ChatRole.user || msg.role == ChatRole.assistant) &&
             msg.status == MessageStatus.completed &&
             msg.text.trim().isNotEmpty)
           msg,

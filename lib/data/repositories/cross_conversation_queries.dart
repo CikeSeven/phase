@@ -239,6 +239,7 @@ Future<List<CrossConversationSearchHit>> searchAuthorizedConversations(
               'JOIN messages m ON m.id = ab.id '
               'WHERE message_search_fts MATCH ? '
               "  AND m.status = 'completed' "
+              '  AND m.was_temporary = 0 '
               "  AND m.role IN ('user', 'assistant') "
               'ORDER BY rank ASC, m.created_at DESC '
               'LIMIT ?',
@@ -387,7 +388,8 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
 
     final visibleRows = [
       for (final r in branchRows)
-        if (r.status == MessageStatus.completed &&
+        if (!r.wasTemporary &&
+            r.status == MessageStatus.completed &&
             (r.role == ChatRole.user || r.role == ChatRole.assistant))
           r,
     ];
@@ -826,6 +828,7 @@ Future<ContextSummary?> _findValidActiveBranchSummary(
     }
     for (var i = 0; i < matchedInOrder.length; i++) {
       if (matchedInOrder[i] != summary.coveredMessageIds[i]) return null;
+      if (branchById[matchedInOrder[i]]?.wasTemporary ?? false) return null;
     }
     final computed = await computeVerifiedFingerprint(matchedInOrder);
     if (computed == null || computed != summary.fingerprint) {
@@ -1047,6 +1050,7 @@ Future<ChatMessage?> _latestVisibleMessageOnActiveBranch(
 ) async {
   final branchRows = await _loadActiveBranchRows(db, conv);
   for (final row in branchRows.reversed) {
+    if (row.wasTemporary) continue;
     if (row.status != MessageStatus.completed) continue;
     if (row.role != ChatRole.user && row.role != ChatRole.assistant) continue;
     final msg = messageFromRow(row);

@@ -44,6 +44,23 @@ enum ConsolidationCandidateOpKind {
       values.where((v) => v.name == raw).firstOrNull;
 }
 
+/// 候选操作处理状态：区分待处理、已提交、用户拒绝、过期、失败与被其他编辑失效。
+enum CandidateOpResolutionStatus {
+  pending('待处理'),
+  approved('已写入'),
+  rejected('已忽略'),
+  expired('已过期'),
+  failed('写入失败'),
+  invalidated('已失效');
+
+  const CandidateOpResolutionStatus(this.label);
+
+  final String label;
+
+  static CandidateOpResolutionStatus? tryParse(String? raw) =>
+      values.where((v) => v.name == raw).firstOrNull;
+}
+
 /// 整理模型输出的单条结构化候选操作；必须经过宿主校验后才能事务提交。
 class ConsolidationCandidateOp {
   const ConsolidationCandidateOp({
@@ -56,6 +73,7 @@ class ConsolidationCandidateOp {
     this.expectedRevision,
     this.expectedRevisions = const {},
     this.content = '',
+    this.topic = '',
     this.category = MemoryCategory.fact,
     this.sourceMessageIds = const [],
     this.reason = '',
@@ -63,6 +81,8 @@ class ConsolidationCandidateOp {
     this.pinned = false,
     this.expiresAt,
     this.approved,
+    this.resolutionStatus,
+    this.resolutionDetail,
   });
 
   final String id;
@@ -74,6 +94,7 @@ class ConsolidationCandidateOp {
   final int? expectedRevision;
   final Map<String, int> expectedRevisions;
   final String content;
+  final String topic;
   final MemoryCategory category;
   final List<String> sourceMessageIds;
   final String reason;
@@ -81,12 +102,30 @@ class ConsolidationCandidateOp {
   final bool pinned;
   final DateTime? expiresAt;
 
-  /// null = 待处理；true = 已批准/提交；false = 已拒绝/跳过。
+  /// null = 待处理；true = 已批准/提交；false = 已拒绝/跳过/失败/过期。
   final bool? approved;
+
+  /// 细分处理状态（为空时按 [approved] 兼容推断）。
+  final CandidateOpResolutionStatus? resolutionStatus;
+
+  /// 过期、失败或冲突说明（脱敏）。
+  final String? resolutionDetail;
+
+  CandidateOpResolutionStatus get effectiveStatus {
+    if (resolutionStatus != null) return resolutionStatus!;
+    if (approved == null) return CandidateOpResolutionStatus.pending;
+    return approved!
+        ? CandidateOpResolutionStatus.approved
+        : CandidateOpResolutionStatus.rejected;
+  }
 
   ConsolidationCandidateOp copyWith({
     bool? approved,
+    CandidateOpResolutionStatus? resolutionStatus,
+    String? resolutionDetail,
+    bool clearResolutionDetail = false,
     String? content,
+    String? topic,
     MemoryCategory? category,
   }) => ConsolidationCandidateOp(
     id: id,
@@ -98,6 +137,7 @@ class ConsolidationCandidateOp {
     expectedRevision: expectedRevision,
     expectedRevisions: expectedRevisions,
     content: content ?? this.content,
+    topic: topic ?? this.topic,
     category: category ?? this.category,
     sourceMessageIds: sourceMessageIds,
     reason: reason,
@@ -105,6 +145,10 @@ class ConsolidationCandidateOp {
     pinned: pinned,
     expiresAt: expiresAt,
     approved: approved ?? this.approved,
+    resolutionStatus: resolutionStatus ?? this.resolutionStatus,
+    resolutionDetail: clearResolutionDetail
+        ? null
+        : (resolutionDetail ?? this.resolutionDetail),
   );
 
   Map<String, dynamic> toJson() => {
@@ -117,6 +161,7 @@ class ConsolidationCandidateOp {
     if (expectedRevision != null) 'expectedRevision': expectedRevision,
     if (expectedRevisions.isNotEmpty) 'expectedRevisions': expectedRevisions,
     'content': content,
+    if (topic.isNotEmpty) 'topic': topic,
     'category': category.name,
     'sourceMessageIds': sourceMessageIds,
     if (reason.isNotEmpty) 'reason': reason,
@@ -124,6 +169,9 @@ class ConsolidationCandidateOp {
     if (pinned) 'pinned': true,
     if (expiresAt != null) 'expiresAt': expiresAt!.toIso8601String(),
     if (approved != null) 'approved': approved,
+    if (resolutionStatus != null) 'resolutionStatus': resolutionStatus!.name,
+    if (resolutionDetail != null && resolutionDetail!.isNotEmpty)
+      'resolutionDetail': resolutionDetail,
   };
 
   factory ConsolidationCandidateOp.fromJson(Map<String, dynamic> json) =>
@@ -147,6 +195,7 @@ class ConsolidationCandidateOp {
               entry.key as String: (entry.value as num).toInt(),
         },
         content: json['content'] as String? ?? '',
+        topic: json['topic'] as String? ?? '',
         category: MemoryCategory.fromName(json['category'] as String?),
         sourceMessageIds: [
           for (final item in json['sourceMessageIds'] as List? ?? const [])
@@ -162,6 +211,10 @@ class ConsolidationCandidateOp {
             ? DateTime.tryParse(json['expiresAt'] as String)
             : null,
         approved: json['approved'] as bool?,
+        resolutionStatus: CandidateOpResolutionStatus.tryParse(
+          json['resolutionStatus'] as String?,
+        ),
+        resolutionDetail: json['resolutionDetail'] as String?,
       );
 }
 

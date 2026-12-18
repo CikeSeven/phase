@@ -26,6 +26,7 @@ class ChatMessage {
     this.requestId,
     this.usage,
     this.thinkingDurationMs,
+    this.wasTemporary = false,
     required this.createdAt,
   });
 
@@ -53,6 +54,9 @@ class ChatMessage {
   /// 从请求记录联表取得的只读投影，不写回消息表。
   final TokenUsage? usage;
   final int? thinkingDurationMs;
+
+  /// 写入时是否处于临时会话模式；一旦标记为 true，即使会话切回普通模式也不得参与整理、检索与跨会话引用。
+  final bool wasTemporary;
   final DateTime createdAt;
 
   /// 拼接正文 TextPart 与显式界面事件摘要；工具消息的正文由工具记录承载。
@@ -116,6 +120,7 @@ class ChatMessage {
     String? parentId,
     String? branchId,
     List<MessagePart>? parts,
+    bool? wasTemporary,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -130,6 +135,7 @@ class ChatMessage {
       requestId: requestId,
       usage: usage,
       thinkingDurationMs: thinkingDurationMs,
+      wasTemporary: wasTemporary ?? this.wasTemporary,
       createdAt: createdAt,
     );
   }
@@ -143,6 +149,7 @@ class ChatMessage {
     String? modelLabel,
     TokenUsage? usage,
     int? thinkingDurationMs,
+    bool? wasTemporary,
   }) {
     return ChatMessage(
       id: id,
@@ -157,6 +164,7 @@ class ChatMessage {
       requestId: requestId,
       usage: usage ?? this.usage,
       thinkingDurationMs: thinkingDurationMs ?? this.thinkingDurationMs,
+      wasTemporary: wasTemporary ?? this.wasTemporary,
       createdAt: createdAt,
     );
   }
