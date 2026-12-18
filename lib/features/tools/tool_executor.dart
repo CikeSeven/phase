@@ -1,6 +1,7 @@
 import '../workspace/workspace_file_access.dart';
 
 import 'dart:async';
+import 'dart:convert';
 
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
@@ -617,14 +618,16 @@ class ToolExecutor {
           source: tool.source,
         );
 
+    final uncertainCancelText = _formatUncertainCancelledResult(
+      outcome.content,
+    );
+
     final ToolCallRecord updated;
     try {
       updated = switch (outcome) {
         ToolOutcome(cancelled: true) => await toolCalls.markCancelled(
           record.id,
-          result: uncertainCancelled
-              ? '操作已发出但结果不明，未自动撤销；继续前须先查证状态。'
-              : outcome.content,
+          result: uncertainCancelled ? uncertainCancelText : outcome.content,
           artifacts: outcome.artifacts,
           errorCode: uncertainCancelled ? 'cancelled_uncertain' : null,
         ),
@@ -645,6 +648,32 @@ class ToolExecutor {
       rethrow;
     }
     return ToolExecutionResult(record: updated, outcome: outcome);
+  }
+
+  static const _uncertainCancelNotice = '操作已发出但结果不明，未自动撤销；继续前须先查证状态。';
+
+  /// 取消不可逆外部工具时，若原输出为 JSON 对象则结构化写入不确定性字段，
+  /// 避免破坏调用方与展示层的 JSON 解析。
+  static String _formatUncertainCancelledResult(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '操作已取消') {
+      return _uncertainCancelNotice;
+    }
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) {
+          return jsonEncode({
+            ...decoded,
+            'executionCertainty': 'uncertain',
+            'uncertainOutcomeNote': _uncertainCancelNotice,
+          });
+        }
+      } on FormatException {
+        // 非合法 JSON 时回落到文本拼接。
+      }
+    }
+    return '$raw；$_uncertainCancelNotice';
   }
 
   Future<PermissionMode> _resolvePermissionMode() async {

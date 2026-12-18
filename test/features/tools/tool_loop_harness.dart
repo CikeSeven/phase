@@ -10,6 +10,7 @@ import 'package:phase/data/repositories/skill_repository.dart';
 
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,7 @@ import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/tool_call_record.dart';
+import 'package:phase/data/models/tool_discovery_strategy.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/models/tool_permission.dart';
 import 'package:phase/data/models/tool_source.dart';
@@ -40,11 +42,15 @@ import 'package:phase/data/repositories/conversation_repository.dart';
 import 'package:phase/data/repositories/provider_profile_repository.dart';
 import 'package:phase/data/repositories/row_mappers.dart';
 import 'package:phase/data/repositories/tool_call_repository.dart';
+import 'package:phase/features/browser/browser_driver.dart';
+import 'package:phase/features/browser/workbench/workbench_controller.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/model_selection.dart';
 import 'package:phase/features/chat/model_retry.dart';
+import 'package:phase/features/tools/http_transport.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_executor.dart';
+import 'package:phase/features/tools/tool_registry.dart';
 import 'package:phase/features/commands/command_channel_driver.dart';
 import 'package:phase/features/execution/application_names.dart';
 import 'package:phase/features/execution/channel_driver.dart';
@@ -252,6 +258,7 @@ class ToolLoopHarness {
     ),
     List<ToolPermissionRule> permissionRules = const [],
     bool enableAutoTitle = false,
+    ToolDiscoveryStrategy toolDiscoveryStrategy = ToolDiscoveryStrategy.direct,
   }) async {
     final previousHttpOverrides = HttpOverrides.current;
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -281,6 +288,7 @@ class ToolLoopHarness {
       ...permissionRules,
     ];
     SharedPreferences.setMockInitialValues({
+      'tool_discovery_strategy_v1': toolDiscoveryStrategy.name,
       if (rules.isNotEmpty)
         'tool_permission_rules_v1': jsonEncode(
           rules.map((rule) => rule.toJson()).toList(),
@@ -379,7 +387,21 @@ class ToolLoopHarness {
             ),
           ),
         if (registry != null)
-          toolRegistryProvider.overrideWith((ref) => registry),
+          toolRegistryProvider.overrideWith((ref) => registry)
+        else
+          toolRegistryProvider.overrideWith((ref) {
+            final dio = Dio(
+              BaseOptions(connectTimeout: const Duration(seconds: 15)),
+            );
+            ref.onDispose(() => dio.close(force: true));
+            return buildBuiltInRegistry(
+              platform: () => ref.read(channelDriverProvider),
+              browser: () => ref.read(browserDriverProvider),
+              browserObserver: () =>
+                  ref.read(workbenchControllerProvider.notifier),
+              httpFetch: (request) => fetchToolHttp(dio, request),
+            );
+          }),
       ],
     );
     // autoDispose 的 provider 在测试里没有 widget 监听，需持订阅防中途销毁。

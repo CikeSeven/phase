@@ -857,23 +857,24 @@ class ModelTurnRunner {
           steered: true,
         );
       }
-      var request =
-          context.preparedRequest ??
-          ChatRequest(
-            cacheScope: 'chat:${_run.conversationId}',
-            modelId: selection.model,
-            systemPrompt: systemPrompt,
-            messages: context.messages,
-            tools: tools,
-            // 模型不支持推理时不下发任何推理字段。
-            reasoningEffort: selection.supportsReasoning
-                ? selection.effort
-                : ReasoningEffort.off,
-            temperature: modelConfig?.temperature,
-            topP: modelConfig?.topP,
-            maxOutputTokens: modelConfig?.maxOutputTokens,
-            extraBody: modelConfig?.extraBody,
-          );
+      var request = _withDispatchObserver(
+        context.preparedRequest ??
+            ChatRequest(
+              cacheScope: 'chat:${_run.conversationId}',
+              modelId: selection.model,
+              systemPrompt: systemPrompt,
+              messages: context.messages,
+              tools: tools,
+              // 模型不支持推理时不下发任何推理字段。
+              reasoningEffort: selection.supportsReasoning
+                  ? selection.effort
+                  : ReasoningEffort.off,
+              temperature: modelConfig?.temperature,
+              topP: modelConfig?.topP,
+              maxOutputTokens: modelConfig?.maxOutputTokens,
+              extraBody: modelConfig?.extraBody,
+            ),
+      );
 
       final policy = _retryPolicy;
       var activeMessages = messages;
@@ -929,7 +930,7 @@ class ModelTurnRunner {
               steered: true,
             );
           }
-          request = context.preparedRequest!;
+          request = _withDispatchObserver(context.preparedRequest!);
           _observe(
             ChatRetryChanged(
               _run.id,
@@ -973,7 +974,7 @@ class ModelTurnRunner {
             }
             return turn;
           }
-          request = context.preparedRequest!;
+          request = _withDispatchObserver(context.preparedRequest!);
           _observe(
             ChatRetryChanged(
               _run.id,
@@ -1127,6 +1128,44 @@ class ModelTurnRunner {
   }
 
   /// 订阅一次请求的事件流，直到结束、出错或被停止。
+  /// 在请求构建时单次绑定发包观测器，保证同一轮重试复用同一个 [ChatRequest] 实例。
+  ChatRequest _withDispatchObserver(ChatRequest request) {
+    final onDispatched = _onRequestDispatched;
+    if (onDispatched == null) return request;
+    return request.copyWith(
+      onDispatch: (event) {
+        final reqId = _requestId;
+        if (reqId == null) return;
+        final breakdown =
+            _currentInputMeasurement?.breakdown ??
+            ContextBudgetGovernance.analyze(
+              request: request,
+              outputReserveTokens:
+                  _currentInputMeasurement?.outputReserveTokens ?? 4096,
+              marginTokens: _currentInputMeasurement?.marginTokens ?? 1024,
+            );
+        final meta = onDispatched(
+          requestId: reqId,
+          conversationId: _run.conversationId,
+          modelId: _selection.model,
+          isTemporarySession: _currentIsTemporarySession,
+          event: event,
+          breakdown: breakdown,
+        );
+        if (meta != null && !_currentIsTemporarySession) {
+          unawaited(
+            _requests
+                .updateContextSnapshot(reqId, {
+                  ..._currentContextSnapshot,
+                  'dispatchedDebug': meta.toPersistedJson(),
+                })
+                .catchError((Object _) {}),
+          );
+        }
+      },
+    );
+  }
+
   Future<void> _consume(
     AiProvider provider,
     ChatRequest request, {
@@ -1149,44 +1188,9 @@ class ModelTurnRunner {
     StreamSubscription<ChatChunk>? subscription;
     _doneCompleter = done;
     _acceptingChunks = true;
-    final effectiveRequest = _onRequestDispatched == null
-        ? request
-        : request.copyWith(
-            onDispatch: (event) {
-              final reqId = _requestId;
-              if (reqId == null) return;
-              final breakdown =
-                  _currentInputMeasurement?.breakdown ??
-                  ContextBudgetGovernance.analyze(
-                    request: request,
-                    outputReserveTokens:
-                        _currentInputMeasurement?.outputReserveTokens ?? 4096,
-                    marginTokens:
-                        _currentInputMeasurement?.marginTokens ?? 1024,
-                  );
-              final meta = _onRequestDispatched(
-                requestId: reqId,
-                conversationId: _run.conversationId,
-                modelId: _selection.model,
-                isTemporarySession: _currentIsTemporarySession,
-                event: event,
-                breakdown: breakdown,
-              );
-              if (meta != null && !_currentIsTemporarySession) {
-                unawaited(
-                  _requests
-                      .updateContextSnapshot(reqId, {
-                        ..._currentContextSnapshot,
-                        'dispatchedDebug': meta.toPersistedJson(),
-                      })
-                      .catchError((Object _) {}),
-                );
-              }
-            },
-          );
     try {
       subscription = provider
-          .streamChat(effectiveRequest)
+          .streamChat(request)
           .listen(
             (chunk) {
               if (identical(_doneCompleter, done)) _onChunk(chunk);

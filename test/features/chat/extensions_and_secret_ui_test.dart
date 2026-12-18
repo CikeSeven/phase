@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/mcp_server_profile.dart';
+import 'package:phase/data/models/tool_discovery_strategy.dart';
 import 'package:phase/data/repositories/assistant_repository.dart';
 import 'package:phase/data/repositories/mcp_server_repository.dart';
 import 'package:phase/data/repositories/skill_repository.dart';
@@ -310,15 +311,19 @@ void main() {
     }))!;
     expect(list.single.profile.name, 'demo-npx');
 
-    // 切换工具暴露模式为按需代理并验证持久化
+    // 切换统一工具发现策略为 MCP代理，验证新旧偏好同步持久化
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('mcp-exposure-mode')),
       150,
     );
-    await tester.tap(find.text('按需代理'));
+    await tester.tap(find.text('MCP代理'));
     await _pumpIo(tester);
     await tester.pumpAndSettle();
 
+    expect(
+      h.container.read(settingsStorageProvider).readToolDiscoveryStrategy(),
+      ToolDiscoveryStrategy.mcpProxyOnly,
+    );
     expect(
       h.container.read(settingsStorageProvider).readMcpToolExposureMode(),
       McpToolExposureMode.proxy,

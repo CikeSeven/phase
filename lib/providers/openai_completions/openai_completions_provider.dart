@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import '../../core/error/provider_error.dart';
@@ -318,106 +320,168 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
   );
 
   @override
-  Stream<ChatChunk> streamChat(ChatRequest request) async* {
-    final effectiveCompat = _streamIncludeUsageRejected
-        ? OpenAiCompat(
-            maxTokensField: _compat.maxTokensField,
-            supportsDeveloperRole: _compat.supportsDeveloperRole,
-            thinkingFormat: _compat.thinkingFormat,
-            supportsStreamIncludeUsage: false,
-          )
-        : _compat;
-    final basePayload =
-        request.preparedPayload ??
-        await buildCompletionsPayload(
-          request,
-          compat: effectiveCompat,
-          supportsImages: modelSupportsImages(_profile, request.modelId),
-          supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
-        );
-    final payload =
-        _streamIncludeUsageRejected &&
-            request.preparedPayload != null &&
-            basePayload.containsKey('stream_options')
-        ? (Map<String, dynamic>.of(basePayload)..remove('stream_options'))
-        : basePayload;
-    final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
-    final routed = await routePromptCache(
-      _profile,
-      request,
-      uri,
-      payload,
-      _headers,
-    );
-    final canFallbackStreamOptions =
-        !_streamIncludeUsageRejected &&
-        routed.payload.containsKey('stream_options') &&
-        request.extraBody?.containsKey('stream_options') != true;
+  Stream<ChatChunk> streamChat(ChatRequest request) {
+    final controller = StreamController<ChatChunk>();
+    StreamSubscription<ChatChunk>? activeSub;
+    var cancelled = false;
 
-    Stream<ChatChunk> openStream(
-      Map<String, dynamic> body,
-      Map<String, String> headers,
-    ) {
-      request.onDispatch?.call(
-        DispatchedRequestEvent(
-          protocol: protocol,
-          uri: uri,
-          headers: headers,
-          payload: body,
-          dispatchedAt: DateTime.now(),
-          cacheScope: request.cacheScope,
-        ),
-      );
-      final raw = _useRustDirect
-          ? PhaseNetClient.streamChat(
+    void start() async {
+      try {
+        final effectiveCompat = _streamIncludeUsageRejected
+            ? OpenAiCompat(
+                maxTokensField: _compat.maxTokensField,
+                supportsDeveloperRole: _compat.supportsDeveloperRole,
+                thinkingFormat: _compat.thinkingFormat,
+                supportsStreamIncludeUsage: false,
+              )
+            : _compat;
+        final basePayload =
+            request.preparedPayload ??
+            await buildCompletionsPayload(
+              request,
+              compat: effectiveCompat,
+              supportsImages: modelSupportsImages(_profile, request.modelId),
+              supportsReasoning: modelSupportsReasoning(
+                _profile,
+                request.modelId,
+              ),
+            );
+        if (cancelled) return;
+        final payload =
+            _streamIncludeUsageRejected &&
+                request.preparedPayload != null &&
+                basePayload.containsKey('stream_options')
+            ? (Map<String, dynamic>.of(basePayload)..remove('stream_options'))
+            : basePayload;
+        final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
+        final routed = await routePromptCache(
+          _profile,
+          request,
+          uri,
+          payload,
+          _headers,
+        );
+        if (cancelled) return;
+        final canFallbackStreamOptions =
+            !_streamIncludeUsageRejected &&
+            routed.payload.containsKey('stream_options') &&
+            request.extraBody?.containsKey('stream_options') != true;
+
+        Stream<ChatChunk> openStream(
+          Map<String, dynamic> body,
+          Map<String, String> headers,
+        ) {
+          request.onDispatch?.call(
+            DispatchedRequestEvent(
               protocol: protocol,
               uri: uri,
-              payload: body,
               headers: headers,
-              proxy: _proxy,
-            )
-          : postSseStream(
-              dio: _dio,
-              uri: uri,
               payload: body,
-              headers: headers,
-              decode: OpenAiSseDecoder.decode,
-            );
-      return normalizeOpenAiUsage(raw, request.modelId);
-    }
-
-    var emittedNonError = false;
-    var shouldRetryWithoutStreamOptions = false;
-    try {
-      await for (final chunk in openStream(routed.payload, routed.headers)) {
-        if (chunk is ResponseError &&
-            canFallbackStreamOptions &&
-            !emittedNonError &&
-            chunk.error.category == ProviderErrorCategory.invalidRequest &&
-            _looksLikeStreamOptionsRejection(chunk.error.message)) {
-          shouldRetryWithoutStreamOptions = true;
-          break;
+              dispatchedAt: DateTime.now(),
+              cacheScope: request.cacheScope,
+            ),
+          );
+          final raw = _useRustDirect
+              ? PhaseNetClient.streamChat(
+                  protocol: protocol,
+                  uri: uri,
+                  payload: body,
+                  headers: headers,
+                  proxy: _proxy,
+                )
+              : postSseStream(
+                  dio: _dio,
+                  uri: uri,
+                  payload: body,
+                  headers: headers,
+                  decode: OpenAiSseDecoder.decode,
+                );
+          return normalizeOpenAiUsage(raw, request.modelId);
         }
-        if (chunk is! ResponseError) emittedNonError = true;
-        yield chunk;
-      }
-    } on ProviderError catch (error) {
-      if (canFallbackStreamOptions &&
-          !emittedNonError &&
-          error.category == ProviderErrorCategory.invalidRequest &&
-          _looksLikeStreamOptionsRejection(error.message)) {
-        shouldRetryWithoutStreamOptions = true;
-      } else {
-        rethrow;
+
+        void listenAttempt(
+          Map<String, dynamic> body,
+          Map<String, String> headers, {
+          required bool allowFallback,
+        }) {
+          if (cancelled) return;
+          var emittedNonError = false;
+          var retrying = false;
+
+          void triggerFallback() {
+            if (retrying || cancelled) return;
+            retrying = true;
+            _streamIncludeUsageRejected = true;
+            final oldSub = activeSub;
+            activeSub = null;
+            if (oldSub != null) unawaited(oldSub.cancel());
+            final retryPayload = Map<String, dynamic>.of(body)
+              ..remove('stream_options');
+            listenAttempt(retryPayload, headers, allowFallback: false);
+          }
+
+          activeSub = openStream(body, headers).listen(
+            (chunk) {
+              if (cancelled || retrying) return;
+              if (chunk is ResponseError &&
+                  allowFallback &&
+                  !emittedNonError &&
+                  chunk.error.category ==
+                      ProviderErrorCategory.invalidRequest &&
+                  _looksLikeStreamOptionsRejection(chunk.error.message)) {
+                triggerFallback();
+                return;
+              }
+              if (chunk is! ResponseError) emittedNonError = true;
+              if (!controller.isClosed) controller.add(chunk);
+            },
+            onError: (Object error, StackTrace stackTrace) {
+              if (cancelled || retrying) return;
+              if (error is ProviderError &&
+                  allowFallback &&
+                  !emittedNonError &&
+                  error.category == ProviderErrorCategory.invalidRequest &&
+                  _looksLikeStreamOptionsRejection(error.message)) {
+                triggerFallback();
+                return;
+              }
+              if (!controller.isClosed) {
+                controller.addError(error, stackTrace);
+                unawaited(controller.close());
+              }
+            },
+            onDone: () {
+              if (cancelled || retrying) return;
+              if (!controller.isClosed) unawaited(controller.close());
+            },
+            cancelOnError: true,
+          );
+        }
+
+        listenAttempt(
+          routed.payload,
+          routed.headers,
+          allowFallback: canFallbackStreamOptions,
+        );
+      } catch (error, stackTrace) {
+        if (!cancelled && !controller.isClosed) {
+          controller.addError(error, stackTrace);
+          unawaited(controller.close());
+        }
       }
     }
 
-    if (shouldRetryWithoutStreamOptions) {
-      _streamIncludeUsageRejected = true;
-      final retryPayload = Map<String, dynamic>.of(routed.payload)
-        ..remove('stream_options');
-      yield* openStream(retryPayload, routed.headers);
-    }
+    controller
+      ..onListen = start
+      ..onCancel = () async {
+        cancelled = true;
+        final sub = activeSub;
+        activeSub = null;
+        if (sub != null) {
+          await sub.cancel();
+        }
+      };
+    return controller.stream;
   }
 
   static bool _looksLikeStreamOptionsRejection(String message) {

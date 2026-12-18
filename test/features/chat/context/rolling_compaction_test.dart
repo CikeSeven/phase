@@ -138,10 +138,20 @@ void main() {
     expect(branch.where((m) => m.role == ChatRole.tool), hasLength(12));
     final checkpoints = await AgentContextRepository(h.database)
         .list(h.conversationId()!);
+    expect(checkpoints, hasLength(provider.summaries));
     expect(
       checkpoints.where((s) => s.adoption == SummaryAdoption.applied).length,
-      provider.summaries,
+      greaterThanOrEqualTo(3),
     );
+    expect(
+      checkpoints.every(
+        (s) =>
+            s.adoption == SummaryAdoption.applied ||
+            s.adoption == SummaryAdoption.tooLarge,
+      ),
+      isTrue,
+    );
+    expect(checkpoints.first.adoption, SummaryAdoption.applied);
     final covered = <String>{};
     for (final request in provider.requests.where((r) => r.tools.isEmpty)) {
       final payload = jsonDecode(

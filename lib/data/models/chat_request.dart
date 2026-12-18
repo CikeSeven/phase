@@ -184,7 +184,8 @@ class ChatRequest {
     topP: topP,
     maxOutputTokens: maxOutputTokens,
     extraBody: extraBody,
-    preparedPayload: preparedPayload,
+    preparedPayload:
+        preparedPayload ?? (messages != null ? null : this.preparedPayload),
     cacheScope: cacheScope,
     onDispatch: onDispatch ?? this.onDispatch,
   );

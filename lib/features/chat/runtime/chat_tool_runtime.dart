@@ -648,11 +648,11 @@ class ChatToolRuntimeFactory {
             ...allDirectMcpSnapshots,
           ])
         : 0;
+    final configuredStrategy =
+        discoveryStrategyOverride ?? settings.readToolDiscoveryStrategy();
     final effectiveStrategy = supportsTools
         ? ToolDiscoveryLayers.resolveEffectiveStrategy(
-            configured:
-                discoveryStrategyOverride ??
-                settings.readToolDiscoveryStrategy(),
+            configured: configuredStrategy,
             contextWindowTokens: contextWindow,
             totalToolCount: candidateBuiltIns.length + activeMcpToolCount,
             totalSchemaBytes: totalFullSchemaBytes,
@@ -664,7 +664,13 @@ class ChatToolRuntimeFactory {
     final useMcpProxy =
         supportsTools &&
         activeMcpToolCount > 0 &&
-        (useHybrid || effectiveStrategy == ToolDiscoveryStrategy.mcpProxyOnly);
+        switch (configuredStrategy) {
+          ToolDiscoveryStrategy.direct => false,
+          ToolDiscoveryStrategy.mcpProxyOnly ||
+          ToolDiscoveryStrategy.hybrid => true,
+          ToolDiscoveryStrategy.auto =>
+            activeMcpToolCount > mcpAutoProxyThreshold,
+        };
     final effectivePromotion = ToolPromotionContext(
       hasActiveOrPendingTasks:
           promotion.hasActiveOrPendingTasks || hasActiveConversationTasks,
@@ -1280,13 +1286,16 @@ class ChatToolRuntime {
       0,
       (sum, entry) => sum + entry.tools.length,
     );
+    final configuredStrategy = factory.settings.readToolDiscoveryStrategy();
     final useProxy =
         activeMcpToolCount > 0 &&
-        (usesHybrid ||
-            shouldUseMcpProxy(
-              factory.settings.readMcpToolExposureMode(),
-              activeMcpEntries,
-            ));
+        switch (configuredStrategy) {
+          ToolDiscoveryStrategy.direct => false,
+          ToolDiscoveryStrategy.mcpProxyOnly ||
+          ToolDiscoveryStrategy.hybrid => true,
+          ToolDiscoveryStrategy.auto =>
+            activeMcpToolCount > mcpAutoProxyThreshold,
+        };
     final skillTool = factory._skillTool(
       skillSnapshots,
       assistantId,

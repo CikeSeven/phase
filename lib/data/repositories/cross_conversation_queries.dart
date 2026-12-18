@@ -774,6 +774,7 @@ Future<ContextSummary?> _findValidActiveBranchSummary(
               'result': record.providerCallId,
               'sourceId': record.id,
               'status': record.status.name,
+              'terminalCategory': 'completed',
               'closed': closed,
               'content': rawContent,
               'isError': false,

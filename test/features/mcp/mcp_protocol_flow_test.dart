@@ -176,7 +176,9 @@ void main() {
       await sending.timeout(const Duration(seconds: 10));
       final record = (await h.recordsByCall()).values.single;
       expect(record.status, ToolCallStatus.cancelled);
-      expect(record.result, '已停止等待 MCP 结果');
+      expect(record.hasUncertainOutcome, isTrue);
+      expect(record.result, contains('已停止等待 MCP 结果'));
+      expect(record.result, contains('结果不明'));
       expect((await h.latestRun()).status, RunStatus.stopped);
       expect(server.calls, 1);
       expect(h.provider.requests, hasLength(1));

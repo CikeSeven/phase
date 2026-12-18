@@ -490,9 +490,15 @@ void main() {
       expect(persisted.resources.single.name, '开发指南');
       expect(persisted.prompts.single.name, 'code_review');
 
+      final defaultAssistant = await assistants.ensureDefault();
+      await assistants.save(
+        defaultAssistant.copyWith(mcpServerIds: {savedProfile.id}),
+      );
+
       final run = AgentRun(
         id: 'run-rp',
         conversationId: 'conv-rp',
+        assistantId: defaultAssistant.id,
         inputMessageId: 'msg-1',
         createdAt: DateTime.now(),
         status: RunStatus.running,

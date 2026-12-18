@@ -151,7 +151,7 @@ void main() {
     expect((await h.recordsByCall())['capture']!.errorCode, 'invalidArguments');
   });
 
-  test('不支持图片的模型拒绝截图，但仍开放独立的手势工具', () async {
+  test('不支持图片的模型按视觉门控同时隐藏并拒绝截图与屏幕手势工具', () async {
     final h = await ToolLoopHarness.create(
       models: const [ProfileModel(id: 'model-a', supportsImages: false)],
     );
@@ -167,7 +167,7 @@ void main() {
     );
     expect(
       h.provider.requests.first.tools.map((tool) => tool.name),
-      contains('perform_gestures'),
+      isNot(contains('perform_gestures')),
     );
     expect(driver.starts, isEmpty);
     expect(
@@ -337,9 +337,9 @@ void main() {
     });
   }
 
-  test('手势无需截图或图片能力，同一坐标可在新调用中重复使用，观察失败不改写动作成功', () async {
+  test('手势无需预先截图，同一坐标可在新调用中重复使用，观察失败不改写动作成功', () async {
     final h = await ToolLoopHarness.create(
-      models: const [ProfileModel(id: 'model-a', supportsImages: false)],
+      models: const [ProfileModel(id: 'model-a', supportsImages: true)],
     );
     h.onConfirmation = (_) async => ToolDecision.approved;
     final driver = h.container.read(channelDriverProvider) as FakeChannelDriver;
