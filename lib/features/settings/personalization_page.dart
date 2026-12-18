@@ -18,6 +18,7 @@ import '../../data/repositories/memory_consolidation_repository.dart';
 import '../../data/repositories/personalization_repository.dart';
 import '../assistants/assistant_model_sheet.dart';
 import '../memory/dreaming/dreaming_scheduler.dart';
+import '../memory/memory_consolidation_records_sheet.dart';
 import 'personalization_sections.dart';
 
 /// 巧月「个性化」全局设置页（路由 `/settings/personalization`）。
@@ -51,7 +52,7 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
   GlobalPersonalizationSettings _draft = const GlobalPersonalizationSettings();
   bool _loading = true;
   bool _saving = false;
-  bool _runningDreaming = false;
+  bool _startingDreaming = false;
   String? _loadError;
 
   @override
@@ -240,17 +241,17 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
   }
 
   Future<void> _runDreamingNow() async {
-    if (_runningDreaming) return;
+    if (_startingDreaming || ref.read(isDreamingRunningProvider)) return;
     if (_hasChanges) {
       await _save();
       if (!mounted || _hasChanges) return;
     }
-    setState(() => _runningDreaming = true);
+    setState(() => _startingDreaming = true);
     try {
       final scheduler = await ref.read(dreamingSchedulerProvider.future);
       final summary = await scheduler.triggerManual();
-      ref.invalidate(memoryConsolidationStatsProvider);
       if (!mounted) return;
+      ref.invalidate(memoryConsolidationStatsProvider);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -266,7 +267,7 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
           ),
         );
     } finally {
-      if (mounted) setState(() => _runningDreaming = false);
+      if (mounted) setState(() => _startingDreaming = false);
     }
   }
 
@@ -274,6 +275,8 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
   Widget build(BuildContext context) {
     final qy = context.qy;
     final enabled = _draft.personalizationEnabled;
+    final dreamingRunning =
+        _startingDreaming || ref.watch(isDreamingRunningProvider);
 
     return PopScope(
       canPop: _saving || !_hasChanges,
@@ -522,7 +525,7 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
                     PersonalizationDreamingSection(
                       settings: _draft,
                       enabled: enabled,
-                      runningNow: _runningDreaming,
+                      runningNow: dreamingRunning,
                       onChanged: (next) => setState(() => _draft = next),
                       onPickModel: _pickDreamingModel,
                       onClearModel: () => setState(
@@ -533,6 +536,9 @@ class _PersonalizationPageState extends ConsumerState<PersonalizationPage> {
                         ),
                       ),
                       onRunNow: () => unawaited(_runDreamingNow()),
+                      onOpenRecords: () => unawaited(
+                        showMemoryConsolidationRecordsSheet(context),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Text(

@@ -17,6 +17,7 @@ import '../../data/models/model_routing.dart';
 import '../../data/models/permission_mode.dart';
 import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/mcp_server_repository.dart';
+import '../../data/repositories/memory_consolidation_repository.dart';
 import '../../data/repositories/memory_repository.dart';
 import '../../data/repositories/personalization_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
@@ -28,6 +29,8 @@ import '../commands/command_channels_controller.dart';
 import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
 import '../media_generation/media_settings_card.dart';
+import '../memory/dreaming/dreaming_scheduler.dart';
+import '../memory/memory_consolidation_records_sheet.dart';
 import '../tools/tool_permission_rules_controller.dart';
 import '../tools/tool_presentation.dart';
 import '../web_search/web_search_controller.dart';
@@ -254,6 +257,14 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
         ? '暂无长期记忆'
         : '${memories.length} 条 · 全局 $globalMemories 条';
 
+    final dreamingStats = ref.watch(memoryConsolidationStatsProvider).value;
+    final dreamingRunning = ref.watch(isDreamingRunningProvider);
+    final recordsSubtitle = dreamingRunning
+        ? '正在整理记忆，点击查看实时进度'
+        : dreamingStats != null && dreamingStats.totalJobs > 0
+        ? '完成 ${dreamingStats.completedJobs} · 失败 ${dreamingStats.failedJobs} · 待审 ${dreamingStats.pendingCandidateOps} 条'
+        : '查看每次整理状态、结果与详情';
+
     final personalizationSubtitle = personalization == null
         ? '用户资料、指令、记忆策略与自动整理'
         : !personalization.personalizationEnabled
@@ -265,7 +276,9 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
                 .trim()
                 .isNotEmpty)
               '已设全局指令',
-            personalization.dreaming.enabled ? '自动整理已开启' : '自动整理未开启',
+            dreamingRunning
+                ? '正在整理记忆…'
+                : (personalization.dreaming.enabled ? '自动整理已开启' : '自动整理未开启'),
           ].join(' · ');
 
     return settingsListView(
@@ -447,6 +460,30 @@ class _SettingsHomeListState extends ConsumerState<SettingsHomeList>
               title: '长期记忆',
               subtitle: memorySubtitle,
               onTap: () => context.push('/settings/memories'),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('settings-consolidation-records'),
+              icon: QiaoyueIcons.logs,
+              title: '整理记录',
+              subtitle: recordsSubtitle,
+              trailing: dreamingRunning || (dreamingStats?.activeJobs ?? 0) > 0
+                  ? const QiaoyueStatusPill(
+                      label: '整理中',
+                      tone: QiaoyuePillTone.progress,
+                    )
+                  : (dreamingStats?.pendingCandidateOps ?? 0) > 0
+                  ? QiaoyueStatusPill(
+                      label: '待审 ${dreamingStats!.pendingCandidateOps}',
+                      tone: QiaoyuePillTone.progress,
+                    )
+                  : (dreamingStats?.failedJobs ?? 0) > 0
+                  ? QiaoyueStatusPill(
+                      label: '失败 ${dreamingStats!.failedJobs}',
+                      tone: QiaoyuePillTone.warning,
+                    )
+                  : null,
+              onTap: () =>
+                  unawaited(showMemoryConsolidationRecordsSheet(context)),
             ),
           ],
         ),

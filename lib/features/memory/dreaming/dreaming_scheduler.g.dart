@@ -60,6 +60,111 @@ final class MemoryConsolidatorProvider
 String _$memoryConsolidatorHash() =>
     r'd15c44b85db10dda985e230c66dcc79210d9ddba';
 
+/// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
+
+@ProviderFor(DreamingRunActivity)
+final dreamingRunActivityProvider = DreamingRunActivityProvider._();
+
+/// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
+final class DreamingRunActivityProvider
+    extends $NotifierProvider<DreamingRunActivity, int> {
+  /// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
+  DreamingRunActivityProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'dreamingRunActivityProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$dreamingRunActivityHash();
+
+  @$internal
+  @override
+  DreamingRunActivity create() => DreamingRunActivity();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(int value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<int>(value),
+    );
+  }
+}
+
+String _$dreamingRunActivityHash() =>
+    r'bec279d77c8f200620fe5164233da649220f08a1';
+
+/// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
+
+abstract class _$DreamingRunActivity extends $Notifier<int> {
+  int build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<int, int>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<int, int>,
+              int,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// 当前是否存在进行中的记忆整理（进程内手动/自动运行或数据库 `running` 任务）。
+
+@ProviderFor(isDreamingRunning)
+final isDreamingRunningProvider = IsDreamingRunningProvider._();
+
+/// 当前是否存在进行中的记忆整理（进程内手动/自动运行或数据库 `running` 任务）。
+
+final class IsDreamingRunningProvider
+    extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// 当前是否存在进行中的记忆整理（进程内手动/自动运行或数据库 `running` 任务）。
+  IsDreamingRunningProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'isDreamingRunningProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$isDreamingRunningHash();
+
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  bool create(Ref ref) {
+    return isDreamingRunning(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$isDreamingRunningHash() => r'7a6b42f2dbec2d262d3bf64a3cd9390c32dc2509';
+
 @ProviderFor(dreamingScheduler)
 final dreamingSchedulerProvider = DreamingSchedulerProvider._();
 
@@ -109,4 +214,4 @@ final class DreamingSchedulerProvider
   }
 }
 
-String _$dreamingSchedulerHash() => r'6e25bfcb4934ab16798d170f7abf751e67838d66';
+String _$dreamingSchedulerHash() => r'd1e6f246866eef449d599c4d8cea9601273a0d85';

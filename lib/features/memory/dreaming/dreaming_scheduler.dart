@@ -31,12 +31,16 @@ class DreamingScheduler {
     required this.personalization,
     required this.consolidation,
     required this.conversations,
+    this.onBeginRun,
+    this.onEndRun,
   });
 
   final MemoryConsolidator consolidator;
   final PersonalizationRepository personalization;
   final MemoryConsolidationRepository consolidation;
   final ConversationRepository conversations;
+  final void Function()? onBeginRun;
+  final void Function()? onEndRun;
 
   Timer? _idleTimer;
   String? _lastActiveConversationId;
@@ -140,42 +144,47 @@ class DreamingScheduler {
   Future<ConsolidationRunSummary> triggerManual({
     String? conversationId,
   }) async {
-    final global = await personalization.load();
-    if (!global.personalizationEnabled || !global.memoryEnabled) {
-      return const ConsolidationRunSummary(
-        processedJobs: 0,
-        committedOps: 0,
-        awaitingApprovalOps: 0,
-        skippedOrFailedJobs: 0,
-        message: '先开启个性化与长期记忆开关',
-      );
-    }
-    if (!global.dreaming.enabled) {
-      return const ConsolidationRunSummary(
-        processedJobs: 0,
-        committedOps: 0,
-        awaitingApprovalOps: 0,
-        skippedOrFailedJobs: 0,
-        message: '先开启自动记忆整理开关',
-      );
-    }
-
-    if (conversationId != null) {
-      await consolidator.enqueueConversationIfEligible(
-        conversationId,
-        ignoreThreshold: true,
-      );
-    } else {
-      final recent = await conversations.watchConversations().first;
-      for (final conv in recent.take(5)) {
-        if (conv.isTemporary) continue;
-        await consolidator.enqueueConversationIfEligible(
-          conv.id,
-          ignoreThreshold: true,
+    onBeginRun?.call();
+    try {
+      final global = await personalization.load();
+      if (!global.personalizationEnabled || !global.memoryEnabled) {
+        return const ConsolidationRunSummary(
+          processedJobs: 0,
+          committedOps: 0,
+          awaitingApprovalOps: 0,
+          skippedOrFailedJobs: 0,
+          message: '先开启个性化与长期记忆开关',
         );
       }
+      if (!global.dreaming.enabled) {
+        return const ConsolidationRunSummary(
+          processedJobs: 0,
+          committedOps: 0,
+          awaitingApprovalOps: 0,
+          skippedOrFailedJobs: 0,
+          message: '先开启自动记忆整理开关',
+        );
+      }
+
+      if (conversationId != null) {
+        await consolidator.enqueueConversationIfEligible(
+          conversationId,
+          ignoreThreshold: true,
+        );
+      } else {
+        final recent = await conversations.watchConversations().first;
+        for (final conv in recent.take(5)) {
+          if (conv.isTemporary) continue;
+          await consolidator.enqueueConversationIfEligible(
+            conv.id,
+            ignoreThreshold: true,
+          );
+        }
+      }
+      return await consolidator.drainQueue(maxJobs: 5);
+    } finally {
+      onEndRun?.call();
     }
-    return consolidator.drainQueue(maxJobs: 5);
   }
 
   void _scheduleIdleCheck(String conversationId, Duration delay) {
@@ -203,6 +212,7 @@ class DreamingScheduler {
       return;
     }
     _draining = true;
+    onBeginRun?.call();
     try {
       var passes = 0;
       const maxPasses = 10;
@@ -222,6 +232,7 @@ class DreamingScheduler {
       AppLogger.warning('执行自动记忆整理队列失败 (${error.runtimeType})');
     } finally {
       _draining = false;
+      onEndRun?.call();
     }
     if (_drainRequested && !_disposed) {
       unawaited(_drainSafe());
@@ -252,6 +263,25 @@ Future<MemoryConsolidator> memoryConsolidator(
   buildProvider: ref.watch(aiProviderFactoryProvider),
 );
 
+/// 进程内记忆整理运行态计数（与数据库 `runningJobs` 共同驱动全局「正在整理」展示，脱离单页生命周期）。
+@Riverpod(keepAlive: true)
+class DreamingRunActivity extends _$DreamingRunActivity {
+  @override
+  int build() => 0;
+
+  void begin() => state = state + 1;
+
+  void end() => state = state > 0 ? state - 1 : 0;
+}
+
+/// 当前是否存在进行中的记忆整理（进程内手动/自动运行或数据库 `running` 任务）。
+@riverpod
+bool isDreamingRunning(Ref ref) {
+  final inProcess = ref.watch(dreamingRunActivityProvider) > 0;
+  final stats = ref.watch(memoryConsolidationStatsProvider).value;
+  return inProcess || (stats?.runningJobs ?? 0) > 0;
+}
+
 @Riverpod(keepAlive: true, dependencies: [memoryConsolidator])
 Future<DreamingScheduler> dreamingScheduler(Ref ref) async {
   final scheduler = DreamingScheduler(
@@ -261,6 +291,16 @@ Future<DreamingScheduler> dreamingScheduler(Ref ref) async {
       memoryConsolidationRepositoryProvider.future,
     ),
     conversations: await ref.watch(conversationRepositoryProvider.future),
+    onBeginRun: () {
+      if (ref.mounted) {
+        ref.read(dreamingRunActivityProvider.notifier).begin();
+      }
+    },
+    onEndRun: () {
+      if (ref.mounted) {
+        ref.read(dreamingRunActivityProvider.notifier).end();
+      }
+    },
   );
   ref.onDispose(scheduler.dispose);
   return scheduler;

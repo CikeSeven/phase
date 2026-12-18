@@ -11,6 +11,7 @@ import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../browser/browser_clear_data_sheet.dart';
 import '../chat/chat_providers.dart';
+import '../memory/memory_consolidation_records_sheet.dart';
 import '../../../data/models/generating_send_mode.dart';
 import '../../../data/models/permission_mode.dart';
 import '../../../data/repositories/mcp_server_repository.dart';
@@ -368,6 +369,13 @@ class SettingsSearchResults extends ConsumerWidget {
         breadcrumb: '设置 › 记忆与个性化',
         keywords: ['记忆', '长期记忆', '偏好', '全局', '摘要', '遗忘抑制', '导入', '导出'],
         route: '/settings/memories',
+      ),
+      _SearchEntry(
+        icon: QiaoyueIcons.logs,
+        title: '整理记录',
+        breadcrumb: '设置 › 记忆与个性化',
+        keywords: const ['整理记录', '自动记忆整理', '记忆整理', '失败原因', 'dreaming', '日志'],
+        onTap: () => unawaited(showMemoryConsolidationRecordsSheet(context)),
       ),
       const _SearchEntry(
         icon: QiaoyueIcons.appearance,

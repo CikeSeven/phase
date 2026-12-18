@@ -146,6 +146,82 @@ class UiStatePerceptionEngine {
       );
     }
 
+    return _applyBudgetAndBuildBlocks(scored, maxChars: maxChars);
+  }
+
+  /// 筛选「自上次发送后有新更新」或「手动引用」的界面（用于发送瞬间静默附带）。
+  ///
+  /// 规则：
+  /// 1. 显式手动引用（`manualOverrides[uiId] == true`）优先纳入；
+  /// 2. 未提交、快照未过期且在 [updatedAfter] 之后发生过可感知字段改动的界面直接纳入；
+  /// 3. 未产生新改动且未手动引用的旧界面不再重复附带。
+  List<UiPerceivedBlock> evaluateUpdatesForSend({
+    required List<UiPerceptionCandidate> candidates,
+    DateTime? updatedAfter,
+    Map<String, bool> manualOverrides = const {},
+    Set<String> excludedFieldKeys = const {},
+    int maxChars = UiResourceLimits.maxPerceptionSnapshotChars,
+    DateTime? now,
+  }) {
+    if (candidates.isEmpty) return const [];
+    final currentTime = now ?? DateTime.now();
+
+    final scored = <_ScoredCandidate>[];
+    for (final c in candidates) {
+      final fields = _buildFields(c, excludedFieldKeys);
+      final hasVisibleFields = fields.any((f) => !f.derived);
+      final stale = _staleLabel(c.dataSnapshots, currentTime);
+
+      if (c.submitted || !hasVisibleFields) continue;
+
+      final manual = manualOverrides[c.doc.id];
+      final hasNewUpdate =
+          updatedAfter == null || c.updatedAt.isAfter(updatedAfter);
+
+      late final UiPerceptionReason reason;
+      late final bool wantInclude;
+      var priority = 0;
+
+      if (manual == true) {
+        reason = UiPerceptionReason.manual;
+        wantInclude = true;
+        // 显式手动引用优先级始终高于自动更新（远大于当前毫秒时间戳且在安全整数范围内）。
+        priority = 100000000000000;
+      } else if (manual == false) {
+        reason = UiPerceptionReason.manualExcluded;
+        wantInclude = false;
+      } else if (stale != null) {
+        reason = UiPerceptionReason.staleSnapshot;
+        wantInclude = false;
+      } else if (hasNewUpdate) {
+        reason = UiPerceptionReason.recent;
+        wantInclude = true;
+        // 多张刚更新的界面按更新时间倒序优先保留，避免超预算时优先裁掉最近一次操作。
+        priority = c.updatedAt.millisecondsSinceEpoch;
+      } else {
+        reason = UiPerceptionReason.unrelated;
+        wantInclude = false;
+      }
+
+      scored.add(
+        _ScoredCandidate(
+          candidate: c,
+          fields: fields,
+          reason: reason,
+          included: wantInclude,
+          priority: priority,
+          staleLabel: stale,
+        ),
+      );
+    }
+
+    return _applyBudgetAndBuildBlocks(scored, maxChars: maxChars);
+  }
+
+  List<UiPerceivedBlock> _applyBudgetAndBuildBlocks(
+    List<_ScoredCandidate> scored, {
+    required int maxChars,
+  }) {
     // 按预算整块裁剪（保留顺序，优先满足高优先级）
     final includeIndices = [
       for (var i = 0; i < scored.length; i++)

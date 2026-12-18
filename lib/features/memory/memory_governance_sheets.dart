@@ -18,11 +18,14 @@ import '../../data/repositories/memory_consolidation_repository.dart';
 import '../../data/repositories/memory_governance.dart';
 import '../../data/repositories/memory_repository.dart';
 import 'dreaming/dreaming_scheduler.dart';
+import 'memory_consolidation_records_sheet.dart';
 
-/// 记忆治理入口菜单底板：待审批候选、派生摘要、遗忘抑制、变更日志与 JSON 导入导出。
+/// 记忆治理入口菜单底板：整理记录、待审批候选、派生摘要、遗忘抑制、变更日志与 JSON 导入导出。
 Future<void> showMemoryGovernanceMenuSheet(
   BuildContext context, {
   required int pendingApprovalCount,
+  MemoryConsolidationStats? stats,
+  bool dreamingRunning = false,
 }) => showAppOptionSheet<void>(
   context: context,
   backgroundColor: Colors.transparent,
@@ -34,6 +37,31 @@ Future<void> showMemoryGovernanceMenuSheet(
       padding: const EdgeInsets.only(bottom: 16),
       child: QiaoyueGroupedCard(
         children: [
+          QiaoyueSettingsRow(
+            key: const ValueKey('memory-gov-consolidation-records'),
+            icon: QiaoyueIcons.logs,
+            title: '整理记录',
+            subtitle: dreamingRunning
+                ? '正在整理记忆，查看实时进度与详情'
+                : stats != null && stats.totalJobs > 0
+                ? '完成 ${stats.completedJobs} · 失败 ${stats.failedJobs} · 待审 ${stats.pendingCandidateOps} 条'
+                : '查看自动整理状态、成功结果与失败原因',
+            trailing: dreamingRunning || (stats?.activeJobs ?? 0) > 0
+                ? const QiaoyueStatusPill(
+                    label: '整理中',
+                    tone: QiaoyuePillTone.progress,
+                  )
+                : (stats?.failedJobs ?? 0) > 0
+                ? QiaoyueStatusPill(
+                    label: '失败 ${stats!.failedJobs}',
+                    tone: QiaoyuePillTone.warning,
+                  )
+                : null,
+            onTap: () {
+              Navigator.pop(sheetContext);
+              showMemoryConsolidationRecordsSheet(context);
+            },
+          ),
           QiaoyueSettingsRow(
             key: const ValueKey('memory-gov-approvals'),
             icon: QiaoyueIcons.awaitConfirm,

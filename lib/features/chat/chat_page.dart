@@ -1506,15 +1506,21 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           onSubmitEvent: (event) => _handleUiEventSend(event),
           onFollowup: (prompt) => _handleUiFollowupSend(prompt),
           onReferenceUi: (uiId) {
-            ref
-                .read(
-                  uiPerceptionControllerProvider(widget.conversationId)
-                      .notifier,
-                )
-                .setUiIncluded(uiId, true);
+            final notifier = ref.read(
+              uiPerceptionControllerProvider(widget.conversationId).notifier,
+            );
+            notifier.setUiIncluded(uiId, true);
             ScaffoldMessenger.of(context)
               ..hideCurrentSnackBar()
-              ..showSnackBar(buildAppSnackBar(content: const Text('已附带到本次发送')));
+              ..showSnackBar(
+                buildAppSnackBar(
+                  content: const Text('已加入下次发送'),
+                  action: SnackBarAction(
+                    label: '撤销',
+                    onPressed: () => notifier.setUiIncluded(uiId, false),
+                  ),
+                ),
+              );
           },
           onExecuteToolAction:
               (request, {required onProgress, required registerCancel}) =>

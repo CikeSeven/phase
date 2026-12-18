@@ -55,7 +55,7 @@ class UiPerceptionDraftState {
 /// - 输入：输入框草稿文本、用户点按「引用此界面」/ 浮层勾选 / 删字段 / 全部不带 / 撤销
 /// - 输出：[UiPerceptionDraftState]，配合 [UiStatePerceptionEngine] 实时计算芯片与浮层数据
 /// - 副作用：无持久化副作用；仅在内存维持本次待发送草稿的手动覆盖，发送后重置
-@riverpod
+@Riverpod(keepAlive: true)
 class UiPerceptionController extends _$UiPerceptionController {
   @override
   UiPerceptionDraftState build(String conversationId) =>
@@ -127,6 +127,25 @@ class UiPerceptionController extends _$UiPerceptionController {
       droppedAll: state.droppedAll,
       now: now,
     );
+  }
+
+  /// 在发送瞬间冻结「自上次发送后有新更新」或「手动引用」的界面状态，并重置本次手动覆盖。
+  UiFrozenSnapshot freezeUpdatesAndReset(
+    List<UiPerceptionCandidate> candidates, {
+    DateTime? updatedAfter,
+    DateTime? now,
+  }) {
+    final engine = UiStatePerceptionEngine();
+    final evaluated = engine.evaluateUpdatesForSend(
+      candidates: candidates,
+      updatedAfter: updatedAfter,
+      manualOverrides: state.manualOverrides,
+      excludedFieldKeys: state.excludedFieldKeys,
+      now: now,
+    );
+    final frozen = engine.freeze(evaluated, now: now);
+    resetAfterSend();
+    return frozen;
   }
 
   /// 在发送瞬间冻结当前选中的界面状态，并重置草稿覆盖态。

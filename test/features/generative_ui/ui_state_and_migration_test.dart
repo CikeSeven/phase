@@ -224,6 +224,129 @@ void main() {
       );
       expect(manualStale.single.included, isTrue);
     });
+
+    test('evaluateUpdatesForSend 仅携带上次发送后新更新或手动引用的界面，历史旧改动与跨版本迁移不误触发', () {
+      final engine = UiStatePerceptionEngine();
+      final docLoan = UiParser.parseDocument(loanV1);
+      final docColor = UiParser.parseDocument('''
+<phase-ui version="1" id="color" form="panel" title="配色调节">
+  <state name="hue" type="number" initial="180" min="0" max="360" perceive="色相" unit="°"/>
+  <Column gap="2"><Text value="ok"/></Column>
+</phase-ui>''');
+
+      final lastSentAt = DateTime(2026, 12, 18, 12, 0);
+      final candidates = [
+        // 旧改动：在上次发送前改过，本次未动
+        UiPerceptionCandidate(
+          doc: docLoan,
+          blockId: 'b-loan',
+          messageId: 'm1',
+          currentState: const {'principal': 240},
+          updatedAt: lastSentAt.subtract(const Duration(minutes: 5)),
+        ),
+        // 新改动：在上次发送后改过
+        UiPerceptionCandidate(
+          doc: docColor,
+          blockId: 'b-color',
+          messageId: 'm2',
+          currentState: const {'hue': 210},
+          updatedAt: lastSentAt.add(const Duration(seconds: 20)),
+        ),
+      ];
+
+      final updatesOnly = engine.evaluateUpdatesForSend(
+        candidates: candidates,
+        updatedAfter: lastSentAt,
+        now: lastSentAt.add(const Duration(seconds: 30)),
+      );
+      expect(updatesOnly[0].included, isFalse);
+      expect(updatesOnly[1].included, isTrue);
+      expect(updatesOnly[1].reason, UiPerceptionReason.recent);
+
+      // 已随本轮发送后（updatedAfter 推进到最新发送时间），两张卡都不再重复带出
+      final afterSend = engine.evaluateUpdatesForSend(
+        candidates: candidates,
+        updatedAfter: lastSentAt.add(const Duration(seconds: 30)),
+        now: lastSentAt.add(const Duration(minutes: 1)),
+      );
+      expect(afterSend.where((b) => b.included), isEmpty);
+
+      // 手动引用旧卡片时优先纳入，即使预算吃紧也优先于自动更新保留
+      final manualWins = engine.evaluateUpdatesForSend(
+        candidates: candidates,
+        updatedAfter: lastSentAt,
+        manualOverrides: const {'loan': true},
+        maxChars: 35,
+        now: lastSentAt.add(const Duration(seconds: 30)),
+      );
+      expect(manualWins[0].included, isTrue);
+      expect(manualWins[0].reason, UiPerceptionReason.manual);
+      expect(manualWins[1].included, isFalse);
+      expect(manualWins[1].reason, UiPerceptionReason.budgetTrimmed);
+
+      // 助手升级 v1 -> v2 未被用户再编辑时，保留 v1 的旧 updatedAt，不伪装成本轮新改动
+      final v1EditAt = DateTime(2026, 12, 18, 11, 50);
+      final msg1 = ChatMessage(
+        id: 'm-v1',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        parts: const [
+          GeneratedUiPart(
+            partId: 'p1',
+            blockId: 'blk-v1',
+            uiId: 'loan',
+            title: '房贷试算',
+            form: 'card',
+            revision: 1,
+            rawSource: loanV1,
+            summary: 'v1',
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 18, 11, 45),
+      );
+      final msg2 = ChatMessage(
+        id: 'm-v2',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        parts: const [
+          GeneratedUiPart(
+            partId: 'p2',
+            blockId: 'blk-v2',
+            uiId: 'loan',
+            title: '房贷试算',
+            form: 'card',
+            revision: 2,
+            baseRevision: 1,
+            rawSource: loanV2,
+            summary: 'v2',
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 18, 12, 2),
+      );
+      final topo = UiBranchTopology.build(
+        branchMessages: [msg1, msg2],
+        stateRecords: {
+          'blk-v1': GeneratedUiStateRecord(
+            id: 'state-v1',
+            blockId: 'blk-v1',
+            conversationId: 'c1',
+            branchScopeKey: '',
+            messageId: 'm-v1',
+            uiId: 'loan',
+            revision: 1,
+            values: const {'principal': 240},
+            updatedAt: v1EditAt,
+          ),
+        },
+      );
+      expect(topo.perceptionCandidates.single.updatedAt, v1EditAt);
+      final migratedEval = engine.evaluateUpdatesForSend(
+        candidates: topo.perceptionCandidates,
+        updatedAfter: lastSentAt,
+        now: DateTime(2026, 12, 18, 12, 3),
+      );
+      expect(migratedEval.single.included, isFalse);
+    });
   });
 
   group('UiHistoryProjector 与 UiToolDataResolver', () {

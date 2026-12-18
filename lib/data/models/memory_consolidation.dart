@@ -281,6 +281,8 @@ class MemoryConsolidationStats {
     this.totalJobs = 0,
     this.completedJobs = 0,
     this.failedJobs = 0,
+    this.runningJobs = 0,
+    this.queuedJobs = 0,
     this.pendingApprovalJobs = 0,
     this.pendingCandidateOps = 0,
     this.todayPromptTokens = 0,
@@ -294,6 +296,8 @@ class MemoryConsolidationStats {
   final int totalJobs;
   final int completedJobs;
   final int failedJobs;
+  final int runningJobs;
+  final int queuedJobs;
   final int pendingApprovalJobs;
   final int pendingCandidateOps;
   final int todayPromptTokens;
@@ -303,6 +307,7 @@ class MemoryConsolidationStats {
   final int? averageLatencyMs;
   final DateTime? lastRunAt;
 
+  int get activeJobs => runningJobs + queuedJobs;
   int get todayTotalTokens => todayPromptTokens + todayOutputTokens;
 }
 

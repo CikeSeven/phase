@@ -753,6 +753,21 @@ class ChatToolRuntimeFactory {
     late final ChatToolRuntime runtime;
     void markDirty() => runtime.markExtensionsDirty();
 
+    Future<ToolPolicy> resolveMemoryPolicy(
+      Future<ToolPolicy> Function() load,
+    ) async {
+      final live = await load();
+      if (live == ToolPolicy.deny) return ToolPolicy.deny;
+      final mode = currentPermissionMode == null
+          ? runtime.executor.permissionMode
+          : await currentPermissionMode();
+      // 放行模式下自动放行「写入前确认」，仅保留「禁止模型写入」与显式工具规则边界。
+      if (live == ToolPolicy.ask && mode == PermissionMode.fullAccess) {
+        return ToolPolicy.allow;
+      }
+      return live;
+    }
+
     Future<ToolPolicy> resolveCurrentPolicy(Tool tool) async {
       if (tool is WebSearchTool &&
               !tool.repository.allowed(tool.settings, fetch: false) ||
@@ -765,13 +780,13 @@ class ChatToolRuntimeFactory {
         return ToolPolicy.deny;
       }
       if (tool is MemoryTool) {
-        return tool.currentPolicy();
+        return resolveMemoryPolicy(tool.currentPolicy);
       }
       if (tool is UpdateMemoryTool) {
-        return tool.currentPolicy();
+        return resolveMemoryPolicy(tool.currentPolicy);
       }
       if (tool is DeleteMemoryTool) {
-        return tool.currentPolicy();
+        return resolveMemoryPolicy(tool.currentPolicy);
       }
       if (tool is SearchHistoryTool &&
           await tool.currentPolicy() == ToolPolicy.deny) {

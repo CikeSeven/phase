@@ -20,6 +20,8 @@ import '../../../data/repositories/memory_consolidation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
 import '../chat/chat_controller.dart';
 import '../projects/project_providers.dart';
+import 'dreaming/dreaming_scheduler.dart';
+import 'memory_consolidation_records_sheet.dart';
 import 'memory_governance_sheets.dart';
 
 /// 巧月长期记忆页：支持搜索、作用域分段、分类筛选、置顶/过期管理、来源回跳、遗忘抑制与治理入口。
@@ -156,6 +158,7 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
     final assistants = ref.watch(assistantsProvider).value ?? [];
     final projects = ref.watch(projectsProvider).value ?? [];
     final stats = ref.watch(memoryConsolidationStatsProvider).value;
+    final dreamingRunning = ref.watch(isDreamingRunningProvider);
     final pendingApprovals = stats?.pendingCandidateOps ?? 0;
     final assistantNames = {for (final a in assistants) a.id: a.name};
     final projectNames = {for (final p in projects) p.id: p.name};
@@ -170,6 +173,8 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
           onPressed: () => showMemoryGovernanceMenuSheet(
             context,
             pendingApprovalCount: pendingApprovals,
+            stats: stats,
+            dreamingRunning: dreamingRunning,
           ),
         ),
         IconButton(
@@ -259,6 +264,22 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (dreamingRunning || (stats?.activeJobs ?? 0) > 0) ...[
+                        QiaoyueStatusBanner(
+                          icon: QiaoyueIcons.running,
+                          title: (stats?.queuedJobs ?? 0) > 0
+                              ? '正在整理记忆（排队 ${stats!.queuedJobs} 项）…'
+                              : '正在整理记忆…',
+                          tone: QiaoyuePillTone.progress,
+                          action: TextButton(
+                            key: const ValueKey('view-dreaming-records-banner'),
+                            onPressed: () =>
+                                showMemoryConsolidationRecordsSheet(context),
+                            child: const Text('查看记录'),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       if (pendingApprovals > 0) ...[
                         QiaoyueStatusBanner(
                           icon: QiaoyueIcons.awaitConfirm,

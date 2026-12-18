@@ -87,8 +87,8 @@ void main() {
     expect((await repository.watch().first).any((e) => e.id == a.id), isFalse);
   });
 
-  for (final mode in PermissionMode.values) {
-    test('默认「写入前确认」在 ${mode.name} 与直接允许规则下均强制确认，来源与检索完整', () async {
+  test('默认「写入前确认」在审批模式下要求确认，放行模式下免确认直接写入，来源与检索完整', () async {
+    for (final mode in PermissionMode.values) {
       final h = await ToolLoopHarness.create(registry: ToolRegistry([]));
       final assistants = await h.container.read(
         assistantRepositoryProvider.future,
@@ -98,19 +98,6 @@ void main() {
         assistant.copyWith(memoryScope: MemoryScope.assistant),
       );
       await h.controller().setPermissionMode(mode);
-      if (mode == PermissionMode.fullAccess) {
-        // 即使同时配置了「直接允许」工具规则，也不得绕过记忆策略中的「写入前确认」。
-        await h.container
-            .read(settingsStorageProvider)
-            .writeToolPermissionRules(const [
-              ToolPermissionRule(
-                sourceKind: ToolSourceKind.builtIn,
-                sourceId: 'builtIn',
-                toolName: 'write_memory',
-                policy: ToolPolicy.allow,
-              ),
-            ]);
-      }
       h.provider.turns.addAll([
         toolTurn(
           callId: 'write',
@@ -130,7 +117,7 @@ void main() {
         return ToolDecision.approved;
       };
       await h.controller().send('记住我喜欢茶');
-      expect(asks, 1);
+      expect(asks, mode == PermissionMode.fullAccess ? 0 : 1);
       final entries = await MemoryRepository(h.database).watch().first;
       expect(entries, hasLength(1));
       final run = await h.latestRun();
@@ -141,8 +128,84 @@ void main() {
         (await h.recordsByCall())['read']!.result,
         contains(run.inputMessageId),
       );
-    });
-  }
+    }
+  });
+
+  test('放行模式下仍遵守「禁止模型写入」与显式工具询问规则', () async {
+    // 1. 禁止模型写入在放行模式下仍严格拒绝
+    final hDeny = await ToolLoopHarness.create(registry: ToolRegistry([]));
+    final personalization = await hDeny.container.read(
+      personalizationRepositoryProvider.future,
+    );
+    await personalization.save(
+      const GlobalPersonalizationSettings(memoryWriteApproval: ToolPolicy.deny),
+    );
+    final assistantsDeny = await hDeny.container.read(
+      assistantRepositoryProvider.future,
+    );
+    final assistantDeny = await assistantsDeny.ensureDefault();
+    await assistantsDeny.save(
+      assistantDeny.copyWith(memoryScope: MemoryScope.assistant),
+    );
+    await hDeny.controller().setPermissionMode(PermissionMode.fullAccess);
+    hDeny.provider.turns.addAll([
+      toolTurn(
+        callId: 'write',
+        toolName: 'write_memory',
+        arguments: '{"content":"禁止写入","scope":"assistant"}',
+      ),
+      textTurn('已拒绝'),
+    ]);
+    var denyAsks = 0;
+    hDeny.onConfirmation = (_) async {
+      denyAsks++;
+      return ToolDecision.approved;
+    };
+    await hDeny.controller().send('记住这个');
+    expect(denyAsks, 0);
+    expect(await MemoryRepository(hDeny.database).watch().first, isEmpty);
+    expect(
+      (await hDeny.recordsByCall())['write']!.status,
+      ToolCallStatus.rejected,
+    );
+
+    // 2. 显式工具权限规则（write_memory -> ask）在放行模式下仍生效
+    final hRule = await ToolLoopHarness.create(registry: ToolRegistry([]));
+    final assistantsRule = await hRule.container.read(
+      assistantRepositoryProvider.future,
+    );
+    final assistantRule = await assistantsRule.ensureDefault();
+    await assistantsRule.save(
+      assistantRule.copyWith(memoryScope: MemoryScope.assistant),
+    );
+    await hRule.controller().setPermissionMode(PermissionMode.fullAccess);
+    await hRule.container
+        .read(settingsStorageProvider)
+        .writeToolPermissionRules(const [
+          ToolPermissionRule(
+            sourceKind: ToolSourceKind.builtIn,
+            sourceId: 'builtIn',
+            toolName: 'write_memory',
+            policy: ToolPolicy.ask,
+          ),
+        ]);
+    hRule.provider.turns.addAll([
+      toolTurn(
+        callId: 'write',
+        toolName: 'write_memory',
+        arguments: '{"content":"规则要求确认","scope":"assistant"}',
+      ),
+      textTurn('已确认'),
+    ]);
+    var ruleAsks = 0;
+    hRule.onConfirmation = (_) async {
+      ruleAsks++;
+      return ToolDecision.approved;
+    };
+    await hRule.controller().send('记住这个规则');
+    expect(ruleAsks, 1);
+    expect(await MemoryRepository(hRule.database).watch().first, hasLength(1));
+  });
 
   test('记忆写入审批设为自动允许时免确认直接写入', () async {
     final h = await ToolLoopHarness.create(registry: ToolRegistry([]));

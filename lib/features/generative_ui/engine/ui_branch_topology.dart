@@ -222,13 +222,20 @@ class UiBranchTopology {
         for (final e in snapshots.entries) e.key: e.value.data,
       };
 
+      final migratedFrom = replacesBlock[blockId];
+      final effectiveUpdatedAt =
+          record?.updatedAt ??
+          (migratedFrom != null
+              ? stateRecords[migratedFrom]?.updatedAt
+              : null) ??
+          latest.createdAt;
       candidates.add(
         UiPerceptionCandidate(
           doc: latest.doc,
           blockId: blockId,
           messageId: latest.messageId,
           currentState: state,
-          updatedAt: record?.updatedAt ?? latest.createdAt,
+          updatedAt: effectiveUpdatedAt,
           replacedRevision: replacesRev[blockId],
           submitted: record?.submitted ?? false,
           dataSnapshots: snapshots,
