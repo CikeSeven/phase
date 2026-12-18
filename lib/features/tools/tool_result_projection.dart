@@ -10,7 +10,12 @@ const _omission = '\n…【输出预览已截断】…\n';
 
 /// 原始结果留在工具记录；结果消息与请求使用同一份有界投影。
 String toolResultText(ToolCallRecord record, {String? fallback}) {
-  final content = record.result ?? fallback ?? toolStatusText(record.status);
+  final content =
+      record.result ??
+      fallback ??
+      (record.hasUncertainOutcome
+          ? '操作已发出但结果不明，未自动撤销；继续前须先查证状态。'
+          : toolStatusText(record.status));
   final limit = _previewLimit(record);
 
   if (record.source?.kind != ToolSourceKind.mcp && record.toolName == 'shell') {

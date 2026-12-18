@@ -31,6 +31,7 @@ import '../../data/repositories/agent_run_repository.dart';
 import '../../data/repositories/assistant_repository.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../../data/repositories/model_request_repository.dart';
+import '../../data/repositories/queued_message_repository.dart';
 import '../../providers/provider_factory.dart';
 import '../browser/browser_driver.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
@@ -55,6 +56,7 @@ import 'context/context_configuration.dart';
 import 'context/request_debug_store.dart';
 import 'conversation_providers.dart';
 import 'conversation_status.dart';
+import 'in_flight_interjection.dart';
 import 'message_branch_tree.dart';
 import 'model_selection.dart';
 import 'runtime/chat_run_driver.dart';
@@ -103,8 +105,11 @@ class ChatController extends _$ChatController {
   final Set<String> _deletingConversations = {};
   int _viewRevision = 0;
   bool _taskContinuationsInitialized = false;
+  bool _persistedQueuesInitialized = false;
   final _completionTimers = <String, Timer>{};
   final _queueDrainTimers = <String, Timer>{};
+  final _queuePersistChains = <String, Future<void>>{};
+  final _resumedBranchBypass = <String>{};
   final _messageQueues = ChatMessageQueueStore();
   final _blockedCompletions = <String>{};
   final _pausedCompletions = <String>{};
@@ -1297,6 +1302,7 @@ class ChatController extends _$ChatController {
       targetLeaf,
       touchUpdatedAt: false,
     );
+    _resumedBranchBypass.remove(conversationId);
     await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
     _syncAwaitingBackgroundTasks();
   }
@@ -1513,6 +1519,9 @@ class ChatController extends _$ChatController {
     final contexts = await ref.read(chatContextCoordinatorProvider.future);
     final execution = ref.read(executionControllerProvider.notifier);
     final recovery = ref.read(runRecoveryControllerProvider.notifier);
+    final queuedMessages = await ref.read(
+      queuedMessageRepositoryProvider.future,
+    );
     if (!ref.mounted) throw const CancelledFailure('启动运行前已退出');
     final driver = ChatRunDriver(
       run: run,
@@ -1543,10 +1552,12 @@ class ChatController extends _$ChatController {
         if (!ref.mounted) return const [];
         final drained = _messageQueues.drainPendingSteers(run.conversationId);
         if (drained.isNotEmpty) {
-          _syncMessageQueue(run.conversationId);
+          // 保留数据库行直至 ChatRunDriver 事务内幂等写入 messages 并删除队列行。
+          _syncMessageQueue(run.conversationId, persist: false);
         }
         return drained;
       },
+      queuedMessages: queuedMessages,
     );
     _drivers[operation] = driver;
     try {
@@ -1726,6 +1737,23 @@ class ChatController extends _$ChatController {
     }
   }
 
+  /// 应用启动时恢复持久化的待发送队列：全部遗留条目强制 `paused = true`，绝不静默发包。
+  Future<void> initializePersistedQueues() async {
+    if (_persistedQueuesInitialized) return;
+    _persistedQueuesInitialized = true;
+    try {
+      final repo = await ref.read(queuedMessageRepositoryProvider.future);
+      final restored = await repo.loadAllForRestartRecovery();
+      if (!ref.mounted || restored.isEmpty) return;
+      _messageQueues.restorePersistedQueues(restored);
+      for (final conversationId in restored.keys) {
+        _syncMessageQueue(conversationId, persist: false);
+      }
+    } on Object {
+      AppLogger.warning('恢复持久化待发送队列失败');
+    }
+  }
+
   /// 将消息加入指定会话的待发送队列；若此时会话刚好空闲且未暂停，立即出队发送。
   QueuedChatMessage? enqueueMessage({
     required String conversationId,
@@ -1755,7 +1783,9 @@ class ChatController extends _$ChatController {
     return item;
   }
 
-  /// 生成中立即引导发送：运行中软打断流/跳过后续工具并注入；若此时刚好空闲则直接发送。
+  /// 生成中立即引导发送：
+  /// - 极短纯暂停/取消指令由本地确定性路由直接暂停或取消（D15，零额外模型分类请求）；
+  /// - 带业务上下文的消息软打断流/跳过后续工具并注入运行上下文；若此时刚好空闲则直接发送。
   Future<void> steerMessage({
     required String conversationId,
     String branchId = kRootBranchId,
@@ -1768,20 +1798,42 @@ class ChatController extends _$ChatController {
       throw const OperationFailure('会话正在删除，请稍候');
     }
     if (_busyFor(conversationId)) {
-      final item = QueuedChatMessage(
-        id: generateId(),
-        conversationId: conversationId,
-        branchId: branchId,
-        text: text,
-        attachments: attachments,
-        createdAt: DateTime.now(),
-        kind: QueuedMessageKind.steering,
-        frozenDraftSnapshot: frozenDraftSnapshot,
+      final intent = InFlightInterjectionRouter.classify(
+        text,
+        hasAttachments: attachments.isNotEmpty,
       );
-      _messageQueues.enqueueSteer(item);
-      _syncMessageQueue(conversationId);
-      _notifyDriverSteer(conversationId);
-      return;
+      switch (intent) {
+        case InterjectionIntent.pause:
+          stopConversation(conversationId);
+          return;
+        case InterjectionIntent.cancel:
+          await _cancelActiveTaskWithNotice(conversationId);
+          return;
+        case InterjectionIntent.queue:
+          enqueueMessage(
+            conversationId: conversationId,
+            branchId: branchId,
+            text: text,
+            attachments: attachments,
+            frozenDraftSnapshot: frozenDraftSnapshot,
+          );
+          return;
+        case InterjectionIntent.steer:
+          final item = QueuedChatMessage(
+            id: generateId(),
+            conversationId: conversationId,
+            branchId: branchId,
+            text: text,
+            attachments: attachments,
+            createdAt: DateTime.now(),
+            kind: QueuedMessageKind.steering,
+            frozenDraftSnapshot: frozenDraftSnapshot,
+          );
+          _messageQueues.enqueueSteer(item);
+          _syncMessageQueue(conversationId);
+          _notifyDriverSteer(conversationId);
+          return;
+      }
     }
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId);
@@ -1797,6 +1849,36 @@ class ChatController extends _$ChatController {
               ),
             ],
     );
+  }
+
+  Future<void> _cancelActiveTaskWithNotice(String conversationId) async {
+    final operation = _conversationOperations[conversationId];
+    stopConversation(conversationId);
+    await operation?.whenSettled;
+    if (!ref.mounted || _deletingConversations.contains(conversationId)) return;
+    try {
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final thread = await repository.getThread(conversationId);
+      if (thread == null || !ref.mounted) return;
+      await repository.appendMessage(
+        ChatMessage(
+          id: generateId(),
+          conversationId: conversationId,
+          parentId: thread.currentMessageId,
+          role: ChatRole.system,
+          status: MessageStatus.completed,
+          parts: [
+            RuntimeContextPart(
+              section: 'task_cancellation',
+              text: InFlightInterjectionRouter.buildCancellationNotice(),
+            ),
+          ],
+          createdAt: DateTime.now(),
+        ),
+      );
+    } on Object {
+      AppLogger.warning('写入显式取消任务标记失败');
+    }
   }
 
   /// 将排队中的指定消息直接引导发送出去（运行中插队引导；空闲/暂停态立即发送）。
@@ -1820,7 +1902,7 @@ class ChatController extends _$ChatController {
     final removed = _messageQueues.remove(conversationId, messageId);
     if (removed == null) return;
     _messageQueues.resume(conversationId);
-    _syncMessageQueue(conversationId);
+    _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
     try {
       await _sendForConversation(
@@ -1834,6 +1916,7 @@ class ChatController extends _$ChatController {
                   removed.message.frozenDraftSnapshot!,
                 ),
               ],
+        queuedForAtomicConsume: removed.message,
         onAccepted: () => accepted = true,
       );
     } catch (_) {
@@ -1870,6 +1953,7 @@ class ChatController extends _$ChatController {
 
   /// 解除暂停状态并继续逐条发送待发队列中的消息。
   void resumeMessageQueue(String conversationId) {
+    _resumedBranchBypass.add(conversationId);
     _messageQueues.resume(conversationId);
     _syncMessageQueue(conversationId);
     if (_canAutoDrainQueue(conversationId)) {
@@ -1877,7 +1961,7 @@ class ChatController extends _$ChatController {
     }
   }
 
-  void _syncMessageQueue(String conversationId) {
+  void _syncMessageQueue(String conversationId, {bool persist = true}) {
     if (!ref.mounted) return;
     final queue = _messageQueues.stateFor(conversationId);
     state = state.updateConversation(
@@ -1889,6 +1973,38 @@ class ChatController extends _$ChatController {
         queue.isEmpty) {
       state = state.removeConversation(conversationId);
     }
+    if (persist) {
+      _persistMessageQueue(conversationId, queue);
+    }
+  }
+
+  void _persistMessageQueue(
+    String conversationId,
+    ConversationMessageQueueState snapshot,
+  ) {
+    final previous =
+        _queuePersistChains[conversationId] ?? Future<void>.value();
+    final next = previous
+        .catchError((Object _) {})
+        .then((_) async {
+          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+            return;
+          }
+          final repo = await ref.read(queuedMessageRepositoryProvider.future);
+          if (!ref.mounted || _deletingConversations.contains(conversationId)) {
+            return;
+          }
+          if (snapshot.isEmpty) {
+            await repo.deleteConversation(conversationId);
+          } else {
+            await repo.syncConversation(conversationId, snapshot);
+          }
+        })
+        .catchError((Object _) {
+          AppLogger.warning('持久化待发送队列失败');
+        });
+    _queuePersistChains[conversationId] = next;
+    unawaited(next);
   }
 
   void _notifyDriverSteer(String conversationId) {
@@ -1933,7 +2049,25 @@ class ChatController extends _$ChatController {
       _scheduleTaskReply(conversationId);
       return;
     }
-    _syncMessageQueue(conversationId);
+    // 自动出队前校验目标持久分支；若用户已切分支则退回队头并暂停，禁止误发到错误分支。
+    final bypassed = _resumedBranchBypass.remove(conversationId);
+    if (!bypassed) {
+      try {
+        final repository = await ref.read(
+          conversationRepositoryProvider.future,
+        );
+        final thread = await repository.getThread(conversationId);
+        if (thread != null && thread.activeBranchId != next.branchId) {
+          _messageQueues.restore(next, index: 0);
+          _messageQueues.pauseAfterInterruption(conversationId);
+          _syncMessageQueue(conversationId);
+          return;
+        }
+      } on Object {
+        // 读取分支异常时交由后续发送流程统一兜底处理。
+      }
+    }
+    _syncMessageQueue(conversationId, persist: false);
     var accepted = false;
     try {
       await _sendForConversation(
@@ -1947,6 +2081,7 @@ class ChatController extends _$ChatController {
                   next.frozenDraftSnapshot!,
                 ),
               ],
+        queuedForAtomicConsume: next,
         onAccepted: () => accepted = true,
       );
     } on Object {
@@ -1965,6 +2100,7 @@ class ChatController extends _$ChatController {
     required String text,
     List<Attachment> attachments = const [],
     List<UiEventPart> uiEvents = const [],
+    QueuedChatMessage? queuedForAtomicConsume,
     void Function()? onAccepted,
   }) async {
     _checkPermissionSave();
@@ -2021,27 +2157,44 @@ class ChatController extends _$ChatController {
         (session) => session.copyWith(attachments: attachmentIndex),
       );
       final parentId = thread.currentMessageId;
-      final userMessage = ChatMessage(
-        id: generateId(),
-        conversationId: conversationId,
-        parentId: parentId,
-        role: ChatRole.user,
-        status: MessageStatus.completed,
-        parts: [
-          for (final attachment in claimed)
-            if (attachment.isImage)
-              ImagePart(attachmentId: attachment.id)
-            else
-              DocumentPart(attachmentId: attachment.id),
-          if (trimmed.isNotEmpty) TextPart(text: trimmed),
-          ...uiEvents,
-        ],
-        createdAt: DateTime.now(),
-      );
-      await repository.appendMessage(
-        userMessage,
-        updateTitle: parentId == null,
-      );
+      final parts = <MessagePart>[
+        for (final attachment in claimed)
+          if (attachment.isImage)
+            ImagePart(attachmentId: attachment.id)
+          else
+            DocumentPart(attachmentId: attachment.id),
+        if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        ...uiEvents,
+      ];
+      final ChatMessage userMessage;
+      if (queuedForAtomicConsume != null) {
+        final queuedRepo = await ref.read(
+          queuedMessageRepositoryProvider.future,
+        );
+        final consumed = await queuedRepo.consumeAndPersistMessageTx(
+          queued: queuedForAtomicConsume,
+          parentId: parentId,
+          parts: parts,
+        );
+        if (!consumed.inserted) {
+          return;
+        }
+        userMessage = consumed.message;
+      } else {
+        userMessage = ChatMessage(
+          id: generateId(),
+          conversationId: conversationId,
+          parentId: parentId,
+          role: ChatRole.user,
+          status: MessageStatus.completed,
+          parts: parts,
+          createdAt: DateTime.now(),
+        );
+        await repository.appendMessage(
+          userMessage,
+          updateTitle: parentId == null,
+        );
+      }
       _claimOperation(operation, conversationId);
       onAccepted?.call();
       await _startRun(
@@ -2155,7 +2308,11 @@ class ChatController extends _$ChatController {
             .stopConversation(conversationId);
       }
       await repository.deleteConversation(conversationId);
+      await (await ref.read(queuedMessageRepositoryProvider.future))
+          .deleteConversation(conversationId);
       _queueDrainTimers.remove(conversationId)?.cancel();
+      _queuePersistChains.remove(conversationId);
+      _resumedBranchBypass.remove(conversationId);
       _messageQueues.clearConversation(conversationId);
       _tailAnswerToolCallIds.remove(conversationId);
       _tailRefreshInFlight.remove(conversationId);

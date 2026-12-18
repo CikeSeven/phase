@@ -13,15 +13,26 @@ sealed class MessagePart {
   Map<String, dynamic> toJson();
 }
 
+/// 正文块语义角色：最终回答（[answer]）或工具循环内的自然语言中间进度（[progress]）。
+enum TextPartKind { answer, progress }
+
 /// 助手可见正文。
 class TextPart extends MessagePart {
-  const TextPart({required this.text, this.partId, this.providerData});
+  const TextPart({
+    required this.text,
+    this.partId,
+    this.providerData,
+    this.kind = TextPartKind.answer,
+  });
 
   /// 仅供同源协议回放的消息边界与阶段，不含正文副本。
   final Map<String, dynamic>? providerData;
 
   final String? partId;
   final String text;
+  final TextPartKind kind;
+
+  bool get isProgress => kind == TextPartKind.progress;
 
   @override
   String get type => 'text';
@@ -31,12 +42,16 @@ class TextPart extends MessagePart {
     'type': type,
     if (partId != null) 'partId': partId,
     'text': text,
+    if (kind != TextPartKind.answer) 'kind': kind.name,
     'providerData': ?providerData,
   };
 
   factory TextPart.fromJson(Map<String, dynamic> json) => TextPart(
     partId: json['partId'] as String?,
     text: json['text'] as String? ?? '',
+    kind: json['kind'] == 'progress'
+        ? TextPartKind.progress
+        : TextPartKind.answer,
     providerData: json['providerData'] as Map<String, dynamic>?,
   );
 }

@@ -16,6 +16,7 @@ import '../../../data/models/tool_source.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
+import '../../../data/repositories/queued_message_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../../execution/execution_controller.dart';
 import '../../execution/execution_api.g.dart';
@@ -31,6 +32,7 @@ import '../../writing_block/writing_block_session.dart';
 import '../chat_message_queue.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
+import '../in_flight_interjection.dart';
 import '../context/chat_context_coordinator.dart';
 import '../context/context_configuration.dart';
 import '../context/history_resolver.dart';
@@ -60,6 +62,7 @@ class ChatRunDriver implements AgentLoopHost {
     this.darkTheme,
     this._hasPendingSteering,
     this._takePendingSteers,
+    this._queuedMessages,
   }) : _permissionMode = _run.configuration.mode,
        _repository = conversations,
        _toolFactory = tools,
@@ -86,6 +89,7 @@ class ChatRunDriver implements AgentLoopHost {
   final bool? darkTheme;
   final bool Function()? _hasPendingSteering;
   final List<QueuedChatMessage> Function()? _takePendingSteers;
+  final QueuedMessageRepository? _queuedMessages;
   ChatToolRuntime? _tools;
   ModelTurnRunner? _models;
   String? _turnTailId;
@@ -577,30 +581,66 @@ class ChatRunDriver implements AgentLoopHost {
         }
         attachmentsChanged = true;
       }
-      final userMessage = ChatMessage(
+      final parts = <MessagePart>[
+        for (final attachment in claimed)
+          if (attachment.isImage)
+            ImagePart(attachmentId: attachment.id)
+          else
+            DocumentPart(attachmentId: attachment.id),
+        if (trimmed.isNotEmpty) TextPart(text: trimmed),
+        if (steer.frozenDraftSnapshot != null)
+          WritingBlockSessionController.buildSnapshotEventPart(
+            steer.frozenDraftSnapshot!,
+          ),
+      ];
+      if (_queuedMessages != null) {
+        final consumed = await _queuedMessages.consumeAndPersistMessageTx(
+          queued: steer,
+          parentId: parentId,
+          parts: parts,
+          runId: _run.id,
+        );
+        parentId = consumed.message.id;
+        _turnTailId = consumed.message.id;
+        if (consumed.inserted) {
+          delivered = true;
+        }
+      } else {
+        final userMessage = ChatMessage(
+          id: steer.id,
+          conversationId: _run.conversationId,
+          parentId: parentId,
+          role: ChatRole.user,
+          status: MessageStatus.completed,
+          parts: parts,
+          createdAt: DateTime.now(),
+        );
+        await _repository.appendMessage(userMessage);
+        await _runs.updateCurrentMessage(_run.id, userMessage.id);
+        parentId = userMessage.id;
+        _turnTailId = userMessage.id;
+        delivered = true;
+      }
+    }
+    if (delivered) {
+      // 附带一次性轻量插话上下文标记，协助模型在执行边界自然承接补充/修改/临时插话/换目标。
+      final hintMsg = ChatMessage(
         id: generateId(),
         conversationId: _run.conversationId,
         parentId: parentId,
-        role: ChatRole.user,
+        runId: _run.id,
+        role: ChatRole.system,
         status: MessageStatus.completed,
         parts: [
-          for (final attachment in claimed)
-            if (attachment.isImage)
-              ImagePart(attachmentId: attachment.id)
-            else
-              DocumentPart(attachmentId: attachment.id),
-          if (trimmed.isNotEmpty) TextPart(text: trimmed),
-          if (steer.frozenDraftSnapshot != null)
-            WritingBlockSessionController.buildSnapshotEventPart(
-              steer.frozenDraftSnapshot!,
-            ),
+          RuntimeContextPart(
+            section: 'interjection',
+            text: InFlightInterjectionRouter.buildRuntimeHint(steers),
+          ),
         ],
         createdAt: DateTime.now(),
       );
-      await _repository.appendMessage(userMessage);
-      parentId = userMessage.id;
-      _turnTailId = userMessage.id;
-      delivered = true;
+      await _repository.appendMessage(hintMsg);
+      _turnTailId = hintMsg.id;
     }
     if (attachmentsChanged) {
       _attachments = await _contexts.attachments(_run.conversationId);

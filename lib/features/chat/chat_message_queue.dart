@@ -321,6 +321,20 @@ class ChatMessageQueueStore {
     _queues.remove(conversationId);
   }
 
+  /// 应用启动恢复：载入全部已持久化排队消息（默认按 `paused = true` 挂起，等待用户决定）。
+  void restorePersistedQueues(
+    Map<String, ConversationMessageQueueState> restored,
+  ) {
+    for (final entry in restored.entries) {
+      if (entry.value.isEmpty) continue;
+      // 若内存里已有活跃条目则保留内存优先，避免覆盖用户刚发出的新消息
+      if (_queues.containsKey(entry.key) && _queues[entry.key]!.isNotEmpty) {
+        continue;
+      }
+      _queues[entry.key] = entry.value;
+    }
+  }
+
   ConversationMessageQueueState _save(
     String conversationId,
     ConversationMessageQueueState next,

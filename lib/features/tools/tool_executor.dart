@@ -563,12 +563,14 @@ class ToolExecutor {
 
     ToolOutcome outcome;
     var acceptingProgress = true;
+    var dispatchedToTool = false;
     try {
       try {
         cancellation.throwIfCancelled();
         onExecuting?.call(tool, arguments, record.id);
         cancellation.throwIfCancelled();
         await context.checkPermission?.call();
+        dispatchedToTool = true;
         outcome = await tool.execute(
           arguments,
           context,
@@ -585,6 +587,8 @@ class ToolExecutor {
         acceptingProgress = false;
       }
     } on ToolCancelled {
+      outcome = const ToolOutcome.cancelled('操作已取消');
+    } on CancelledFailure {
       outcome = const ToolOutcome.cancelled('操作已取消');
     } on StorageFailure {
       await _markStorageFailure(record.id);
@@ -604,13 +608,25 @@ class ToolExecutor {
       );
     }
 
+    final uncertainCancelled =
+        outcome.cancelled &&
+        dispatchedToTool &&
+        ToolCallRecord.isIrreversibleExternalTool(
+          tool.name,
+          arguments,
+          source: tool.source,
+        );
+
     final ToolCallRecord updated;
     try {
       updated = switch (outcome) {
         ToolOutcome(cancelled: true) => await toolCalls.markCancelled(
           record.id,
-          result: outcome.content,
+          result: uncertainCancelled
+              ? '操作已发出但结果不明，未自动撤销；继续前须先查证状态。'
+              : outcome.content,
           artifacts: outcome.artifacts,
+          errorCode: uncertainCancelled ? 'cancelled_uncertain' : null,
         ),
         ToolOutcome(ok: true) => await toolCalls.markSucceeded(
           record.id,

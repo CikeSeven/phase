@@ -47,6 +47,12 @@ class _PhaseAppState extends ConsumerState<PhaseApp>
       );
       unawaited(
         ref
+            .read(chatControllerProvider.notifier)
+            .initializePersistedQueues()
+            .catchError((Object _) {}),
+      );
+      unawaited(
+        ref
             .read(commandTaskControllerProvider.notifier)
             .initialize()
             .catchError((Object _) {}),

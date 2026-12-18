@@ -629,6 +629,9 @@ class ToolPresentation {
       return presentToolOutput(record, result);
     }
     if (record.errorCode == 'storageError') return storageFailureMessage;
+    if (record.hasUncertainOutcome) {
+      return '操作已发出但结果不明，未自动撤销；继续前须先查证状态。';
+    }
     return switch (record.status) {
       ToolCallStatus.prepared => '参数已就绪，等待执行',
       ToolCallStatus.awaitingConfirmation => '等待你确认这次动作',

@@ -655,7 +655,7 @@ class ModelTurnRunner {
           ),
       ];
       var callIndex = 0;
-      _turnParts = _expandUiParts(
+      final expandedTurnParts = _expandUiParts(
         [
           for (final part in _liveParts)
             if (part.kind == PartKind.toolCall)
@@ -671,6 +671,21 @@ class ModelTurnRunner {
         isStreaming: false,
         incompleteStatus: GeneratedUiStatus.incomplete,
       );
+      // 工具子轮内的自然语言段自动标为中间进度（TextPartKind.progress），与最终收口回答清晰分层。
+      _turnParts = toolCalls.isEmpty
+          ? expandedTurnParts
+          : [
+              for (final part in expandedTurnParts)
+                if (part is TextPart)
+                  TextPart(
+                    text: part.text,
+                    partId: part.partId,
+                    providerData: part.providerData,
+                    kind: TextPartKind.progress,
+                  )
+                else
+                  part,
+            ];
       await _settleAttempt(ModelRequestStatus.completed, () async {
         await repository.completeToolTurn(
           messageId: assistantMessage.id,

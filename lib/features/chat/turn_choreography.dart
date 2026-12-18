@@ -757,7 +757,17 @@ TurnChoreography compileTurnChoreography({
   }
 
   final rawStages = _splitRawStages(raw);
-  final tailText = rawStages.isNotEmpty ? rawStages.last.text : null;
+  final lastStage = rawStages.isNotEmpty ? rawStages.last : null;
+  final tailIsProgressOnly =
+      lastStage != null &&
+      lastStage.text != null &&
+      message.parts.whereType<TextPart>().isNotEmpty &&
+      message.parts.whereType<TextPart>().every(
+        (p) => p.kind == TextPartKind.progress,
+      );
+  final tailText = lastStage != null && !tailIsProgressOnly
+      ? lastStage.text
+      : null;
   final finalAnswer = tailText != null && tailText.trim().isNotEmpty
       ? tailText
       : null;
