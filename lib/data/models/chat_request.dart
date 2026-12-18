@@ -13,6 +13,8 @@ class ResolvedMessage {
     this.sameModel = true,
     this.sourceMessageId,
     this.runtimeContextSections = const {},
+    this.isDynamicContext = false,
+    this.snapshotVersion,
   });
 
   final String? sourceMessageId;
@@ -22,6 +24,12 @@ class ResolvedMessage {
   /// 已落库的宿主状态分区；只有宿主消息可设置，普通 system 消息保持原协议语义。
   final Set<String> runtimeContextSections;
   bool get isRuntimeContext => runtimeContextSections.isNotEmpty;
+
+  /// 是否为本次请求的临时动态上下文快照（不持久化为聊天正文、不进入滚动压缩摘要）。
+  final bool isDynamicContext;
+
+  /// 动态上下文快照版本（来源版本与授权指纹的摘要，便于调试与失效校验）。
+  final String? snapshotVersion;
 
   /// 这条消息是否由当前模型产生。
   ///

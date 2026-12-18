@@ -8,15 +8,18 @@ import '../../../data/models/memory_entry.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_selection.dart' as model;
 import '../../../data/models/permission_mode.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/conversation_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../../../data/repositories/workspace_repository.dart';
 import '../chat_model_selection.dart';
 import '../chat_operation.dart';
+import '../context/awareness/context_sources.dart';
 import 'chat_tool_runtime.dart';
 
 /// 创建成功后租约交给调用者，覆盖整个驱动及其完整收尾。
@@ -48,12 +51,14 @@ class ChatRunFactory {
     required this.runs,
     required this.modelCatalog,
     required this.tools,
+    this.personalization,
   });
 
   final ConversationRepository conversations;
   final AgentRunRepository runs;
   final ModelCatalog modelCatalog;
   final ChatToolRuntimeFactory tools;
+  final PersonalizationRepository? personalization;
 
   Future<ChatRunPreview> _configure({
     required String inputMessageId,
@@ -62,6 +67,10 @@ class ChatRunFactory {
     required PermissionMode mode,
     required WorkspaceSnapshot? workspace,
     required List<SkillSnapshot> skillSnapshots,
+    String? conversationId,
+    String? projectId,
+    bool isTemporarySession = false,
+    SessionContextPolicy? sessionContextPolicy,
   }) async {
     final config = selection.profile.models
         .where((m) => m.id == selection.model)
@@ -72,6 +81,22 @@ class ChatRunFactory {
       userContextWindow: config?.contextWindow,
       userMaxOutputTokens: config?.maxOutputTokens,
       catalog: modelCatalog,
+    );
+    final globalSettings = personalization != null
+        ? await personalization!.load()
+        : const GlobalPersonalizationSettings();
+    final effectivePolicy = resolveEffectiveContextPolicy(
+      global: globalSettings,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+      isTemporarySession: isTemporarySession,
+      sessionPolicy: sessionContextPolicy,
+      hasProject: projectId != null,
+    );
+    final stableSystemPrompt = buildStablePersonalizationPrefix(
+      assistant: assistant,
+      globalSettings: globalSettings,
+      policy: effectivePolicy,
     );
     final channels = selection.supportsTools
         ? await tools.commandSnapshots()
@@ -87,6 +112,9 @@ class ChatRunFactory {
       skillSnapshots: skillSnapshots,
       workspace: workspace,
       channels: channels,
+      conversationId: conversationId,
+      projectId: projectId,
+      effectivePolicy: effectivePolicy,
     );
     return ChatRunPreview(
       RunConfiguration(
@@ -95,6 +123,8 @@ class ChatRunFactory {
         contextWindowSource: limits.source.name,
         catalogMaxOutputTokens: limits.catalogMaxOutputTokens,
         memoryScope: assistant?.memoryScope ?? MemoryScope.disabled,
+        effectiveContextPolicy: effectivePolicy,
+        projectId: projectId,
         connection: RunConnection(
           profileId: selection.profile.id,
           protocol: selection.profile.protocol.name,
@@ -112,7 +142,7 @@ class ChatRunFactory {
           maxOutputTokens: config?.maxOutputTokens,
           extraBody: config?.extraBody,
         ),
-        systemPrompt: assistant?.systemPrompt ?? '',
+        systemPrompt: stableSystemPrompt,
         toolSnapshots: catalog.snapshots,
         skills: skillSnapshots,
         workspace: workspace,
@@ -170,6 +200,10 @@ class ChatRunFactory {
         mode: mode,
         workspace: workspaceLease?.snapshot,
         skillSnapshots: skillSnapshots,
+        conversationId: conversationId,
+        projectId: thread.conversation.projectId,
+        isTemporarySession: thread.conversation.isTemporary,
+        sessionContextPolicy: thread.conversation.sessionContextPolicy,
       );
       checkCurrent?.call();
       final candidate = AgentRun(
@@ -218,6 +252,10 @@ class ChatRunFactory {
           if (item.enabled && assistant!.skillIds.contains(item.id))
             item.snapshot,
       ],
+      conversationId: thread.conversation.id,
+      projectId: thread.conversation.projectId,
+      isTemporarySession: thread.conversation.isTemporary,
+      sessionContextPolicy: thread.conversation.sessionContextPolicy,
     );
   }
 }

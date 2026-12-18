@@ -7,6 +7,7 @@ import '../../../data/models/chat_request.dart';
 import '../../../data/models/context_summary.dart';
 import '../../../data/models/model_catalog.dart';
 import '../../../providers/request_plan.dart';
+import 'awareness/context_awareness_models.dart';
 import 'context_meter.dart';
 
 /// 请求预算；完整输入由 ContextMeter 按协议负载测量。
@@ -23,6 +24,24 @@ class ContextBudget {
   final int output;
   final int margin;
   int get input => window - output - margin;
+
+  /// 保守估算自然语言与代码的 Token 占用（覆盖中英文混排，避免低估超窗）。
+  static int estimateText(String text) =>
+      text.isEmpty ? 0 : (_utf8Len(text) / 2.6).ceil();
+
+  /// 保守估算工具定义列表的 Token 占用。
+  static int estimateTools(List<ToolDefinition> tools) {
+    if (tools.isEmpty) return 0;
+    var bytes = 24;
+    for (final tool in tools) {
+      bytes +=
+          _utf8Len(tool.name) +
+          _utf8Len(tool.description) +
+          jsonUtf8ByteLength(tool.inputSchema) +
+          32;
+    }
+    return (bytes / 3.2).ceil();
+  }
 
   /// 仅用于历史组的软保留预算，不用于完整请求准入（零中间 Buffer 分配）。
   static int estimateMessage(ResolvedMessage m) {
@@ -81,6 +100,7 @@ class ContextBuild {
     this.measurement,
     this.preparedRequest,
     this.compactionNotice,
+    this.personalizationDiagnostics,
   });
   final List<ResolvedMessage> messages;
   final int estimatedTokens;
@@ -89,6 +109,20 @@ class ContextBuild {
   final ContextMeasurement? measurement;
   final ChatRequest? preparedRequest;
   final String? compactionNotice;
+  final ContextAssemblyDiagnostics? personalizationDiagnostics;
+
+  ContextBuild withPersonalizationDiagnostics(
+    ContextAssemblyDiagnostics? diagnostics,
+  ) => ContextBuild(
+    messages,
+    estimatedTokens,
+    budget,
+    summaryId: summaryId,
+    measurement: measurement,
+    preparedRequest: preparedRequest,
+    compactionNotice: compactionNotice,
+    personalizationDiagnostics: diagnostics,
+  );
 }
 
 Map<String, dynamic> messageEvidence(
@@ -374,10 +408,10 @@ class ContextBuilder {
         .where(
           (g) =>
               g.closed &&
-              g.ids.isNotEmpty &&
               !g.ids.any(alreadyCovered.contains) &&
               !g.ids.any(protectedIds.contains) &&
               !g.messages.any(currentRuntime.contains) &&
+              !g.messages.any((m) => m.isDynamicContext) &&
               (canReadHistory
                   ? g.readOnly
                   : g.calls.isEmpty &&
@@ -424,6 +458,7 @@ class ContextBuilder {
           covered.containsAll(group.ids) &&
           !group.ids.any(protectedIds.contains) &&
           !group.messages.any(currentRuntime.contains) &&
+          !group.messages.any((m) => m.isDynamicContext) &&
           (canReadHistory
               ? group.readOnly
               : group.calls.isEmpty &&

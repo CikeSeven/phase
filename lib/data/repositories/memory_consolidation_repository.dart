@@ -1,0 +1,362 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+import '../../core/error/failure.dart';
+import '../datasources/local/app_database.dart';
+import '../models/memory_consolidation.dart';
+import '../models/token_usage.dart';
+
+part 'memory_consolidation_repository.g.dart';
+
+/// 异步记忆整理（Dreaming）的持久化检查点与任务队列仓储。
+///
+/// 职责边界：
+/// - 输入：会话检查点更新、幂等整理任务入队/状态流转/审批状态更新与统计查询；
+/// - 输出：持久化任务记录、待审批候选清单与按日聚合统计；
+/// - 副作用：读写 `memory_consolidation_checkpoints` 与 `memory_consolidation_jobs` 表。
+class MemoryConsolidationRepository {
+  MemoryConsolidationRepository(this.db);
+
+  final AppDatabase db;
+
+  Future<MemoryConsolidationCheckpoint?> getCheckpoint(String conversationId) =>
+      _guard(() async {
+        final row =
+            await (db.select(db.memoryConsolidationCheckpoints)
+                  ..where((t) => t.conversationId.equals(conversationId)))
+                .getSingleOrNull();
+        return row == null ? null : _checkpointFromRow(row);
+      });
+
+  Future<void> saveCheckpoint(MemoryConsolidationCheckpoint checkpoint) =>
+      _guard(() async {
+        await db
+            .into(db.memoryConsolidationCheckpoints)
+            .insertOnConflictUpdate(
+              MemoryConsolidationCheckpointsCompanion(
+                conversationId: Value(checkpoint.conversationId),
+                lastMessageId: Value(checkpoint.lastMessageId),
+                lastMessageAt: Value(checkpoint.lastMessageAt),
+                messageCount: Value(checkpoint.messageCount),
+                versionHash: Value(checkpoint.versionHash),
+                updatedAt: Value(checkpoint.updatedAt),
+              ),
+            );
+      });
+
+  /// 按幂等键入队：若相同幂等键已存在则直接返回既有任务，防止重复整理与重复扣费。
+  Future<({MemoryConsolidationJob job, bool inserted})> enqueueIfAbsent(
+    MemoryConsolidationJob job,
+  ) => _guard(
+    () => db.transaction(() async {
+      final existing =
+          await (db.select(db.memoryConsolidationJobs)
+                ..where((t) => t.idempotencyKey.equals(job.idempotencyKey)))
+              .getSingleOrNull();
+      if (existing != null) {
+        return (job: _jobFromRow(existing), inserted: false);
+      }
+      await db.into(db.memoryConsolidationJobs).insert(_jobCompanion(job));
+      return (job: job, inserted: true);
+    }),
+  );
+
+  Future<MemoryConsolidationJob?> getJob(String id) => _guard(() async {
+    final row = await (db.select(
+      db.memoryConsolidationJobs,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    return row == null ? null : _jobFromRow(row);
+  });
+
+  Future<void> updateJob(MemoryConsolidationJob job) => _guard(() async {
+    await (db.update(
+      db.memoryConsolidationJobs,
+    )..where((t) => t.id.equals(job.id))).write(_jobCompanion(job));
+  });
+
+  Future<List<MemoryConsolidationJob>> listQueuedJobs({int limit = 10}) =>
+      _guard(() async {
+        final rows =
+            await (db.select(db.memoryConsolidationJobs)
+                  ..where(
+                    (t) => t.status.equals(ConsolidationJobStatus.queued.name),
+                  )
+                  ..orderBy([(t) => OrderingTerm.asc(t.createdAt)])
+                  ..limit(limit))
+                .get();
+        return rows.map(_jobFromRow).toList();
+      });
+
+  Future<List<MemoryConsolidationJob>> listAwaitingApprovalJobs() =>
+      _guard(() async {
+        final rows =
+            await (db.select(db.memoryConsolidationJobs)
+                  ..where(
+                    (t) => t.status.equals(
+                      ConsolidationJobStatus.awaitingApproval.name,
+                    ),
+                  )
+                  ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+                .get();
+        return rows.map(_jobFromRow).toList();
+      });
+
+  Stream<List<MemoryConsolidationJob>> watchRecentJobs({
+    int limit = 30,
+  }) async* {
+    try {
+      yield* (db.select(db.memoryConsolidationJobs)
+            ..orderBy([(t) => OrderingTerm.desc(t.createdAt)])
+            ..limit(limit))
+          .watch()
+          .map((rows) => rows.map(_jobFromRow).toList());
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取记忆整理任务失败', cause: error);
+    }
+  }
+
+  /// 启动恢复：把进程中断遗留的 `running` 任务重置为 `queued`，避免任务永久卡死。
+  Future<int> recoverInterruptedJobs() => _guard(() async {
+    return (db.update(db.memoryConsolidationJobs)
+          ..where((t) => t.status.equals(ConsolidationJobStatus.running.name)))
+        .write(
+          MemoryConsolidationJobsCompanion(
+            status: Value(ConsolidationJobStatus.queued.name),
+          ),
+        );
+  });
+
+  /// 关闭自动整理或收紧策略时取消所有尚未完成的排队任务。
+  Future<int> cancelPendingJobs({String? conversationId, String? reason}) =>
+      _guard(() async {
+        final query = db.update(db.memoryConsolidationJobs)
+          ..where((t) {
+            final pending = t.status.isIn([
+              ConsolidationJobStatus.queued.name,
+              ConsolidationJobStatus.running.name,
+            ]);
+            if (conversationId == null) return pending;
+            return pending & t.conversationId.equals(conversationId);
+          });
+        return query.write(
+          MemoryConsolidationJobsCompanion(
+            status: Value(ConsolidationJobStatus.cancelled.name),
+            errorMessage: Value(reason ?? '已取消整理任务'),
+            finishedAt: Value(DateTime.now()),
+          ),
+        );
+      });
+
+  /// 失效引用了指定记忆条目的待审批整理候选，避免删除记忆后旧任务再恢复。
+  Future<void> invalidatePendingOpsForMemory(String memoryId) => _guard(
+    () => db.transaction(() async {
+      final pending = await listAwaitingApprovalJobs();
+      for (final job in pending) {
+        var changed = false;
+        final nextOps = <ConsolidationCandidateOp>[];
+        for (final op in job.candidateOps) {
+          if (op.approved == null &&
+              (op.targetId == memoryId || op.targetIds.contains(memoryId))) {
+            changed = true;
+            nextOps.add(op.copyWith(approved: false));
+          } else {
+            nextOps.add(op);
+          }
+        }
+        if (!changed) continue;
+        final stillPending = nextOps.any((op) => op.approved == null);
+        await updateJob(
+          job.copyWith(
+            candidateOps: nextOps,
+            status: stillPending
+                ? ConsolidationJobStatus.awaitingApproval
+                : ConsolidationJobStatus.cancelled,
+            finishedAt: stillPending ? null : DateTime.now(),
+          ),
+        );
+      }
+    }),
+  );
+
+  /// 汇总自动整理的请求次数、当日用量、费用、失败数与平均耗时。
+  Future<MemoryConsolidationStats> loadStats({DateTime? now}) =>
+      _guard(() async {
+        final current = now ?? DateTime.now();
+        final startOfDay = DateTime(current.year, current.month, current.day);
+        final rows = await db.select(db.memoryConsolidationJobs).get();
+        var completed = 0;
+        var failed = 0;
+        var awaitingJobs = 0;
+        var awaitingOps = 0;
+        var todayPrompt = 0;
+        var todayOutput = 0;
+        var todayCost = 0.0;
+        var totalCost = 0.0;
+        var latencySum = 0;
+        var latencyCount = 0;
+        DateTime? lastRunAt;
+
+        for (final row in rows) {
+          final job = _jobFromRow(row);
+          if (lastRunAt == null || job.createdAt.isAfter(lastRunAt)) {
+            lastRunAt = job.createdAt;
+          }
+          if (job.status == ConsolidationJobStatus.completed) completed++;
+          if (job.status == ConsolidationJobStatus.failed) failed++;
+          if (job.status == ConsolidationJobStatus.awaitingApproval) {
+            awaitingJobs++;
+            awaitingOps += job.pendingOps.length;
+          }
+          if (job.latencyMs != null && job.latencyMs! > 0) {
+            latencySum += job.latencyMs!;
+            latencyCount++;
+          }
+          final cost = job.estimatedCostUsd ?? 0.0;
+          totalCost += cost;
+          if (!job.createdAt.isBefore(startOfDay)) {
+            todayCost += cost;
+            todayPrompt += job.usage?.promptTokens ?? 0;
+            todayOutput += job.usage?.outputTokens ?? 0;
+          }
+        }
+        return MemoryConsolidationStats(
+          totalJobs: rows.length,
+          completedJobs: completed,
+          failedJobs: failed,
+          pendingApprovalJobs: awaitingJobs,
+          pendingCandidateOps: awaitingOps,
+          todayPromptTokens: todayPrompt,
+          todayOutputTokens: todayOutput,
+          todayEstimatedCostUsd: todayCost,
+          totalEstimatedCostUsd: totalCost,
+          averageLatencyMs: latencyCount == 0
+              ? null
+              : (latencySum / latencyCount).round(),
+          lastRunAt: lastRunAt,
+        );
+      });
+
+  MemoryConsolidationCheckpoint _checkpointFromRow(
+    MemoryConsolidationCheckpointRow row,
+  ) => MemoryConsolidationCheckpoint(
+    conversationId: row.conversationId,
+    lastMessageId: row.lastMessageId,
+    lastMessageAt: row.lastMessageAt,
+    messageCount: row.messageCount,
+    versionHash: row.versionHash,
+    updatedAt: row.updatedAt,
+  );
+
+  MemoryConsolidationJob _jobFromRow(MemoryConsolidationJobRow row) {
+    Map<String, dynamic> scopeMap = const {};
+    try {
+      final decoded = jsonDecode(row.scopeSnapshotJson);
+      if (decoded is Map<String, dynamic>) scopeMap = decoded;
+    } on FormatException {
+      scopeMap = const {};
+    }
+    List<String> messageIds = const [];
+    try {
+      final decoded = jsonDecode(row.messageIdsJson);
+      if (decoded is List) {
+        messageIds = [
+          for (final item in decoded)
+            if (item is String) item,
+        ];
+      }
+    } on FormatException {
+      messageIds = const [];
+    }
+    TokenUsage? usage;
+    if (row.usageJson != null && row.usageJson!.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(row.usageJson!);
+        if (decoded is Map<String, dynamic>) {
+          usage = TokenUsage.fromJson(decoded);
+        }
+      } on FormatException {
+        usage = null;
+      }
+    }
+    return MemoryConsolidationJob(
+      id: row.id,
+      idempotencyKey: row.idempotencyKey,
+      conversationId: row.conversationId,
+      assistantId: row.assistantId,
+      projectId: row.projectId,
+      scopeSnapshot: scopeMap,
+      messageIds: messageIds,
+      sourceVersionHash: row.sourceVersionHash,
+      status: ConsolidationJobStatus.fromName(row.status),
+      candidateOps: decodeCandidateOps(row.candidateOpsJson),
+      modelProfileId: row.modelProfileId,
+      modelId: row.modelId,
+      usage: usage,
+      latencyMs: row.latencyMs,
+      estimatedCostUsd: row.estimatedCostUsd,
+      errorMessage: row.errorMessage,
+      createdAt: row.createdAt,
+      startedAt: row.startedAt,
+      finishedAt: row.finishedAt,
+    );
+  }
+
+  MemoryConsolidationJobsCompanion _jobCompanion(MemoryConsolidationJob job) =>
+      MemoryConsolidationJobsCompanion(
+        id: Value(job.id),
+        idempotencyKey: Value(job.idempotencyKey),
+        conversationId: Value(job.conversationId),
+        assistantId: Value(job.assistantId),
+        projectId: Value(job.projectId),
+        scopeSnapshotJson: Value(jsonEncode(job.scopeSnapshot)),
+        messageIdsJson: Value(jsonEncode(job.messageIds)),
+        sourceVersionHash: Value(job.sourceVersionHash),
+        status: Value(job.status.name),
+        candidateOpsJson: Value(encodeCandidateOps(job.candidateOps)),
+        modelProfileId: Value(job.modelProfileId),
+        modelId: Value(job.modelId),
+        usageJson: Value(
+          job.usage == null ? null : jsonEncode(job.usage!.toJson()),
+        ),
+        latencyMs: Value(job.latencyMs),
+        estimatedCostUsd: Value(job.estimatedCostUsd),
+        errorMessage: Value(job.errorMessage),
+        createdAt: Value(job.createdAt),
+        startedAt: Value(job.startedAt),
+        finishedAt: Value(job.finishedAt),
+      );
+
+  Future<T> _guard<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读写记忆整理队列失败', cause: error);
+    }
+  }
+}
+
+@Riverpod(keepAlive: true)
+Future<MemoryConsolidationRepository> memoryConsolidationRepository(
+  Ref ref,
+) async =>
+    MemoryConsolidationRepository(await ref.watch(appDatabaseProvider.future));
+
+@riverpod
+Stream<List<MemoryConsolidationJob>> consolidationJobs(Ref ref) async* {
+  yield* (await ref.watch(memoryConsolidationRepositoryProvider.future))
+      .watchRecentJobs();
+}
+
+@riverpod
+Future<MemoryConsolidationStats> memoryConsolidationStats(Ref ref) async {
+  // 监听任务列表变化以在任务状态更新时自动刷新统计。
+  ref.watch(consolidationJobsProvider);
+  return (await ref.watch(memoryConsolidationRepositoryProvider.future))
+      .loadStats();
+}

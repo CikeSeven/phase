@@ -15,6 +15,7 @@ import 'subagent_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_diff.dart';
+import 'tool_memory_history_panel.dart';
 import 'tool_presentation.dart';
 
 /// 各工具按自身语义展示调用，不把内置工具渲染成参数表单。
@@ -93,6 +94,12 @@ class ToolCallDisplay {
         args['url'] is String
             ? sanitizeHttpUrlForDisplay(args['url'] as String)
             : null,
+      'read_memory' ||
+      'write_memory' ||
+      'update_memory' ||
+      'delete_memory' ||
+      'search_history' ||
+      'read_conversation' => memoryHistoryToolDetail(record),
       'browser' => browserToolDetail(record),
       'delegate_task' => subagentToolDetail(record),
       _ => null,
@@ -293,6 +300,13 @@ class ToolCallDisplay {
           );
         case 'read_history':
           return ToolCallDisplay(output: output);
+        case 'search_history':
+          return ToolCallDisplay(
+            call: args['query'] is String ? '搜索：${args['query']}' : null,
+            output: output,
+          );
+        case 'read_conversation':
+          return ToolCallDisplay(output: output);
         case 'system_info':
           return ToolCallDisplay(output: output);
         case 'read_memory':
@@ -300,9 +314,14 @@ class ToolCallDisplay {
             call: args['query'] is String ? '检索：${args['query']}' : null,
             output: output,
           );
-        case 'write_memory':
+        case 'write_memory' || 'update_memory':
           return ToolCallDisplay(
             call: args['content'] is String ? args['content'] as String : null,
+            output: output,
+          );
+        case 'delete_memory':
+          return ToolCallDisplay(
+            call: args['suppress'] == true ? '删除记忆并记录遗忘抑制' : '删除指定记忆',
             output: output,
           );
         case 'http_request':

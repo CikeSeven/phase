@@ -1443,6 +1443,60 @@ class $AssistantsTable extends Assistants
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _avatarMeta = const VerificationMeta('avatar');
+  @override
+  late final GeneratedColumn<String> avatar = GeneratedColumn<String>(
+    'avatar',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bioMeta = const VerificationMeta('bio');
+  @override
+  late final GeneratedColumn<String> bio = GeneratedColumn<String>(
+    'bio',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _identityMeta = const VerificationMeta(
+    'identity',
+  );
+  @override
+  late final GeneratedColumn<String> identity = GeneratedColumn<String>(
+    'identity',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _personaMeta = const VerificationMeta(
+    'persona',
+  );
+  @override
+  late final GeneratedColumn<String> persona = GeneratedColumn<String>(
+    'persona',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _styleOverrideMeta = const VerificationMeta(
+    'styleOverride',
+  );
+  @override
+  late final GeneratedColumn<String> styleOverride = GeneratedColumn<String>(
+    'style_override',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _systemPromptMeta = const VerificationMeta(
     'systemPrompt',
   );
@@ -1490,6 +1544,18 @@ class $AssistantsTable extends Assistants
     requiredDuringInsert: false,
     defaultValue: const Constant('disabled'),
   );
+  static const VerificationMeta _contextPolicyJsonMeta = const VerificationMeta(
+    'contextPolicyJson',
+  );
+  @override
+  late final GeneratedColumn<String> contextPolicyJson =
+      GeneratedColumn<String>(
+        'context_policy_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _skillIdsJsonMeta = const VerificationMeta(
     'skillIdsJson',
   );
@@ -1517,10 +1583,16 @@ class $AssistantsTable extends Assistants
   List<GeneratedColumn> get $columns => [
     id,
     name,
+    avatar,
+    bio,
+    identity,
+    persona,
+    styleOverride,
     systemPrompt,
     defaultSelectionJson,
     mcpServerIdsJson,
     memoryScope,
+    contextPolicyJson,
     skillIdsJson,
     createdAt,
   ];
@@ -1548,6 +1620,39 @@ class $AssistantsTable extends Assistants
       );
     } else if (isInserting) {
       context.missing(_nameMeta);
+    }
+    if (data.containsKey('avatar')) {
+      context.handle(
+        _avatarMeta,
+        avatar.isAcceptableOrUnknown(data['avatar']!, _avatarMeta),
+      );
+    }
+    if (data.containsKey('bio')) {
+      context.handle(
+        _bioMeta,
+        bio.isAcceptableOrUnknown(data['bio']!, _bioMeta),
+      );
+    }
+    if (data.containsKey('identity')) {
+      context.handle(
+        _identityMeta,
+        identity.isAcceptableOrUnknown(data['identity']!, _identityMeta),
+      );
+    }
+    if (data.containsKey('persona')) {
+      context.handle(
+        _personaMeta,
+        persona.isAcceptableOrUnknown(data['persona']!, _personaMeta),
+      );
+    }
+    if (data.containsKey('style_override')) {
+      context.handle(
+        _styleOverrideMeta,
+        styleOverride.isAcceptableOrUnknown(
+          data['style_override']!,
+          _styleOverrideMeta,
+        ),
+      );
     }
     if (data.containsKey('system_prompt')) {
       context.handle(
@@ -1585,6 +1690,15 @@ class $AssistantsTable extends Assistants
         ),
       );
     }
+    if (data.containsKey('context_policy_json')) {
+      context.handle(
+        _contextPolicyJsonMeta,
+        contextPolicyJson.isAcceptableOrUnknown(
+          data['context_policy_json']!,
+          _contextPolicyJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('skill_ids_json')) {
       context.handle(
         _skillIdsJsonMeta,
@@ -1619,6 +1733,26 @@ class $AssistantsTable extends Assistants
         DriftSqlType.string,
         data['${effectivePrefix}name'],
       )!,
+      avatar: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}avatar'],
+      ),
+      bio: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bio'],
+      )!,
+      identity: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}identity'],
+      )!,
+      persona: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}persona'],
+      )!,
+      styleOverride: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}style_override'],
+      ),
       systemPrompt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}system_prompt'],
@@ -1635,6 +1769,10 @@ class $AssistantsTable extends Assistants
         DriftSqlType.string,
         data['${effectivePrefix}memory_scope'],
       )!,
+      contextPolicyJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}context_policy_json'],
+      ),
       skillIdsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}skill_ids_json'],
@@ -1655,6 +1793,11 @@ class $AssistantsTable extends Assistants
 class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   final String id;
   final String name;
+  final String? avatar;
+  final String bio;
+  final String identity;
+  final String persona;
+  final String? styleOverride;
   final String systemPrompt;
 
   /// ModelSelection 的 JSON；未设置默认模型时为 null。
@@ -1663,15 +1806,24 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   /// 助手选择的 MCP 服务 ID 集合，整体开放服务的工具，不包含执行策略。
   final String mcpServerIdsJson;
   final String memoryScope;
+
+  /// 助手级精细记忆与上下文策略覆盖（AssistantContextPolicy JSON）；为空时按 memoryScope 兼容解析。
+  final String? contextPolicyJson;
   final String skillIdsJson;
   final DateTime createdAt;
   const AssistantRow({
     required this.id,
     required this.name,
+    this.avatar,
+    required this.bio,
+    required this.identity,
+    required this.persona,
+    this.styleOverride,
     required this.systemPrompt,
     this.defaultSelectionJson,
     required this.mcpServerIdsJson,
     required this.memoryScope,
+    this.contextPolicyJson,
     required this.skillIdsJson,
     required this.createdAt,
   });
@@ -1680,12 +1832,24 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
+    if (!nullToAbsent || avatar != null) {
+      map['avatar'] = Variable<String>(avatar);
+    }
+    map['bio'] = Variable<String>(bio);
+    map['identity'] = Variable<String>(identity);
+    map['persona'] = Variable<String>(persona);
+    if (!nullToAbsent || styleOverride != null) {
+      map['style_override'] = Variable<String>(styleOverride);
+    }
     map['system_prompt'] = Variable<String>(systemPrompt);
     if (!nullToAbsent || defaultSelectionJson != null) {
       map['default_selection_json'] = Variable<String>(defaultSelectionJson);
     }
     map['mcp_server_ids_json'] = Variable<String>(mcpServerIdsJson);
     map['memory_scope'] = Variable<String>(memoryScope);
+    if (!nullToAbsent || contextPolicyJson != null) {
+      map['context_policy_json'] = Variable<String>(contextPolicyJson);
+    }
     map['skill_ids_json'] = Variable<String>(skillIdsJson);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -1695,12 +1859,24 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     return AssistantsCompanion(
       id: Value(id),
       name: Value(name),
+      avatar: avatar == null && nullToAbsent
+          ? const Value.absent()
+          : Value(avatar),
+      bio: Value(bio),
+      identity: Value(identity),
+      persona: Value(persona),
+      styleOverride: styleOverride == null && nullToAbsent
+          ? const Value.absent()
+          : Value(styleOverride),
       systemPrompt: Value(systemPrompt),
       defaultSelectionJson: defaultSelectionJson == null && nullToAbsent
           ? const Value.absent()
           : Value(defaultSelectionJson),
       mcpServerIdsJson: Value(mcpServerIdsJson),
       memoryScope: Value(memoryScope),
+      contextPolicyJson: contextPolicyJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contextPolicyJson),
       skillIdsJson: Value(skillIdsJson),
       createdAt: Value(createdAt),
     );
@@ -1714,12 +1890,20 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     return AssistantRow(
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
+      avatar: serializer.fromJson<String?>(json['avatar']),
+      bio: serializer.fromJson<String>(json['bio']),
+      identity: serializer.fromJson<String>(json['identity']),
+      persona: serializer.fromJson<String>(json['persona']),
+      styleOverride: serializer.fromJson<String?>(json['styleOverride']),
       systemPrompt: serializer.fromJson<String>(json['systemPrompt']),
       defaultSelectionJson: serializer.fromJson<String?>(
         json['defaultSelectionJson'],
       ),
       mcpServerIdsJson: serializer.fromJson<String>(json['mcpServerIdsJson']),
       memoryScope: serializer.fromJson<String>(json['memoryScope']),
+      contextPolicyJson: serializer.fromJson<String?>(
+        json['contextPolicyJson'],
+      ),
       skillIdsJson: serializer.fromJson<String>(json['skillIdsJson']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
@@ -1730,10 +1914,16 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
+      'avatar': serializer.toJson<String?>(avatar),
+      'bio': serializer.toJson<String>(bio),
+      'identity': serializer.toJson<String>(identity),
+      'persona': serializer.toJson<String>(persona),
+      'styleOverride': serializer.toJson<String?>(styleOverride),
       'systemPrompt': serializer.toJson<String>(systemPrompt),
       'defaultSelectionJson': serializer.toJson<String?>(defaultSelectionJson),
       'mcpServerIdsJson': serializer.toJson<String>(mcpServerIdsJson),
       'memoryScope': serializer.toJson<String>(memoryScope),
+      'contextPolicyJson': serializer.toJson<String?>(contextPolicyJson),
       'skillIdsJson': serializer.toJson<String>(skillIdsJson),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
@@ -1742,21 +1932,37 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   AssistantRow copyWith({
     String? id,
     String? name,
+    Value<String?> avatar = const Value.absent(),
+    String? bio,
+    String? identity,
+    String? persona,
+    Value<String?> styleOverride = const Value.absent(),
     String? systemPrompt,
     Value<String?> defaultSelectionJson = const Value.absent(),
     String? mcpServerIdsJson,
     String? memoryScope,
+    Value<String?> contextPolicyJson = const Value.absent(),
     String? skillIdsJson,
     DateTime? createdAt,
   }) => AssistantRow(
     id: id ?? this.id,
     name: name ?? this.name,
+    avatar: avatar.present ? avatar.value : this.avatar,
+    bio: bio ?? this.bio,
+    identity: identity ?? this.identity,
+    persona: persona ?? this.persona,
+    styleOverride: styleOverride.present
+        ? styleOverride.value
+        : this.styleOverride,
     systemPrompt: systemPrompt ?? this.systemPrompt,
     defaultSelectionJson: defaultSelectionJson.present
         ? defaultSelectionJson.value
         : this.defaultSelectionJson,
     mcpServerIdsJson: mcpServerIdsJson ?? this.mcpServerIdsJson,
     memoryScope: memoryScope ?? this.memoryScope,
+    contextPolicyJson: contextPolicyJson.present
+        ? contextPolicyJson.value
+        : this.contextPolicyJson,
     skillIdsJson: skillIdsJson ?? this.skillIdsJson,
     createdAt: createdAt ?? this.createdAt,
   );
@@ -1764,6 +1970,13 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     return AssistantRow(
       id: data.id.present ? data.id.value : this.id,
       name: data.name.present ? data.name.value : this.name,
+      avatar: data.avatar.present ? data.avatar.value : this.avatar,
+      bio: data.bio.present ? data.bio.value : this.bio,
+      identity: data.identity.present ? data.identity.value : this.identity,
+      persona: data.persona.present ? data.persona.value : this.persona,
+      styleOverride: data.styleOverride.present
+          ? data.styleOverride.value
+          : this.styleOverride,
       systemPrompt: data.systemPrompt.present
           ? data.systemPrompt.value
           : this.systemPrompt,
@@ -1776,6 +1989,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       memoryScope: data.memoryScope.present
           ? data.memoryScope.value
           : this.memoryScope,
+      contextPolicyJson: data.contextPolicyJson.present
+          ? data.contextPolicyJson.value
+          : this.contextPolicyJson,
       skillIdsJson: data.skillIdsJson.present
           ? data.skillIdsJson.value
           : this.skillIdsJson,
@@ -1788,10 +2004,16 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     return (StringBuffer('AssistantRow(')
           ..write('id: $id, ')
           ..write('name: $name, ')
+          ..write('avatar: $avatar, ')
+          ..write('bio: $bio, ')
+          ..write('identity: $identity, ')
+          ..write('persona: $persona, ')
+          ..write('styleOverride: $styleOverride, ')
           ..write('systemPrompt: $systemPrompt, ')
           ..write('defaultSelectionJson: $defaultSelectionJson, ')
           ..write('mcpServerIdsJson: $mcpServerIdsJson, ')
           ..write('memoryScope: $memoryScope, ')
+          ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -1802,10 +2024,16 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
   int get hashCode => Object.hash(
     id,
     name,
+    avatar,
+    bio,
+    identity,
+    persona,
+    styleOverride,
     systemPrompt,
     defaultSelectionJson,
     mcpServerIdsJson,
     memoryScope,
+    contextPolicyJson,
     skillIdsJson,
     createdAt,
   );
@@ -1815,10 +2043,16 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       (other is AssistantRow &&
           other.id == this.id &&
           other.name == this.name &&
+          other.avatar == this.avatar &&
+          other.bio == this.bio &&
+          other.identity == this.identity &&
+          other.persona == this.persona &&
+          other.styleOverride == this.styleOverride &&
           other.systemPrompt == this.systemPrompt &&
           other.defaultSelectionJson == this.defaultSelectionJson &&
           other.mcpServerIdsJson == this.mcpServerIdsJson &&
           other.memoryScope == this.memoryScope &&
+          other.contextPolicyJson == this.contextPolicyJson &&
           other.skillIdsJson == this.skillIdsJson &&
           other.createdAt == this.createdAt);
 }
@@ -1826,20 +2060,32 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
 class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   final Value<String> id;
   final Value<String> name;
+  final Value<String?> avatar;
+  final Value<String> bio;
+  final Value<String> identity;
+  final Value<String> persona;
+  final Value<String?> styleOverride;
   final Value<String> systemPrompt;
   final Value<String?> defaultSelectionJson;
   final Value<String> mcpServerIdsJson;
   final Value<String> memoryScope;
+  final Value<String?> contextPolicyJson;
   final Value<String> skillIdsJson;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const AssistantsCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
+    this.avatar = const Value.absent(),
+    this.bio = const Value.absent(),
+    this.identity = const Value.absent(),
+    this.persona = const Value.absent(),
+    this.styleOverride = const Value.absent(),
     this.systemPrompt = const Value.absent(),
     this.defaultSelectionJson = const Value.absent(),
     this.mcpServerIdsJson = const Value.absent(),
     this.memoryScope = const Value.absent(),
+    this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1847,10 +2093,16 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   AssistantsCompanion.insert({
     required String id,
     required String name,
+    this.avatar = const Value.absent(),
+    this.bio = const Value.absent(),
+    this.identity = const Value.absent(),
+    this.persona = const Value.absent(),
+    this.styleOverride = const Value.absent(),
     this.systemPrompt = const Value.absent(),
     this.defaultSelectionJson = const Value.absent(),
     this.mcpServerIdsJson = const Value.absent(),
     this.memoryScope = const Value.absent(),
+    this.contextPolicyJson = const Value.absent(),
     this.skillIdsJson = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
@@ -1860,10 +2112,16 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   static Insertable<AssistantRow> custom({
     Expression<String>? id,
     Expression<String>? name,
+    Expression<String>? avatar,
+    Expression<String>? bio,
+    Expression<String>? identity,
+    Expression<String>? persona,
+    Expression<String>? styleOverride,
     Expression<String>? systemPrompt,
     Expression<String>? defaultSelectionJson,
     Expression<String>? mcpServerIdsJson,
     Expression<String>? memoryScope,
+    Expression<String>? contextPolicyJson,
     Expression<String>? skillIdsJson,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
@@ -1871,11 +2129,17 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
+      if (avatar != null) 'avatar': avatar,
+      if (bio != null) 'bio': bio,
+      if (identity != null) 'identity': identity,
+      if (persona != null) 'persona': persona,
+      if (styleOverride != null) 'style_override': styleOverride,
       if (systemPrompt != null) 'system_prompt': systemPrompt,
       if (defaultSelectionJson != null)
         'default_selection_json': defaultSelectionJson,
       if (mcpServerIdsJson != null) 'mcp_server_ids_json': mcpServerIdsJson,
       if (memoryScope != null) 'memory_scope': memoryScope,
+      if (contextPolicyJson != null) 'context_policy_json': contextPolicyJson,
       if (skillIdsJson != null) 'skill_ids_json': skillIdsJson,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
@@ -1885,10 +2149,16 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   AssistantsCompanion copyWith({
     Value<String>? id,
     Value<String>? name,
+    Value<String?>? avatar,
+    Value<String>? bio,
+    Value<String>? identity,
+    Value<String>? persona,
+    Value<String?>? styleOverride,
     Value<String>? systemPrompt,
     Value<String?>? defaultSelectionJson,
     Value<String>? mcpServerIdsJson,
     Value<String>? memoryScope,
+    Value<String?>? contextPolicyJson,
     Value<String>? skillIdsJson,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
@@ -1896,10 +2166,16 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     return AssistantsCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
+      avatar: avatar ?? this.avatar,
+      bio: bio ?? this.bio,
+      identity: identity ?? this.identity,
+      persona: persona ?? this.persona,
+      styleOverride: styleOverride ?? this.styleOverride,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       defaultSelectionJson: defaultSelectionJson ?? this.defaultSelectionJson,
       mcpServerIdsJson: mcpServerIdsJson ?? this.mcpServerIdsJson,
       memoryScope: memoryScope ?? this.memoryScope,
+      contextPolicyJson: contextPolicyJson ?? this.contextPolicyJson,
       skillIdsJson: skillIdsJson ?? this.skillIdsJson,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
@@ -1915,6 +2191,21 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     if (name.present) {
       map['name'] = Variable<String>(name.value);
     }
+    if (avatar.present) {
+      map['avatar'] = Variable<String>(avatar.value);
+    }
+    if (bio.present) {
+      map['bio'] = Variable<String>(bio.value);
+    }
+    if (identity.present) {
+      map['identity'] = Variable<String>(identity.value);
+    }
+    if (persona.present) {
+      map['persona'] = Variable<String>(persona.value);
+    }
+    if (styleOverride.present) {
+      map['style_override'] = Variable<String>(styleOverride.value);
+    }
     if (systemPrompt.present) {
       map['system_prompt'] = Variable<String>(systemPrompt.value);
     }
@@ -1928,6 +2219,9 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     }
     if (memoryScope.present) {
       map['memory_scope'] = Variable<String>(memoryScope.value);
+    }
+    if (contextPolicyJson.present) {
+      map['context_policy_json'] = Variable<String>(contextPolicyJson.value);
     }
     if (skillIdsJson.present) {
       map['skill_ids_json'] = Variable<String>(skillIdsJson.value);
@@ -1946,10 +2240,16 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     return (StringBuffer('AssistantsCompanion(')
           ..write('id: $id, ')
           ..write('name: $name, ')
+          ..write('avatar: $avatar, ')
+          ..write('bio: $bio, ')
+          ..write('identity: $identity, ')
+          ..write('persona: $persona, ')
+          ..write('styleOverride: $styleOverride, ')
           ..write('systemPrompt: $systemPrompt, ')
           ..write('defaultSelectionJson: $defaultSelectionJson, ')
           ..write('mcpServerIdsJson: $mcpServerIdsJson, ')
           ..write('memoryScope: $memoryScope, ')
+          ..write('contextPolicyJson: $contextPolicyJson, ')
           ..write('skillIdsJson: $skillIdsJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
@@ -3207,6 +3507,30 @@ class $ProjectsTable extends Projects
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _instructionsMeta = const VerificationMeta(
+    'instructions',
+  );
+  @override
+  late final GeneratedColumn<String> instructions = GeneratedColumn<String>(
+    'instructions',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _workspaceIdMeta = const VerificationMeta(
     'workspaceId',
   );
@@ -3233,7 +3557,14 @@ class $ProjectsTable extends Projects
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [id, name, workspaceId, createdAt];
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    description,
+    instructions,
+    workspaceId,
+    createdAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3258,6 +3589,24 @@ class $ProjectsTable extends Projects
       );
     } else if (isInserting) {
       context.missing(_nameMeta);
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('instructions')) {
+      context.handle(
+        _instructionsMeta,
+        instructions.isAcceptableOrUnknown(
+          data['instructions']!,
+          _instructionsMeta,
+        ),
+      );
     }
     if (data.containsKey('workspace_id')) {
       context.handle(
@@ -3295,6 +3644,14 @@ class $ProjectsTable extends Projects
         DriftSqlType.string,
         data['${effectivePrefix}name'],
       )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      )!,
+      instructions: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}instructions'],
+      )!,
       workspaceId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}workspace_id'],
@@ -3315,11 +3672,15 @@ class $ProjectsTable extends Projects
 class ProjectRow extends DataClass implements Insertable<ProjectRow> {
   final String id;
   final String name;
+  final String description;
+  final String instructions;
   final String workspaceId;
   final DateTime createdAt;
   const ProjectRow({
     required this.id,
     required this.name,
+    required this.description,
+    required this.instructions,
     required this.workspaceId,
     required this.createdAt,
   });
@@ -3328,6 +3689,8 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
+    map['description'] = Variable<String>(description);
+    map['instructions'] = Variable<String>(instructions);
     map['workspace_id'] = Variable<String>(workspaceId);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -3337,6 +3700,8 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     return ProjectsCompanion(
       id: Value(id),
       name: Value(name),
+      description: Value(description),
+      instructions: Value(instructions),
       workspaceId: Value(workspaceId),
       createdAt: Value(createdAt),
     );
@@ -3350,6 +3715,8 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     return ProjectRow(
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
+      description: serializer.fromJson<String>(json['description']),
+      instructions: serializer.fromJson<String>(json['instructions']),
       workspaceId: serializer.fromJson<String>(json['workspaceId']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
@@ -3360,6 +3727,8 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
+      'description': serializer.toJson<String>(description),
+      'instructions': serializer.toJson<String>(instructions),
       'workspaceId': serializer.toJson<String>(workspaceId),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
@@ -3368,11 +3737,15 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
   ProjectRow copyWith({
     String? id,
     String? name,
+    String? description,
+    String? instructions,
     String? workspaceId,
     DateTime? createdAt,
   }) => ProjectRow(
     id: id ?? this.id,
     name: name ?? this.name,
+    description: description ?? this.description,
+    instructions: instructions ?? this.instructions,
     workspaceId: workspaceId ?? this.workspaceId,
     createdAt: createdAt ?? this.createdAt,
   );
@@ -3380,6 +3753,12 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     return ProjectRow(
       id: data.id.present ? data.id.value : this.id,
       name: data.name.present ? data.name.value : this.name,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      instructions: data.instructions.present
+          ? data.instructions.value
+          : this.instructions,
       workspaceId: data.workspaceId.present
           ? data.workspaceId.value
           : this.workspaceId,
@@ -3392,6 +3771,8 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
     return (StringBuffer('ProjectRow(')
           ..write('id: $id, ')
           ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('instructions: $instructions, ')
           ..write('workspaceId: $workspaceId, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -3399,13 +3780,16 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
   }
 
   @override
-  int get hashCode => Object.hash(id, name, workspaceId, createdAt);
+  int get hashCode =>
+      Object.hash(id, name, description, instructions, workspaceId, createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is ProjectRow &&
           other.id == this.id &&
           other.name == this.name &&
+          other.description == this.description &&
+          other.instructions == this.instructions &&
           other.workspaceId == this.workspaceId &&
           other.createdAt == this.createdAt);
 }
@@ -3413,12 +3797,16 @@ class ProjectRow extends DataClass implements Insertable<ProjectRow> {
 class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
   final Value<String> id;
   final Value<String> name;
+  final Value<String> description;
+  final Value<String> instructions;
   final Value<String> workspaceId;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const ProjectsCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
+    this.description = const Value.absent(),
+    this.instructions = const Value.absent(),
     this.workspaceId = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -3426,6 +3814,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
   ProjectsCompanion.insert({
     required String id,
     required String name,
+    this.description = const Value.absent(),
+    this.instructions = const Value.absent(),
     required String workspaceId,
     required DateTime createdAt,
     this.rowid = const Value.absent(),
@@ -3436,6 +3826,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
   static Insertable<ProjectRow> custom({
     Expression<String>? id,
     Expression<String>? name,
+    Expression<String>? description,
+    Expression<String>? instructions,
     Expression<String>? workspaceId,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
@@ -3443,6 +3835,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
+      if (description != null) 'description': description,
+      if (instructions != null) 'instructions': instructions,
       if (workspaceId != null) 'workspace_id': workspaceId,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
@@ -3452,6 +3846,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
   ProjectsCompanion copyWith({
     Value<String>? id,
     Value<String>? name,
+    Value<String>? description,
+    Value<String>? instructions,
     Value<String>? workspaceId,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
@@ -3459,6 +3855,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
     return ProjectsCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
+      description: description ?? this.description,
+      instructions: instructions ?? this.instructions,
       workspaceId: workspaceId ?? this.workspaceId,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
@@ -3473,6 +3871,12 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (instructions.present) {
+      map['instructions'] = Variable<String>(instructions.value);
     }
     if (workspaceId.present) {
       map['workspace_id'] = Variable<String>(workspaceId.value);
@@ -3491,6 +3895,8 @@ class ProjectsCompanion extends UpdateCompanion<ProjectRow> {
     return (StringBuffer('ProjectsCompanion(')
           ..write('id: $id, ')
           ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('instructions: $instructions, ')
           ..write('workspaceId: $workspaceId, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
@@ -3622,6 +4028,32 @@ class $ConversationsTable extends Conversations
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _isTemporaryMeta = const VerificationMeta(
+    'isTemporary',
+  );
+  @override
+  late final GeneratedColumn<bool> isTemporary = GeneratedColumn<bool>(
+    'is_temporary',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_temporary" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _sessionContextPolicyJsonMeta =
+      const VerificationMeta('sessionContextPolicyJson');
+  @override
+  late final GeneratedColumn<String> sessionContextPolicyJson =
+      GeneratedColumn<String>(
+        'session_context_policy_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -3656,6 +4088,8 @@ class $ConversationsTable extends Conversations
     selectionJson,
     permissionMode,
     pinned,
+    isTemporary,
+    sessionContextPolicyJson,
     createdAt,
     updatedAt,
   ];
@@ -3741,6 +4175,24 @@ class $ConversationsTable extends Conversations
         pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
       );
     }
+    if (data.containsKey('is_temporary')) {
+      context.handle(
+        _isTemporaryMeta,
+        isTemporary.isAcceptableOrUnknown(
+          data['is_temporary']!,
+          _isTemporaryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('session_context_policy_json')) {
+      context.handle(
+        _sessionContextPolicyJsonMeta,
+        sessionContextPolicyJson.isAcceptableOrUnknown(
+          data['session_context_policy_json']!,
+          _sessionContextPolicyJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -3808,6 +4260,14 @@ class $ConversationsTable extends Conversations
         DriftSqlType.bool,
         data['${effectivePrefix}pinned'],
       )!,
+      isTemporary: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_temporary'],
+      )!,
+      sessionContextPolicyJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_context_policy_json'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -3845,6 +4305,12 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String? selectionJson;
   final PermissionMode permissionMode;
   final bool pinned;
+
+  /// 临时会话标记：默认不读写个性化记忆与跨会话历史，不进入自动整理。
+  final bool isTemporary;
+
+  /// 会话级临时上下文收紧策略（SessionContextPolicy JSON）。
+  final String? sessionContextPolicyJson;
   final DateTime createdAt;
   final DateTime updatedAt;
   const ConversationRow({
@@ -3858,6 +4324,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     this.selectionJson,
     required this.permissionMode,
     required this.pinned,
+    required this.isTemporary,
+    this.sessionContextPolicyJson,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -3890,6 +4358,12 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
       );
     }
     map['pinned'] = Variable<bool>(pinned);
+    map['is_temporary'] = Variable<bool>(isTemporary);
+    if (!nullToAbsent || sessionContextPolicyJson != null) {
+      map['session_context_policy_json'] = Variable<String>(
+        sessionContextPolicyJson,
+      );
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     return map;
@@ -3919,6 +4393,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           : Value(selectionJson),
       permissionMode: Value(permissionMode),
       pinned: Value(pinned),
+      isTemporary: Value(isTemporary),
+      sessionContextPolicyJson: sessionContextPolicyJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sessionContextPolicyJson),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
     );
@@ -3942,6 +4420,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         serializer.fromJson<String>(json['permissionMode']),
       ),
       pinned: serializer.fromJson<bool>(json['pinned']),
+      isTemporary: serializer.fromJson<bool>(json['isTemporary']),
+      sessionContextPolicyJson: serializer.fromJson<String?>(
+        json['sessionContextPolicyJson'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
@@ -3962,6 +4444,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         $ConversationsTable.$converterpermissionMode.toJson(permissionMode),
       ),
       'pinned': serializer.toJson<bool>(pinned),
+      'isTemporary': serializer.toJson<bool>(isTemporary),
+      'sessionContextPolicyJson': serializer.toJson<String?>(
+        sessionContextPolicyJson,
+      ),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
@@ -3978,6 +4464,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     Value<String?> selectionJson = const Value.absent(),
     PermissionMode? permissionMode,
     bool? pinned,
+    bool? isTemporary,
+    Value<String?> sessionContextPolicyJson = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => ConversationRow(
@@ -3997,6 +4485,10 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
         : this.selectionJson,
     permissionMode: permissionMode ?? this.permissionMode,
     pinned: pinned ?? this.pinned,
+    isTemporary: isTemporary ?? this.isTemporary,
+    sessionContextPolicyJson: sessionContextPolicyJson.present
+        ? sessionContextPolicyJson.value
+        : this.sessionContextPolicyJson,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -4024,6 +4516,12 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ? data.permissionMode.value
           : this.permissionMode,
       pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      isTemporary: data.isTemporary.present
+          ? data.isTemporary.value
+          : this.isTemporary,
+      sessionContextPolicyJson: data.sessionContextPolicyJson.present
+          ? data.sessionContextPolicyJson.value
+          : this.sessionContextPolicyJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -4042,6 +4540,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
           ..write('pinned: $pinned, ')
+          ..write('isTemporary: $isTemporary, ')
+          ..write('sessionContextPolicyJson: $sessionContextPolicyJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -4060,6 +4560,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     selectionJson,
     permissionMode,
     pinned,
+    isTemporary,
+    sessionContextPolicyJson,
     createdAt,
     updatedAt,
   );
@@ -4077,6 +4579,8 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
           other.selectionJson == this.selectionJson &&
           other.permissionMode == this.permissionMode &&
           other.pinned == this.pinned &&
+          other.isTemporary == this.isTemporary &&
+          other.sessionContextPolicyJson == this.sessionContextPolicyJson &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
 }
@@ -4092,6 +4596,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String?> selectionJson;
   final Value<PermissionMode> permissionMode;
   final Value<bool> pinned;
+  final Value<bool> isTemporary;
+  final Value<String?> sessionContextPolicyJson;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<int> rowid;
@@ -4106,6 +4612,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
     this.pinned = const Value.absent(),
+    this.isTemporary = const Value.absent(),
+    this.sessionContextPolicyJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4121,6 +4629,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     this.selectionJson = const Value.absent(),
     this.permissionMode = const Value.absent(),
     this.pinned = const Value.absent(),
+    this.isTemporary = const Value.absent(),
+    this.sessionContextPolicyJson = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
     this.rowid = const Value.absent(),
@@ -4139,6 +4649,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Expression<String>? selectionJson,
     Expression<String>? permissionMode,
     Expression<bool>? pinned,
+    Expression<bool>? isTemporary,
+    Expression<String>? sessionContextPolicyJson,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<int>? rowid,
@@ -4154,6 +4666,9 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       if (selectionJson != null) 'selection_json': selectionJson,
       if (permissionMode != null) 'permission_mode': permissionMode,
       if (pinned != null) 'pinned': pinned,
+      if (isTemporary != null) 'is_temporary': isTemporary,
+      if (sessionContextPolicyJson != null)
+        'session_context_policy_json': sessionContextPolicyJson,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
@@ -4171,6 +4686,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     Value<String?>? selectionJson,
     Value<PermissionMode>? permissionMode,
     Value<bool>? pinned,
+    Value<bool>? isTemporary,
+    Value<String?>? sessionContextPolicyJson,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
     Value<int>? rowid,
@@ -4186,6 +4703,9 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
       selectionJson: selectionJson ?? this.selectionJson,
       permissionMode: permissionMode ?? this.permissionMode,
       pinned: pinned ?? this.pinned,
+      isTemporary: isTemporary ?? this.isTemporary,
+      sessionContextPolicyJson:
+          sessionContextPolicyJson ?? this.sessionContextPolicyJson,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
@@ -4229,6 +4749,14 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     if (pinned.present) {
       map['pinned'] = Variable<bool>(pinned.value);
     }
+    if (isTemporary.present) {
+      map['is_temporary'] = Variable<bool>(isTemporary.value);
+    }
+    if (sessionContextPolicyJson.present) {
+      map['session_context_policy_json'] = Variable<String>(
+        sessionContextPolicyJson.value,
+      );
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -4254,6 +4782,8 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
           ..write('selectionJson: $selectionJson, ')
           ..write('permissionMode: $permissionMode, ')
           ..write('pinned: $pinned, ')
+          ..write('isTemporary: $isTemporary, ')
+          ..write('sessionContextPolicyJson: $sessionContextPolicyJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
@@ -12086,6 +12616,53 @@ class $MemoryEntriesTable extends MemoryEntries
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _scopeTypeMeta = const VerificationMeta(
+    'scopeType',
+  );
+  @override
+  late final GeneratedColumn<String> scopeType = GeneratedColumn<String>(
+    'scope_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('global'),
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _categoryMeta = const VerificationMeta(
+    'category',
+  );
+  @override
+  late final GeneratedColumn<String> category = GeneratedColumn<String>(
+    'category',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('fact'),
+  );
+  static const VerificationMeta _sourceTypeMeta = const VerificationMeta(
+    'sourceType',
+  );
+  @override
+  late final GeneratedColumn<String> sourceType = GeneratedColumn<String>(
+    'source_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('userEdited'),
+  );
   static const VerificationMeta _sourceMessageIdMeta = const VerificationMeta(
     'sourceMessageId',
   );
@@ -12103,6 +12680,76 @@ class $MemoryEntriesTable extends MemoryEntries
   @override
   late final GeneratedColumn<String> sourceRunId = GeneratedColumn<String>(
     'source_run_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sourcesJsonMeta = const VerificationMeta(
+    'sourcesJson',
+  );
+  @override
+  late final GeneratedColumn<String> sourcesJson = GeneratedColumn<String>(
+    'sources_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
+  @override
+  late final GeneratedColumn<int> revision = GeneratedColumn<int>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pinned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> expiresAt = GeneratedColumn<DateTime>(
+    'expires_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _confirmedAtMeta = const VerificationMeta(
+    'confirmedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> confirmedAt = GeneratedColumn<DateTime>(
+    'confirmed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _embeddingJsonMeta = const VerificationMeta(
+    'embeddingJson',
+  );
+  @override
+  late final GeneratedColumn<String> embeddingJson = GeneratedColumn<String>(
+    'embedding_json',
     aliasedName,
     true,
     type: DriftSqlType.string,
@@ -12160,8 +12807,18 @@ class $MemoryEntriesTable extends MemoryEntries
   List<GeneratedColumn> get $columns => [
     id,
     assistantId,
+    scopeType,
+    ownerId,
+    category,
+    sourceType,
     sourceMessageId,
     sourceRunId,
+    sourcesJson,
+    revision,
+    pinned,
+    expiresAt,
+    confirmedAt,
+    embeddingJson,
     content,
     enabled,
     createdAt,
@@ -12193,6 +12850,30 @@ class $MemoryEntriesTable extends MemoryEntries
         ),
       );
     }
+    if (data.containsKey('scope_type')) {
+      context.handle(
+        _scopeTypeMeta,
+        scopeType.isAcceptableOrUnknown(data['scope_type']!, _scopeTypeMeta),
+      );
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('category')) {
+      context.handle(
+        _categoryMeta,
+        category.isAcceptableOrUnknown(data['category']!, _categoryMeta),
+      );
+    }
+    if (data.containsKey('source_type')) {
+      context.handle(
+        _sourceTypeMeta,
+        sourceType.isAcceptableOrUnknown(data['source_type']!, _sourceTypeMeta),
+      );
+    }
     if (data.containsKey('source_message_id')) {
       context.handle(
         _sourceMessageIdMeta,
@@ -12208,6 +12889,51 @@ class $MemoryEntriesTable extends MemoryEntries
         sourceRunId.isAcceptableOrUnknown(
           data['source_run_id']!,
           _sourceRunIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sources_json')) {
+      context.handle(
+        _sourcesJsonMeta,
+        sourcesJson.isAcceptableOrUnknown(
+          data['sources_json']!,
+          _sourcesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('revision')) {
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
+    }
+    if (data.containsKey('pinned')) {
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
+    }
+    if (data.containsKey('expires_at')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expires_at']!, _expiresAtMeta),
+      );
+    }
+    if (data.containsKey('confirmed_at')) {
+      context.handle(
+        _confirmedAtMeta,
+        confirmedAt.isAcceptableOrUnknown(
+          data['confirmed_at']!,
+          _confirmedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('embedding_json')) {
+      context.handle(
+        _embeddingJsonMeta,
+        embeddingJson.isAcceptableOrUnknown(
+          data['embedding_json']!,
+          _embeddingJsonMeta,
         ),
       );
     }
@@ -12258,6 +12984,22 @@ class $MemoryEntriesTable extends MemoryEntries
         DriftSqlType.string,
         data['${effectivePrefix}assistant_id'],
       ),
+      scopeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_type'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      category: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}category'],
+      )!,
+      sourceType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_type'],
+      )!,
       sourceMessageId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_message_id'],
@@ -12265,6 +13007,30 @@ class $MemoryEntriesTable extends MemoryEntries
       sourceRunId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}source_run_id'],
+      ),
+      sourcesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sources_json'],
+      )!,
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}revision'],
+      )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pinned'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}expires_at'],
+      ),
+      confirmedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}confirmed_at'],
+      ),
+      embeddingJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}embedding_json'],
       ),
       content: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -12294,8 +13060,18 @@ class $MemoryEntriesTable extends MemoryEntries
 class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
   final String id;
   final String? assistantId;
+  final String scopeType;
+  final String? ownerId;
+  final String category;
+  final String sourceType;
   final String? sourceMessageId;
   final String? sourceRunId;
+  final String sourcesJson;
+  final int revision;
+  final bool pinned;
+  final DateTime? expiresAt;
+  final DateTime? confirmedAt;
+  final String? embeddingJson;
   final String content;
   final bool enabled;
   final DateTime createdAt;
@@ -12303,8 +13079,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
   const MemoryEntryRow({
     required this.id,
     this.assistantId,
+    required this.scopeType,
+    this.ownerId,
+    required this.category,
+    required this.sourceType,
     this.sourceMessageId,
     this.sourceRunId,
+    required this.sourcesJson,
+    required this.revision,
+    required this.pinned,
+    this.expiresAt,
+    this.confirmedAt,
+    this.embeddingJson,
     required this.content,
     required this.enabled,
     required this.createdAt,
@@ -12317,11 +13103,29 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
     if (!nullToAbsent || assistantId != null) {
       map['assistant_id'] = Variable<String>(assistantId);
     }
+    map['scope_type'] = Variable<String>(scopeType);
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    map['category'] = Variable<String>(category);
+    map['source_type'] = Variable<String>(sourceType);
     if (!nullToAbsent || sourceMessageId != null) {
       map['source_message_id'] = Variable<String>(sourceMessageId);
     }
     if (!nullToAbsent || sourceRunId != null) {
       map['source_run_id'] = Variable<String>(sourceRunId);
+    }
+    map['sources_json'] = Variable<String>(sourcesJson);
+    map['revision'] = Variable<int>(revision);
+    map['pinned'] = Variable<bool>(pinned);
+    if (!nullToAbsent || expiresAt != null) {
+      map['expires_at'] = Variable<DateTime>(expiresAt);
+    }
+    if (!nullToAbsent || confirmedAt != null) {
+      map['confirmed_at'] = Variable<DateTime>(confirmedAt);
+    }
+    if (!nullToAbsent || embeddingJson != null) {
+      map['embedding_json'] = Variable<String>(embeddingJson);
     }
     map['content'] = Variable<String>(content);
     map['enabled'] = Variable<bool>(enabled);
@@ -12336,12 +13140,30 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
       assistantId: assistantId == null && nullToAbsent
           ? const Value.absent()
           : Value(assistantId),
+      scopeType: Value(scopeType),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      category: Value(category),
+      sourceType: Value(sourceType),
       sourceMessageId: sourceMessageId == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceMessageId),
       sourceRunId: sourceRunId == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceRunId),
+      sourcesJson: Value(sourcesJson),
+      revision: Value(revision),
+      pinned: Value(pinned),
+      expiresAt: expiresAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expiresAt),
+      confirmedAt: confirmedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(confirmedAt),
+      embeddingJson: embeddingJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(embeddingJson),
       content: Value(content),
       enabled: Value(enabled),
       createdAt: Value(createdAt),
@@ -12357,8 +13179,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
     return MemoryEntryRow(
       id: serializer.fromJson<String>(json['id']),
       assistantId: serializer.fromJson<String?>(json['assistantId']),
+      scopeType: serializer.fromJson<String>(json['scopeType']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      category: serializer.fromJson<String>(json['category']),
+      sourceType: serializer.fromJson<String>(json['sourceType']),
       sourceMessageId: serializer.fromJson<String?>(json['sourceMessageId']),
       sourceRunId: serializer.fromJson<String?>(json['sourceRunId']),
+      sourcesJson: serializer.fromJson<String>(json['sourcesJson']),
+      revision: serializer.fromJson<int>(json['revision']),
+      pinned: serializer.fromJson<bool>(json['pinned']),
+      expiresAt: serializer.fromJson<DateTime?>(json['expiresAt']),
+      confirmedAt: serializer.fromJson<DateTime?>(json['confirmedAt']),
+      embeddingJson: serializer.fromJson<String?>(json['embeddingJson']),
       content: serializer.fromJson<String>(json['content']),
       enabled: serializer.fromJson<bool>(json['enabled']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -12371,8 +13203,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'assistantId': serializer.toJson<String?>(assistantId),
+      'scopeType': serializer.toJson<String>(scopeType),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'category': serializer.toJson<String>(category),
+      'sourceType': serializer.toJson<String>(sourceType),
       'sourceMessageId': serializer.toJson<String?>(sourceMessageId),
       'sourceRunId': serializer.toJson<String?>(sourceRunId),
+      'sourcesJson': serializer.toJson<String>(sourcesJson),
+      'revision': serializer.toJson<int>(revision),
+      'pinned': serializer.toJson<bool>(pinned),
+      'expiresAt': serializer.toJson<DateTime?>(expiresAt),
+      'confirmedAt': serializer.toJson<DateTime?>(confirmedAt),
+      'embeddingJson': serializer.toJson<String?>(embeddingJson),
       'content': serializer.toJson<String>(content),
       'enabled': serializer.toJson<bool>(enabled),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -12383,8 +13225,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
   MemoryEntryRow copyWith({
     String? id,
     Value<String?> assistantId = const Value.absent(),
+    String? scopeType,
+    Value<String?> ownerId = const Value.absent(),
+    String? category,
+    String? sourceType,
     Value<String?> sourceMessageId = const Value.absent(),
     Value<String?> sourceRunId = const Value.absent(),
+    String? sourcesJson,
+    int? revision,
+    bool? pinned,
+    Value<DateTime?> expiresAt = const Value.absent(),
+    Value<DateTime?> confirmedAt = const Value.absent(),
+    Value<String?> embeddingJson = const Value.absent(),
     String? content,
     bool? enabled,
     DateTime? createdAt,
@@ -12392,10 +13244,22 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
   }) => MemoryEntryRow(
     id: id ?? this.id,
     assistantId: assistantId.present ? assistantId.value : this.assistantId,
+    scopeType: scopeType ?? this.scopeType,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    category: category ?? this.category,
+    sourceType: sourceType ?? this.sourceType,
     sourceMessageId: sourceMessageId.present
         ? sourceMessageId.value
         : this.sourceMessageId,
     sourceRunId: sourceRunId.present ? sourceRunId.value : this.sourceRunId,
+    sourcesJson: sourcesJson ?? this.sourcesJson,
+    revision: revision ?? this.revision,
+    pinned: pinned ?? this.pinned,
+    expiresAt: expiresAt.present ? expiresAt.value : this.expiresAt,
+    confirmedAt: confirmedAt.present ? confirmedAt.value : this.confirmedAt,
+    embeddingJson: embeddingJson.present
+        ? embeddingJson.value
+        : this.embeddingJson,
     content: content ?? this.content,
     enabled: enabled ?? this.enabled,
     createdAt: createdAt ?? this.createdAt,
@@ -12407,12 +13271,30 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
       assistantId: data.assistantId.present
           ? data.assistantId.value
           : this.assistantId,
+      scopeType: data.scopeType.present ? data.scopeType.value : this.scopeType,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      category: data.category.present ? data.category.value : this.category,
+      sourceType: data.sourceType.present
+          ? data.sourceType.value
+          : this.sourceType,
       sourceMessageId: data.sourceMessageId.present
           ? data.sourceMessageId.value
           : this.sourceMessageId,
       sourceRunId: data.sourceRunId.present
           ? data.sourceRunId.value
           : this.sourceRunId,
+      sourcesJson: data.sourcesJson.present
+          ? data.sourcesJson.value
+          : this.sourcesJson,
+      revision: data.revision.present ? data.revision.value : this.revision,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+      confirmedAt: data.confirmedAt.present
+          ? data.confirmedAt.value
+          : this.confirmedAt,
+      embeddingJson: data.embeddingJson.present
+          ? data.embeddingJson.value
+          : this.embeddingJson,
       content: data.content.present ? data.content.value : this.content,
       enabled: data.enabled.present ? data.enabled.value : this.enabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -12425,8 +13307,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
     return (StringBuffer('MemoryEntryRow(')
           ..write('id: $id, ')
           ..write('assistantId: $assistantId, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('category: $category, ')
+          ..write('sourceType: $sourceType, ')
           ..write('sourceMessageId: $sourceMessageId, ')
           ..write('sourceRunId: $sourceRunId, ')
+          ..write('sourcesJson: $sourcesJson, ')
+          ..write('revision: $revision, ')
+          ..write('pinned: $pinned, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('confirmedAt: $confirmedAt, ')
+          ..write('embeddingJson: $embeddingJson, ')
           ..write('content: $content, ')
           ..write('enabled: $enabled, ')
           ..write('createdAt: $createdAt, ')
@@ -12439,8 +13331,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
   int get hashCode => Object.hash(
     id,
     assistantId,
+    scopeType,
+    ownerId,
+    category,
+    sourceType,
     sourceMessageId,
     sourceRunId,
+    sourcesJson,
+    revision,
+    pinned,
+    expiresAt,
+    confirmedAt,
+    embeddingJson,
     content,
     enabled,
     createdAt,
@@ -12452,8 +13354,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
       (other is MemoryEntryRow &&
           other.id == this.id &&
           other.assistantId == this.assistantId &&
+          other.scopeType == this.scopeType &&
+          other.ownerId == this.ownerId &&
+          other.category == this.category &&
+          other.sourceType == this.sourceType &&
           other.sourceMessageId == this.sourceMessageId &&
           other.sourceRunId == this.sourceRunId &&
+          other.sourcesJson == this.sourcesJson &&
+          other.revision == this.revision &&
+          other.pinned == this.pinned &&
+          other.expiresAt == this.expiresAt &&
+          other.confirmedAt == this.confirmedAt &&
+          other.embeddingJson == this.embeddingJson &&
           other.content == this.content &&
           other.enabled == this.enabled &&
           other.createdAt == this.createdAt &&
@@ -12463,8 +13375,18 @@ class MemoryEntryRow extends DataClass implements Insertable<MemoryEntryRow> {
 class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
   final Value<String> id;
   final Value<String?> assistantId;
+  final Value<String> scopeType;
+  final Value<String?> ownerId;
+  final Value<String> category;
+  final Value<String> sourceType;
   final Value<String?> sourceMessageId;
   final Value<String?> sourceRunId;
+  final Value<String> sourcesJson;
+  final Value<int> revision;
+  final Value<bool> pinned;
+  final Value<DateTime?> expiresAt;
+  final Value<DateTime?> confirmedAt;
+  final Value<String?> embeddingJson;
   final Value<String> content;
   final Value<bool> enabled;
   final Value<DateTime> createdAt;
@@ -12473,8 +13395,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
   const MemoryEntriesCompanion({
     this.id = const Value.absent(),
     this.assistantId = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.category = const Value.absent(),
+    this.sourceType = const Value.absent(),
     this.sourceMessageId = const Value.absent(),
     this.sourceRunId = const Value.absent(),
+    this.sourcesJson = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.confirmedAt = const Value.absent(),
+    this.embeddingJson = const Value.absent(),
     this.content = const Value.absent(),
     this.enabled = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -12484,8 +13416,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
   MemoryEntriesCompanion.insert({
     required String id,
     this.assistantId = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.category = const Value.absent(),
+    this.sourceType = const Value.absent(),
     this.sourceMessageId = const Value.absent(),
     this.sourceRunId = const Value.absent(),
+    this.sourcesJson = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.confirmedAt = const Value.absent(),
+    this.embeddingJson = const Value.absent(),
     required String content,
     this.enabled = const Value.absent(),
     required DateTime createdAt,
@@ -12498,8 +13440,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
   static Insertable<MemoryEntryRow> custom({
     Expression<String>? id,
     Expression<String>? assistantId,
+    Expression<String>? scopeType,
+    Expression<String>? ownerId,
+    Expression<String>? category,
+    Expression<String>? sourceType,
     Expression<String>? sourceMessageId,
     Expression<String>? sourceRunId,
+    Expression<String>? sourcesJson,
+    Expression<int>? revision,
+    Expression<bool>? pinned,
+    Expression<DateTime>? expiresAt,
+    Expression<DateTime>? confirmedAt,
+    Expression<String>? embeddingJson,
     Expression<String>? content,
     Expression<bool>? enabled,
     Expression<DateTime>? createdAt,
@@ -12509,8 +13461,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (assistantId != null) 'assistant_id': assistantId,
+      if (scopeType != null) 'scope_type': scopeType,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (category != null) 'category': category,
+      if (sourceType != null) 'source_type': sourceType,
       if (sourceMessageId != null) 'source_message_id': sourceMessageId,
       if (sourceRunId != null) 'source_run_id': sourceRunId,
+      if (sourcesJson != null) 'sources_json': sourcesJson,
+      if (revision != null) 'revision': revision,
+      if (pinned != null) 'pinned': pinned,
+      if (expiresAt != null) 'expires_at': expiresAt,
+      if (confirmedAt != null) 'confirmed_at': confirmedAt,
+      if (embeddingJson != null) 'embedding_json': embeddingJson,
       if (content != null) 'content': content,
       if (enabled != null) 'enabled': enabled,
       if (createdAt != null) 'created_at': createdAt,
@@ -12522,8 +13484,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
   MemoryEntriesCompanion copyWith({
     Value<String>? id,
     Value<String?>? assistantId,
+    Value<String>? scopeType,
+    Value<String?>? ownerId,
+    Value<String>? category,
+    Value<String>? sourceType,
     Value<String?>? sourceMessageId,
     Value<String?>? sourceRunId,
+    Value<String>? sourcesJson,
+    Value<int>? revision,
+    Value<bool>? pinned,
+    Value<DateTime?>? expiresAt,
+    Value<DateTime?>? confirmedAt,
+    Value<String?>? embeddingJson,
     Value<String>? content,
     Value<bool>? enabled,
     Value<DateTime>? createdAt,
@@ -12533,8 +13505,18 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
     return MemoryEntriesCompanion(
       id: id ?? this.id,
       assistantId: assistantId ?? this.assistantId,
+      scopeType: scopeType ?? this.scopeType,
+      ownerId: ownerId ?? this.ownerId,
+      category: category ?? this.category,
+      sourceType: sourceType ?? this.sourceType,
       sourceMessageId: sourceMessageId ?? this.sourceMessageId,
       sourceRunId: sourceRunId ?? this.sourceRunId,
+      sourcesJson: sourcesJson ?? this.sourcesJson,
+      revision: revision ?? this.revision,
+      pinned: pinned ?? this.pinned,
+      expiresAt: expiresAt ?? this.expiresAt,
+      confirmedAt: confirmedAt ?? this.confirmedAt,
+      embeddingJson: embeddingJson ?? this.embeddingJson,
       content: content ?? this.content,
       enabled: enabled ?? this.enabled,
       createdAt: createdAt ?? this.createdAt,
@@ -12552,11 +13534,41 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
     if (assistantId.present) {
       map['assistant_id'] = Variable<String>(assistantId.value);
     }
+    if (scopeType.present) {
+      map['scope_type'] = Variable<String>(scopeType.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (category.present) {
+      map['category'] = Variable<String>(category.value);
+    }
+    if (sourceType.present) {
+      map['source_type'] = Variable<String>(sourceType.value);
+    }
     if (sourceMessageId.present) {
       map['source_message_id'] = Variable<String>(sourceMessageId.value);
     }
     if (sourceRunId.present) {
       map['source_run_id'] = Variable<String>(sourceRunId.value);
+    }
+    if (sourcesJson.present) {
+      map['sources_json'] = Variable<String>(sourcesJson.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<int>(revision.value);
+    }
+    if (pinned.present) {
+      map['pinned'] = Variable<bool>(pinned.value);
+    }
+    if (expiresAt.present) {
+      map['expires_at'] = Variable<DateTime>(expiresAt.value);
+    }
+    if (confirmedAt.present) {
+      map['confirmed_at'] = Variable<DateTime>(confirmedAt.value);
+    }
+    if (embeddingJson.present) {
+      map['embedding_json'] = Variable<String>(embeddingJson.value);
     }
     if (content.present) {
       map['content'] = Variable<String>(content.value);
@@ -12581,12 +13593,3648 @@ class MemoryEntriesCompanion extends UpdateCompanion<MemoryEntryRow> {
     return (StringBuffer('MemoryEntriesCompanion(')
           ..write('id: $id, ')
           ..write('assistantId: $assistantId, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('category: $category, ')
+          ..write('sourceType: $sourceType, ')
           ..write('sourceMessageId: $sourceMessageId, ')
           ..write('sourceRunId: $sourceRunId, ')
+          ..write('sourcesJson: $sourcesJson, ')
+          ..write('revision: $revision, ')
+          ..write('pinned: $pinned, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('confirmedAt: $confirmedAt, ')
+          ..write('embeddingJson: $embeddingJson, ')
           ..write('content: $content, ')
           ..write('enabled: $enabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PersonalizationConfigsTable extends PersonalizationConfigs
+    with TableInfo<$PersonalizationConfigsTable, PersonalizationConfigRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PersonalizationConfigsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadJsonMeta = const VerificationMeta(
+    'payloadJson',
+  );
+  @override
+  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
+    'payload_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, payloadJson, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'personalization_configs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PersonalizationConfigRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('payload_json')) {
+      context.handle(
+        _payloadJsonMeta,
+        payloadJson.isAcceptableOrUnknown(
+          data['payload_json']!,
+          _payloadJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PersonalizationConfigRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PersonalizationConfigRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      payloadJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $PersonalizationConfigsTable createAlias(String alias) {
+    return $PersonalizationConfigsTable(attachedDatabase, alias);
+  }
+}
+
+class PersonalizationConfigRow extends DataClass
+    implements Insertable<PersonalizationConfigRow> {
+  final String id;
+  final String payloadJson;
+  final DateTime updatedAt;
+  const PersonalizationConfigRow({
+    required this.id,
+    required this.payloadJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['payload_json'] = Variable<String>(payloadJson);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  PersonalizationConfigsCompanion toCompanion(bool nullToAbsent) {
+    return PersonalizationConfigsCompanion(
+      id: Value(id),
+      payloadJson: Value(payloadJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory PersonalizationConfigRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PersonalizationConfigRow(
+      id: serializer.fromJson<String>(json['id']),
+      payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'payloadJson': serializer.toJson<String>(payloadJson),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  PersonalizationConfigRow copyWith({
+    String? id,
+    String? payloadJson,
+    DateTime? updatedAt,
+  }) => PersonalizationConfigRow(
+    id: id ?? this.id,
+    payloadJson: payloadJson ?? this.payloadJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  PersonalizationConfigRow copyWithCompanion(
+    PersonalizationConfigsCompanion data,
+  ) {
+    return PersonalizationConfigRow(
+      id: data.id.present ? data.id.value : this.id,
+      payloadJson: data.payloadJson.present
+          ? data.payloadJson.value
+          : this.payloadJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonalizationConfigRow(')
+          ..write('id: $id, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, payloadJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PersonalizationConfigRow &&
+          other.id == this.id &&
+          other.payloadJson == this.payloadJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class PersonalizationConfigsCompanion
+    extends UpdateCompanion<PersonalizationConfigRow> {
+  final Value<String> id;
+  final Value<String> payloadJson;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const PersonalizationConfigsCompanion({
+    this.id = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PersonalizationConfigsCompanion.insert({
+    required String id,
+    this.payloadJson = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       updatedAt = Value(updatedAt);
+  static Insertable<PersonalizationConfigRow> custom({
+    Expression<String>? id,
+    Expression<String>? payloadJson,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (payloadJson != null) 'payload_json': payloadJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PersonalizationConfigsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? payloadJson,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return PersonalizationConfigsCompanion(
+      id: id ?? this.id,
+      payloadJson: payloadJson ?? this.payloadJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (payloadJson.present) {
+      map['payload_json'] = Variable<String>(payloadJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonalizationConfigsCompanion(')
+          ..write('id: $id, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MemorySummariesTable extends MemorySummaries
+    with TableInfo<$MemorySummariesTable, MemorySummaryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemorySummariesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeTypeMeta = const VerificationMeta(
+    'scopeType',
+  );
+  @override
+  late final GeneratedColumn<String> scopeType = GeneratedColumn<String>(
+    'scope_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceEntryIdsJsonMeta =
+      const VerificationMeta('sourceEntryIdsJson');
+  @override
+  late final GeneratedColumn<String> sourceEntryIdsJson =
+      GeneratedColumn<String>(
+        'source_entry_ids_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
+  static const VerificationMeta _sourceRevisionsJsonMeta =
+      const VerificationMeta('sourceRevisionsJson');
+  @override
+  late final GeneratedColumn<String> sourceRevisionsJson =
+      GeneratedColumn<String>(
+        'source_revisions_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('{}'),
+      );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _validMeta = const VerificationMeta('valid');
+  @override
+  late final GeneratedColumn<bool> valid = GeneratedColumn<bool>(
+    'valid',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("valid" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _sourceModelMeta = const VerificationMeta(
+    'sourceModel',
+  );
+  @override
+  late final GeneratedColumn<String> sourceModel = GeneratedColumn<String>(
+    'source_model',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scopeType,
+    ownerId,
+    content,
+    sourceEntryIdsJson,
+    sourceRevisionsJson,
+    version,
+    valid,
+    sourceModel,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'memory_summaries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemorySummaryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('scope_type')) {
+      context.handle(
+        _scopeTypeMeta,
+        scopeType.isAcceptableOrUnknown(data['scope_type']!, _scopeTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeTypeMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('source_entry_ids_json')) {
+      context.handle(
+        _sourceEntryIdsJsonMeta,
+        sourceEntryIdsJson.isAcceptableOrUnknown(
+          data['source_entry_ids_json']!,
+          _sourceEntryIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('source_revisions_json')) {
+      context.handle(
+        _sourceRevisionsJsonMeta,
+        sourceRevisionsJson.isAcceptableOrUnknown(
+          data['source_revisions_json']!,
+          _sourceRevisionsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('valid')) {
+      context.handle(
+        _validMeta,
+        valid.isAcceptableOrUnknown(data['valid']!, _validMeta),
+      );
+    }
+    if (data.containsKey('source_model')) {
+      context.handle(
+        _sourceModelMeta,
+        sourceModel.isAcceptableOrUnknown(
+          data['source_model']!,
+          _sourceModelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MemorySummaryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemorySummaryRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      scopeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_type'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      sourceEntryIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_entry_ids_json'],
+      )!,
+      sourceRevisionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_revisions_json'],
+      )!,
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      valid: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}valid'],
+      )!,
+      sourceModel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_model'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MemorySummariesTable createAlias(String alias) {
+    return $MemorySummariesTable(attachedDatabase, alias);
+  }
+}
+
+class MemorySummaryRow extends DataClass
+    implements Insertable<MemorySummaryRow> {
+  final String id;
+  final String scopeType;
+  final String? ownerId;
+  final String content;
+  final String sourceEntryIdsJson;
+  final String sourceRevisionsJson;
+  final int version;
+  final bool valid;
+  final String? sourceModel;
+  final DateTime updatedAt;
+  const MemorySummaryRow({
+    required this.id,
+    required this.scopeType,
+    this.ownerId,
+    required this.content,
+    required this.sourceEntryIdsJson,
+    required this.sourceRevisionsJson,
+    required this.version,
+    required this.valid,
+    this.sourceModel,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['scope_type'] = Variable<String>(scopeType);
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    map['content'] = Variable<String>(content);
+    map['source_entry_ids_json'] = Variable<String>(sourceEntryIdsJson);
+    map['source_revisions_json'] = Variable<String>(sourceRevisionsJson);
+    map['version'] = Variable<int>(version);
+    map['valid'] = Variable<bool>(valid);
+    if (!nullToAbsent || sourceModel != null) {
+      map['source_model'] = Variable<String>(sourceModel);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  MemorySummariesCompanion toCompanion(bool nullToAbsent) {
+    return MemorySummariesCompanion(
+      id: Value(id),
+      scopeType: Value(scopeType),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      content: Value(content),
+      sourceEntryIdsJson: Value(sourceEntryIdsJson),
+      sourceRevisionsJson: Value(sourceRevisionsJson),
+      version: Value(version),
+      valid: Value(valid),
+      sourceModel: sourceModel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceModel),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory MemorySummaryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemorySummaryRow(
+      id: serializer.fromJson<String>(json['id']),
+      scopeType: serializer.fromJson<String>(json['scopeType']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      content: serializer.fromJson<String>(json['content']),
+      sourceEntryIdsJson: serializer.fromJson<String>(
+        json['sourceEntryIdsJson'],
+      ),
+      sourceRevisionsJson: serializer.fromJson<String>(
+        json['sourceRevisionsJson'],
+      ),
+      version: serializer.fromJson<int>(json['version']),
+      valid: serializer.fromJson<bool>(json['valid']),
+      sourceModel: serializer.fromJson<String?>(json['sourceModel']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'scopeType': serializer.toJson<String>(scopeType),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'content': serializer.toJson<String>(content),
+      'sourceEntryIdsJson': serializer.toJson<String>(sourceEntryIdsJson),
+      'sourceRevisionsJson': serializer.toJson<String>(sourceRevisionsJson),
+      'version': serializer.toJson<int>(version),
+      'valid': serializer.toJson<bool>(valid),
+      'sourceModel': serializer.toJson<String?>(sourceModel),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  MemorySummaryRow copyWith({
+    String? id,
+    String? scopeType,
+    Value<String?> ownerId = const Value.absent(),
+    String? content,
+    String? sourceEntryIdsJson,
+    String? sourceRevisionsJson,
+    int? version,
+    bool? valid,
+    Value<String?> sourceModel = const Value.absent(),
+    DateTime? updatedAt,
+  }) => MemorySummaryRow(
+    id: id ?? this.id,
+    scopeType: scopeType ?? this.scopeType,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    content: content ?? this.content,
+    sourceEntryIdsJson: sourceEntryIdsJson ?? this.sourceEntryIdsJson,
+    sourceRevisionsJson: sourceRevisionsJson ?? this.sourceRevisionsJson,
+    version: version ?? this.version,
+    valid: valid ?? this.valid,
+    sourceModel: sourceModel.present ? sourceModel.value : this.sourceModel,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  MemorySummaryRow copyWithCompanion(MemorySummariesCompanion data) {
+    return MemorySummaryRow(
+      id: data.id.present ? data.id.value : this.id,
+      scopeType: data.scopeType.present ? data.scopeType.value : this.scopeType,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      content: data.content.present ? data.content.value : this.content,
+      sourceEntryIdsJson: data.sourceEntryIdsJson.present
+          ? data.sourceEntryIdsJson.value
+          : this.sourceEntryIdsJson,
+      sourceRevisionsJson: data.sourceRevisionsJson.present
+          ? data.sourceRevisionsJson.value
+          : this.sourceRevisionsJson,
+      version: data.version.present ? data.version.value : this.version,
+      valid: data.valid.present ? data.valid.value : this.valid,
+      sourceModel: data.sourceModel.present
+          ? data.sourceModel.value
+          : this.sourceModel,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemorySummaryRow(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('content: $content, ')
+          ..write('sourceEntryIdsJson: $sourceEntryIdsJson, ')
+          ..write('sourceRevisionsJson: $sourceRevisionsJson, ')
+          ..write('version: $version, ')
+          ..write('valid: $valid, ')
+          ..write('sourceModel: $sourceModel, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    scopeType,
+    ownerId,
+    content,
+    sourceEntryIdsJson,
+    sourceRevisionsJson,
+    version,
+    valid,
+    sourceModel,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemorySummaryRow &&
+          other.id == this.id &&
+          other.scopeType == this.scopeType &&
+          other.ownerId == this.ownerId &&
+          other.content == this.content &&
+          other.sourceEntryIdsJson == this.sourceEntryIdsJson &&
+          other.sourceRevisionsJson == this.sourceRevisionsJson &&
+          other.version == this.version &&
+          other.valid == this.valid &&
+          other.sourceModel == this.sourceModel &&
+          other.updatedAt == this.updatedAt);
+}
+
+class MemorySummariesCompanion extends UpdateCompanion<MemorySummaryRow> {
+  final Value<String> id;
+  final Value<String> scopeType;
+  final Value<String?> ownerId;
+  final Value<String> content;
+  final Value<String> sourceEntryIdsJson;
+  final Value<String> sourceRevisionsJson;
+  final Value<int> version;
+  final Value<bool> valid;
+  final Value<String?> sourceModel;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const MemorySummariesCompanion({
+    this.id = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.content = const Value.absent(),
+    this.sourceEntryIdsJson = const Value.absent(),
+    this.sourceRevisionsJson = const Value.absent(),
+    this.version = const Value.absent(),
+    this.valid = const Value.absent(),
+    this.sourceModel = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemorySummariesCompanion.insert({
+    required String id,
+    required String scopeType,
+    this.ownerId = const Value.absent(),
+    required String content,
+    this.sourceEntryIdsJson = const Value.absent(),
+    this.sourceRevisionsJson = const Value.absent(),
+    this.version = const Value.absent(),
+    this.valid = const Value.absent(),
+    this.sourceModel = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       scopeType = Value(scopeType),
+       content = Value(content),
+       updatedAt = Value(updatedAt);
+  static Insertable<MemorySummaryRow> custom({
+    Expression<String>? id,
+    Expression<String>? scopeType,
+    Expression<String>? ownerId,
+    Expression<String>? content,
+    Expression<String>? sourceEntryIdsJson,
+    Expression<String>? sourceRevisionsJson,
+    Expression<int>? version,
+    Expression<bool>? valid,
+    Expression<String>? sourceModel,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scopeType != null) 'scope_type': scopeType,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (content != null) 'content': content,
+      if (sourceEntryIdsJson != null)
+        'source_entry_ids_json': sourceEntryIdsJson,
+      if (sourceRevisionsJson != null)
+        'source_revisions_json': sourceRevisionsJson,
+      if (version != null) 'version': version,
+      if (valid != null) 'valid': valid,
+      if (sourceModel != null) 'source_model': sourceModel,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemorySummariesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? scopeType,
+    Value<String?>? ownerId,
+    Value<String>? content,
+    Value<String>? sourceEntryIdsJson,
+    Value<String>? sourceRevisionsJson,
+    Value<int>? version,
+    Value<bool>? valid,
+    Value<String?>? sourceModel,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return MemorySummariesCompanion(
+      id: id ?? this.id,
+      scopeType: scopeType ?? this.scopeType,
+      ownerId: ownerId ?? this.ownerId,
+      content: content ?? this.content,
+      sourceEntryIdsJson: sourceEntryIdsJson ?? this.sourceEntryIdsJson,
+      sourceRevisionsJson: sourceRevisionsJson ?? this.sourceRevisionsJson,
+      version: version ?? this.version,
+      valid: valid ?? this.valid,
+      sourceModel: sourceModel ?? this.sourceModel,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (scopeType.present) {
+      map['scope_type'] = Variable<String>(scopeType.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (sourceEntryIdsJson.present) {
+      map['source_entry_ids_json'] = Variable<String>(sourceEntryIdsJson.value);
+    }
+    if (sourceRevisionsJson.present) {
+      map['source_revisions_json'] = Variable<String>(
+        sourceRevisionsJson.value,
+      );
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (valid.present) {
+      map['valid'] = Variable<bool>(valid.value);
+    }
+    if (sourceModel.present) {
+      map['source_model'] = Variable<String>(sourceModel.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemorySummariesCompanion(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('content: $content, ')
+          ..write('sourceEntryIdsJson: $sourceEntryIdsJson, ')
+          ..write('sourceRevisionsJson: $sourceRevisionsJson, ')
+          ..write('version: $version, ')
+          ..write('valid: $valid, ')
+          ..write('sourceModel: $sourceModel, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MemorySuppressionsTable extends MemorySuppressions
+    with TableInfo<$MemorySuppressionsTable, MemorySuppressionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemorySuppressionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeTypeMeta = const VerificationMeta(
+    'scopeType',
+  );
+  @override
+  late final GeneratedColumn<String> scopeType = GeneratedColumn<String>(
+    'scope_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _fingerprintMeta = const VerificationMeta(
+    'fingerprint',
+  );
+  @override
+  late final GeneratedColumn<String> fingerprint = GeneratedColumn<String>(
+    'fingerprint',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _topicLabelMeta = const VerificationMeta(
+    'topicLabel',
+  );
+  @override
+  late final GeneratedColumn<String> topicLabel = GeneratedColumn<String>(
+    'topic_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _keywordsJsonMeta = const VerificationMeta(
+    'keywordsJson',
+  );
+  @override
+  late final GeneratedColumn<String> keywordsJson = GeneratedColumn<String>(
+    'keywords_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _sourceMessageIdsJsonMeta =
+      const VerificationMeta('sourceMessageIdsJson');
+  @override
+  late final GeneratedColumn<String> sourceMessageIdsJson =
+      GeneratedColumn<String>(
+        'source_message_ids_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scopeType,
+    ownerId,
+    fingerprint,
+    topicLabel,
+    keywordsJson,
+    sourceMessageIdsJson,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'memory_suppressions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemorySuppressionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('scope_type')) {
+      context.handle(
+        _scopeTypeMeta,
+        scopeType.isAcceptableOrUnknown(data['scope_type']!, _scopeTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeTypeMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('fingerprint')) {
+      context.handle(
+        _fingerprintMeta,
+        fingerprint.isAcceptableOrUnknown(
+          data['fingerprint']!,
+          _fingerprintMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fingerprintMeta);
+    }
+    if (data.containsKey('topic_label')) {
+      context.handle(
+        _topicLabelMeta,
+        topicLabel.isAcceptableOrUnknown(data['topic_label']!, _topicLabelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_topicLabelMeta);
+    }
+    if (data.containsKey('keywords_json')) {
+      context.handle(
+        _keywordsJsonMeta,
+        keywordsJson.isAcceptableOrUnknown(
+          data['keywords_json']!,
+          _keywordsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('source_message_ids_json')) {
+      context.handle(
+        _sourceMessageIdsJsonMeta,
+        sourceMessageIdsJson.isAcceptableOrUnknown(
+          data['source_message_ids_json']!,
+          _sourceMessageIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MemorySuppressionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemorySuppressionRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      scopeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_type'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      fingerprint: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}fingerprint'],
+      )!,
+      topicLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}topic_label'],
+      )!,
+      keywordsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}keywords_json'],
+      )!,
+      sourceMessageIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_message_ids_json'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MemorySuppressionsTable createAlias(String alias) {
+    return $MemorySuppressionsTable(attachedDatabase, alias);
+  }
+}
+
+class MemorySuppressionRow extends DataClass
+    implements Insertable<MemorySuppressionRow> {
+  final String id;
+  final String scopeType;
+  final String? ownerId;
+  final String fingerprint;
+  final String topicLabel;
+  final String keywordsJson;
+  final String sourceMessageIdsJson;
+  final DateTime createdAt;
+  const MemorySuppressionRow({
+    required this.id,
+    required this.scopeType,
+    this.ownerId,
+    required this.fingerprint,
+    required this.topicLabel,
+    required this.keywordsJson,
+    required this.sourceMessageIdsJson,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['scope_type'] = Variable<String>(scopeType);
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    map['fingerprint'] = Variable<String>(fingerprint);
+    map['topic_label'] = Variable<String>(topicLabel);
+    map['keywords_json'] = Variable<String>(keywordsJson);
+    map['source_message_ids_json'] = Variable<String>(sourceMessageIdsJson);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  MemorySuppressionsCompanion toCompanion(bool nullToAbsent) {
+    return MemorySuppressionsCompanion(
+      id: Value(id),
+      scopeType: Value(scopeType),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      fingerprint: Value(fingerprint),
+      topicLabel: Value(topicLabel),
+      keywordsJson: Value(keywordsJson),
+      sourceMessageIdsJson: Value(sourceMessageIdsJson),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory MemorySuppressionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemorySuppressionRow(
+      id: serializer.fromJson<String>(json['id']),
+      scopeType: serializer.fromJson<String>(json['scopeType']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      fingerprint: serializer.fromJson<String>(json['fingerprint']),
+      topicLabel: serializer.fromJson<String>(json['topicLabel']),
+      keywordsJson: serializer.fromJson<String>(json['keywordsJson']),
+      sourceMessageIdsJson: serializer.fromJson<String>(
+        json['sourceMessageIdsJson'],
+      ),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'scopeType': serializer.toJson<String>(scopeType),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'fingerprint': serializer.toJson<String>(fingerprint),
+      'topicLabel': serializer.toJson<String>(topicLabel),
+      'keywordsJson': serializer.toJson<String>(keywordsJson),
+      'sourceMessageIdsJson': serializer.toJson<String>(sourceMessageIdsJson),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  MemorySuppressionRow copyWith({
+    String? id,
+    String? scopeType,
+    Value<String?> ownerId = const Value.absent(),
+    String? fingerprint,
+    String? topicLabel,
+    String? keywordsJson,
+    String? sourceMessageIdsJson,
+    DateTime? createdAt,
+  }) => MemorySuppressionRow(
+    id: id ?? this.id,
+    scopeType: scopeType ?? this.scopeType,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    fingerprint: fingerprint ?? this.fingerprint,
+    topicLabel: topicLabel ?? this.topicLabel,
+    keywordsJson: keywordsJson ?? this.keywordsJson,
+    sourceMessageIdsJson: sourceMessageIdsJson ?? this.sourceMessageIdsJson,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  MemorySuppressionRow copyWithCompanion(MemorySuppressionsCompanion data) {
+    return MemorySuppressionRow(
+      id: data.id.present ? data.id.value : this.id,
+      scopeType: data.scopeType.present ? data.scopeType.value : this.scopeType,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      fingerprint: data.fingerprint.present
+          ? data.fingerprint.value
+          : this.fingerprint,
+      topicLabel: data.topicLabel.present
+          ? data.topicLabel.value
+          : this.topicLabel,
+      keywordsJson: data.keywordsJson.present
+          ? data.keywordsJson.value
+          : this.keywordsJson,
+      sourceMessageIdsJson: data.sourceMessageIdsJson.present
+          ? data.sourceMessageIdsJson.value
+          : this.sourceMessageIdsJson,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemorySuppressionRow(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('fingerprint: $fingerprint, ')
+          ..write('topicLabel: $topicLabel, ')
+          ..write('keywordsJson: $keywordsJson, ')
+          ..write('sourceMessageIdsJson: $sourceMessageIdsJson, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    scopeType,
+    ownerId,
+    fingerprint,
+    topicLabel,
+    keywordsJson,
+    sourceMessageIdsJson,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemorySuppressionRow &&
+          other.id == this.id &&
+          other.scopeType == this.scopeType &&
+          other.ownerId == this.ownerId &&
+          other.fingerprint == this.fingerprint &&
+          other.topicLabel == this.topicLabel &&
+          other.keywordsJson == this.keywordsJson &&
+          other.sourceMessageIdsJson == this.sourceMessageIdsJson &&
+          other.createdAt == this.createdAt);
+}
+
+class MemorySuppressionsCompanion
+    extends UpdateCompanion<MemorySuppressionRow> {
+  final Value<String> id;
+  final Value<String> scopeType;
+  final Value<String?> ownerId;
+  final Value<String> fingerprint;
+  final Value<String> topicLabel;
+  final Value<String> keywordsJson;
+  final Value<String> sourceMessageIdsJson;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const MemorySuppressionsCompanion({
+    this.id = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.fingerprint = const Value.absent(),
+    this.topicLabel = const Value.absent(),
+    this.keywordsJson = const Value.absent(),
+    this.sourceMessageIdsJson = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemorySuppressionsCompanion.insert({
+    required String id,
+    required String scopeType,
+    this.ownerId = const Value.absent(),
+    required String fingerprint,
+    required String topicLabel,
+    this.keywordsJson = const Value.absent(),
+    this.sourceMessageIdsJson = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       scopeType = Value(scopeType),
+       fingerprint = Value(fingerprint),
+       topicLabel = Value(topicLabel),
+       createdAt = Value(createdAt);
+  static Insertable<MemorySuppressionRow> custom({
+    Expression<String>? id,
+    Expression<String>? scopeType,
+    Expression<String>? ownerId,
+    Expression<String>? fingerprint,
+    Expression<String>? topicLabel,
+    Expression<String>? keywordsJson,
+    Expression<String>? sourceMessageIdsJson,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scopeType != null) 'scope_type': scopeType,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (fingerprint != null) 'fingerprint': fingerprint,
+      if (topicLabel != null) 'topic_label': topicLabel,
+      if (keywordsJson != null) 'keywords_json': keywordsJson,
+      if (sourceMessageIdsJson != null)
+        'source_message_ids_json': sourceMessageIdsJson,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemorySuppressionsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? scopeType,
+    Value<String?>? ownerId,
+    Value<String>? fingerprint,
+    Value<String>? topicLabel,
+    Value<String>? keywordsJson,
+    Value<String>? sourceMessageIdsJson,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return MemorySuppressionsCompanion(
+      id: id ?? this.id,
+      scopeType: scopeType ?? this.scopeType,
+      ownerId: ownerId ?? this.ownerId,
+      fingerprint: fingerprint ?? this.fingerprint,
+      topicLabel: topicLabel ?? this.topicLabel,
+      keywordsJson: keywordsJson ?? this.keywordsJson,
+      sourceMessageIdsJson: sourceMessageIdsJson ?? this.sourceMessageIdsJson,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (scopeType.present) {
+      map['scope_type'] = Variable<String>(scopeType.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (fingerprint.present) {
+      map['fingerprint'] = Variable<String>(fingerprint.value);
+    }
+    if (topicLabel.present) {
+      map['topic_label'] = Variable<String>(topicLabel.value);
+    }
+    if (keywordsJson.present) {
+      map['keywords_json'] = Variable<String>(keywordsJson.value);
+    }
+    if (sourceMessageIdsJson.present) {
+      map['source_message_ids_json'] = Variable<String>(
+        sourceMessageIdsJson.value,
+      );
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemorySuppressionsCompanion(')
+          ..write('id: $id, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('fingerprint: $fingerprint, ')
+          ..write('topicLabel: $topicLabel, ')
+          ..write('keywordsJson: $keywordsJson, ')
+          ..write('sourceMessageIdsJson: $sourceMessageIdsJson, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MemoryChangeLogsTable extends MemoryChangeLogs
+    with TableInfo<$MemoryChangeLogsTable, MemoryChangeLogRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemoryChangeLogsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _memoryIdMeta = const VerificationMeta(
+    'memoryId',
+  );
+  @override
+  late final GeneratedColumn<String> memoryId = GeneratedColumn<String>(
+    'memory_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _actionMeta = const VerificationMeta('action');
+  @override
+  late final GeneratedColumn<String> action = GeneratedColumn<String>(
+    'action',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _actorMeta = const VerificationMeta('actor');
+  @override
+  late final GeneratedColumn<String> actor = GeneratedColumn<String>(
+    'actor',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeTypeMeta = const VerificationMeta(
+    'scopeType',
+  );
+  @override
+  late final GeneratedColumn<String> scopeType = GeneratedColumn<String>(
+    'scope_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _previousRevisionMeta = const VerificationMeta(
+    'previousRevision',
+  );
+  @override
+  late final GeneratedColumn<int> previousRevision = GeneratedColumn<int>(
+    'previous_revision',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _newRevisionMeta = const VerificationMeta(
+    'newRevision',
+  );
+  @override
+  late final GeneratedColumn<int> newRevision = GeneratedColumn<int>(
+    'new_revision',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _summaryMeta = const VerificationMeta(
+    'summary',
+  );
+  @override
+  late final GeneratedColumn<String> summary = GeneratedColumn<String>(
+    'summary',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    memoryId,
+    action,
+    actor,
+    scopeType,
+    ownerId,
+    previousRevision,
+    newRevision,
+    summary,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'memory_change_logs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemoryChangeLogRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('memory_id')) {
+      context.handle(
+        _memoryIdMeta,
+        memoryId.isAcceptableOrUnknown(data['memory_id']!, _memoryIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_memoryIdMeta);
+    }
+    if (data.containsKey('action')) {
+      context.handle(
+        _actionMeta,
+        action.isAcceptableOrUnknown(data['action']!, _actionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actionMeta);
+    }
+    if (data.containsKey('actor')) {
+      context.handle(
+        _actorMeta,
+        actor.isAcceptableOrUnknown(data['actor']!, _actorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actorMeta);
+    }
+    if (data.containsKey('scope_type')) {
+      context.handle(
+        _scopeTypeMeta,
+        scopeType.isAcceptableOrUnknown(data['scope_type']!, _scopeTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scopeTypeMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('previous_revision')) {
+      context.handle(
+        _previousRevisionMeta,
+        previousRevision.isAcceptableOrUnknown(
+          data['previous_revision']!,
+          _previousRevisionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('new_revision')) {
+      context.handle(
+        _newRevisionMeta,
+        newRevision.isAcceptableOrUnknown(
+          data['new_revision']!,
+          _newRevisionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('summary')) {
+      context.handle(
+        _summaryMeta,
+        summary.isAcceptableOrUnknown(data['summary']!, _summaryMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_summaryMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MemoryChangeLogRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemoryChangeLogRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      memoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}memory_id'],
+      )!,
+      action: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}action'],
+      )!,
+      actor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}actor'],
+      )!,
+      scopeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_type'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      previousRevision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}previous_revision'],
+      ),
+      newRevision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}new_revision'],
+      ),
+      summary: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}summary'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MemoryChangeLogsTable createAlias(String alias) {
+    return $MemoryChangeLogsTable(attachedDatabase, alias);
+  }
+}
+
+class MemoryChangeLogRow extends DataClass
+    implements Insertable<MemoryChangeLogRow> {
+  final String id;
+  final String memoryId;
+  final String action;
+  final String actor;
+  final String scopeType;
+  final String? ownerId;
+  final int? previousRevision;
+  final int? newRevision;
+  final String summary;
+  final DateTime createdAt;
+  const MemoryChangeLogRow({
+    required this.id,
+    required this.memoryId,
+    required this.action,
+    required this.actor,
+    required this.scopeType,
+    this.ownerId,
+    this.previousRevision,
+    this.newRevision,
+    required this.summary,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['memory_id'] = Variable<String>(memoryId);
+    map['action'] = Variable<String>(action);
+    map['actor'] = Variable<String>(actor);
+    map['scope_type'] = Variable<String>(scopeType);
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    if (!nullToAbsent || previousRevision != null) {
+      map['previous_revision'] = Variable<int>(previousRevision);
+    }
+    if (!nullToAbsent || newRevision != null) {
+      map['new_revision'] = Variable<int>(newRevision);
+    }
+    map['summary'] = Variable<String>(summary);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  MemoryChangeLogsCompanion toCompanion(bool nullToAbsent) {
+    return MemoryChangeLogsCompanion(
+      id: Value(id),
+      memoryId: Value(memoryId),
+      action: Value(action),
+      actor: Value(actor),
+      scopeType: Value(scopeType),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      previousRevision: previousRevision == null && nullToAbsent
+          ? const Value.absent()
+          : Value(previousRevision),
+      newRevision: newRevision == null && nullToAbsent
+          ? const Value.absent()
+          : Value(newRevision),
+      summary: Value(summary),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory MemoryChangeLogRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemoryChangeLogRow(
+      id: serializer.fromJson<String>(json['id']),
+      memoryId: serializer.fromJson<String>(json['memoryId']),
+      action: serializer.fromJson<String>(json['action']),
+      actor: serializer.fromJson<String>(json['actor']),
+      scopeType: serializer.fromJson<String>(json['scopeType']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      previousRevision: serializer.fromJson<int?>(json['previousRevision']),
+      newRevision: serializer.fromJson<int?>(json['newRevision']),
+      summary: serializer.fromJson<String>(json['summary']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'memoryId': serializer.toJson<String>(memoryId),
+      'action': serializer.toJson<String>(action),
+      'actor': serializer.toJson<String>(actor),
+      'scopeType': serializer.toJson<String>(scopeType),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'previousRevision': serializer.toJson<int?>(previousRevision),
+      'newRevision': serializer.toJson<int?>(newRevision),
+      'summary': serializer.toJson<String>(summary),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  MemoryChangeLogRow copyWith({
+    String? id,
+    String? memoryId,
+    String? action,
+    String? actor,
+    String? scopeType,
+    Value<String?> ownerId = const Value.absent(),
+    Value<int?> previousRevision = const Value.absent(),
+    Value<int?> newRevision = const Value.absent(),
+    String? summary,
+    DateTime? createdAt,
+  }) => MemoryChangeLogRow(
+    id: id ?? this.id,
+    memoryId: memoryId ?? this.memoryId,
+    action: action ?? this.action,
+    actor: actor ?? this.actor,
+    scopeType: scopeType ?? this.scopeType,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    previousRevision: previousRevision.present
+        ? previousRevision.value
+        : this.previousRevision,
+    newRevision: newRevision.present ? newRevision.value : this.newRevision,
+    summary: summary ?? this.summary,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  MemoryChangeLogRow copyWithCompanion(MemoryChangeLogsCompanion data) {
+    return MemoryChangeLogRow(
+      id: data.id.present ? data.id.value : this.id,
+      memoryId: data.memoryId.present ? data.memoryId.value : this.memoryId,
+      action: data.action.present ? data.action.value : this.action,
+      actor: data.actor.present ? data.actor.value : this.actor,
+      scopeType: data.scopeType.present ? data.scopeType.value : this.scopeType,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      previousRevision: data.previousRevision.present
+          ? data.previousRevision.value
+          : this.previousRevision,
+      newRevision: data.newRevision.present
+          ? data.newRevision.value
+          : this.newRevision,
+      summary: data.summary.present ? data.summary.value : this.summary,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryChangeLogRow(')
+          ..write('id: $id, ')
+          ..write('memoryId: $memoryId, ')
+          ..write('action: $action, ')
+          ..write('actor: $actor, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('previousRevision: $previousRevision, ')
+          ..write('newRevision: $newRevision, ')
+          ..write('summary: $summary, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    memoryId,
+    action,
+    actor,
+    scopeType,
+    ownerId,
+    previousRevision,
+    newRevision,
+    summary,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemoryChangeLogRow &&
+          other.id == this.id &&
+          other.memoryId == this.memoryId &&
+          other.action == this.action &&
+          other.actor == this.actor &&
+          other.scopeType == this.scopeType &&
+          other.ownerId == this.ownerId &&
+          other.previousRevision == this.previousRevision &&
+          other.newRevision == this.newRevision &&
+          other.summary == this.summary &&
+          other.createdAt == this.createdAt);
+}
+
+class MemoryChangeLogsCompanion extends UpdateCompanion<MemoryChangeLogRow> {
+  final Value<String> id;
+  final Value<String> memoryId;
+  final Value<String> action;
+  final Value<String> actor;
+  final Value<String> scopeType;
+  final Value<String?> ownerId;
+  final Value<int?> previousRevision;
+  final Value<int?> newRevision;
+  final Value<String> summary;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const MemoryChangeLogsCompanion({
+    this.id = const Value.absent(),
+    this.memoryId = const Value.absent(),
+    this.action = const Value.absent(),
+    this.actor = const Value.absent(),
+    this.scopeType = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.previousRevision = const Value.absent(),
+    this.newRevision = const Value.absent(),
+    this.summary = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemoryChangeLogsCompanion.insert({
+    required String id,
+    required String memoryId,
+    required String action,
+    required String actor,
+    required String scopeType,
+    this.ownerId = const Value.absent(),
+    this.previousRevision = const Value.absent(),
+    this.newRevision = const Value.absent(),
+    required String summary,
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       memoryId = Value(memoryId),
+       action = Value(action),
+       actor = Value(actor),
+       scopeType = Value(scopeType),
+       summary = Value(summary),
+       createdAt = Value(createdAt);
+  static Insertable<MemoryChangeLogRow> custom({
+    Expression<String>? id,
+    Expression<String>? memoryId,
+    Expression<String>? action,
+    Expression<String>? actor,
+    Expression<String>? scopeType,
+    Expression<String>? ownerId,
+    Expression<int>? previousRevision,
+    Expression<int>? newRevision,
+    Expression<String>? summary,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (memoryId != null) 'memory_id': memoryId,
+      if (action != null) 'action': action,
+      if (actor != null) 'actor': actor,
+      if (scopeType != null) 'scope_type': scopeType,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (previousRevision != null) 'previous_revision': previousRevision,
+      if (newRevision != null) 'new_revision': newRevision,
+      if (summary != null) 'summary': summary,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemoryChangeLogsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? memoryId,
+    Value<String>? action,
+    Value<String>? actor,
+    Value<String>? scopeType,
+    Value<String?>? ownerId,
+    Value<int?>? previousRevision,
+    Value<int?>? newRevision,
+    Value<String>? summary,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return MemoryChangeLogsCompanion(
+      id: id ?? this.id,
+      memoryId: memoryId ?? this.memoryId,
+      action: action ?? this.action,
+      actor: actor ?? this.actor,
+      scopeType: scopeType ?? this.scopeType,
+      ownerId: ownerId ?? this.ownerId,
+      previousRevision: previousRevision ?? this.previousRevision,
+      newRevision: newRevision ?? this.newRevision,
+      summary: summary ?? this.summary,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (memoryId.present) {
+      map['memory_id'] = Variable<String>(memoryId.value);
+    }
+    if (action.present) {
+      map['action'] = Variable<String>(action.value);
+    }
+    if (actor.present) {
+      map['actor'] = Variable<String>(actor.value);
+    }
+    if (scopeType.present) {
+      map['scope_type'] = Variable<String>(scopeType.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (previousRevision.present) {
+      map['previous_revision'] = Variable<int>(previousRevision.value);
+    }
+    if (newRevision.present) {
+      map['new_revision'] = Variable<int>(newRevision.value);
+    }
+    if (summary.present) {
+      map['summary'] = Variable<String>(summary.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryChangeLogsCompanion(')
+          ..write('id: $id, ')
+          ..write('memoryId: $memoryId, ')
+          ..write('action: $action, ')
+          ..write('actor: $actor, ')
+          ..write('scopeType: $scopeType, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('previousRevision: $previousRevision, ')
+          ..write('newRevision: $newRevision, ')
+          ..write('summary: $summary, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MemoryConsolidationCheckpointsTable
+    extends MemoryConsolidationCheckpoints
+    with
+        TableInfo<
+          $MemoryConsolidationCheckpointsTable,
+          MemoryConsolidationCheckpointRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemoryConsolidationCheckpointsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES conversations (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _lastMessageIdMeta = const VerificationMeta(
+    'lastMessageId',
+  );
+  @override
+  late final GeneratedColumn<String> lastMessageId = GeneratedColumn<String>(
+    'last_message_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastMessageAtMeta = const VerificationMeta(
+    'lastMessageAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastMessageAt =
+      GeneratedColumn<DateTime>(
+        'last_message_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _messageCountMeta = const VerificationMeta(
+    'messageCount',
+  );
+  @override
+  late final GeneratedColumn<int> messageCount = GeneratedColumn<int>(
+    'message_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _versionHashMeta = const VerificationMeta(
+    'versionHash',
+  );
+  @override
+  late final GeneratedColumn<String> versionHash = GeneratedColumn<String>(
+    'version_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    conversationId,
+    lastMessageId,
+    lastMessageAt,
+    messageCount,
+    versionHash,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'memory_consolidation_checkpoints';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemoryConsolidationCheckpointRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('last_message_id')) {
+      context.handle(
+        _lastMessageIdMeta,
+        lastMessageId.isAcceptableOrUnknown(
+          data['last_message_id']!,
+          _lastMessageIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_message_at')) {
+      context.handle(
+        _lastMessageAtMeta,
+        lastMessageAt.isAcceptableOrUnknown(
+          data['last_message_at']!,
+          _lastMessageAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('message_count')) {
+      context.handle(
+        _messageCountMeta,
+        messageCount.isAcceptableOrUnknown(
+          data['message_count']!,
+          _messageCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('version_hash')) {
+      context.handle(
+        _versionHashMeta,
+        versionHash.isAcceptableOrUnknown(
+          data['version_hash']!,
+          _versionHashMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId};
+  @override
+  MemoryConsolidationCheckpointRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemoryConsolidationCheckpointRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      lastMessageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_message_id'],
+      ),
+      lastMessageAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_message_at'],
+      ),
+      messageCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}message_count'],
+      )!,
+      versionHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}version_hash'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MemoryConsolidationCheckpointsTable createAlias(String alias) {
+    return $MemoryConsolidationCheckpointsTable(attachedDatabase, alias);
+  }
+}
+
+class MemoryConsolidationCheckpointRow extends DataClass
+    implements Insertable<MemoryConsolidationCheckpointRow> {
+  final String conversationId;
+  final String? lastMessageId;
+  final DateTime? lastMessageAt;
+  final int messageCount;
+  final String versionHash;
+  final DateTime updatedAt;
+  const MemoryConsolidationCheckpointRow({
+    required this.conversationId,
+    this.lastMessageId,
+    this.lastMessageAt,
+    required this.messageCount,
+    required this.versionHash,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    if (!nullToAbsent || lastMessageId != null) {
+      map['last_message_id'] = Variable<String>(lastMessageId);
+    }
+    if (!nullToAbsent || lastMessageAt != null) {
+      map['last_message_at'] = Variable<DateTime>(lastMessageAt);
+    }
+    map['message_count'] = Variable<int>(messageCount);
+    map['version_hash'] = Variable<String>(versionHash);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  MemoryConsolidationCheckpointsCompanion toCompanion(bool nullToAbsent) {
+    return MemoryConsolidationCheckpointsCompanion(
+      conversationId: Value(conversationId),
+      lastMessageId: lastMessageId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastMessageId),
+      lastMessageAt: lastMessageAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastMessageAt),
+      messageCount: Value(messageCount),
+      versionHash: Value(versionHash),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory MemoryConsolidationCheckpointRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemoryConsolidationCheckpointRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      lastMessageId: serializer.fromJson<String?>(json['lastMessageId']),
+      lastMessageAt: serializer.fromJson<DateTime?>(json['lastMessageAt']),
+      messageCount: serializer.fromJson<int>(json['messageCount']),
+      versionHash: serializer.fromJson<String>(json['versionHash']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'lastMessageId': serializer.toJson<String?>(lastMessageId),
+      'lastMessageAt': serializer.toJson<DateTime?>(lastMessageAt),
+      'messageCount': serializer.toJson<int>(messageCount),
+      'versionHash': serializer.toJson<String>(versionHash),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  MemoryConsolidationCheckpointRow copyWith({
+    String? conversationId,
+    Value<String?> lastMessageId = const Value.absent(),
+    Value<DateTime?> lastMessageAt = const Value.absent(),
+    int? messageCount,
+    String? versionHash,
+    DateTime? updatedAt,
+  }) => MemoryConsolidationCheckpointRow(
+    conversationId: conversationId ?? this.conversationId,
+    lastMessageId: lastMessageId.present
+        ? lastMessageId.value
+        : this.lastMessageId,
+    lastMessageAt: lastMessageAt.present
+        ? lastMessageAt.value
+        : this.lastMessageAt,
+    messageCount: messageCount ?? this.messageCount,
+    versionHash: versionHash ?? this.versionHash,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  MemoryConsolidationCheckpointRow copyWithCompanion(
+    MemoryConsolidationCheckpointsCompanion data,
+  ) {
+    return MemoryConsolidationCheckpointRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      lastMessageId: data.lastMessageId.present
+          ? data.lastMessageId.value
+          : this.lastMessageId,
+      lastMessageAt: data.lastMessageAt.present
+          ? data.lastMessageAt.value
+          : this.lastMessageAt,
+      messageCount: data.messageCount.present
+          ? data.messageCount.value
+          : this.messageCount,
+      versionHash: data.versionHash.present
+          ? data.versionHash.value
+          : this.versionHash,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryConsolidationCheckpointRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('lastMessageId: $lastMessageId, ')
+          ..write('lastMessageAt: $lastMessageAt, ')
+          ..write('messageCount: $messageCount, ')
+          ..write('versionHash: $versionHash, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    conversationId,
+    lastMessageId,
+    lastMessageAt,
+    messageCount,
+    versionHash,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemoryConsolidationCheckpointRow &&
+          other.conversationId == this.conversationId &&
+          other.lastMessageId == this.lastMessageId &&
+          other.lastMessageAt == this.lastMessageAt &&
+          other.messageCount == this.messageCount &&
+          other.versionHash == this.versionHash &&
+          other.updatedAt == this.updatedAt);
+}
+
+class MemoryConsolidationCheckpointsCompanion
+    extends UpdateCompanion<MemoryConsolidationCheckpointRow> {
+  final Value<String> conversationId;
+  final Value<String?> lastMessageId;
+  final Value<DateTime?> lastMessageAt;
+  final Value<int> messageCount;
+  final Value<String> versionHash;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const MemoryConsolidationCheckpointsCompanion({
+    this.conversationId = const Value.absent(),
+    this.lastMessageId = const Value.absent(),
+    this.lastMessageAt = const Value.absent(),
+    this.messageCount = const Value.absent(),
+    this.versionHash = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemoryConsolidationCheckpointsCompanion.insert({
+    required String conversationId,
+    this.lastMessageId = const Value.absent(),
+    this.lastMessageAt = const Value.absent(),
+    this.messageCount = const Value.absent(),
+    this.versionHash = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId),
+       updatedAt = Value(updatedAt);
+  static Insertable<MemoryConsolidationCheckpointRow> custom({
+    Expression<String>? conversationId,
+    Expression<String>? lastMessageId,
+    Expression<DateTime>? lastMessageAt,
+    Expression<int>? messageCount,
+    Expression<String>? versionHash,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (lastMessageId != null) 'last_message_id': lastMessageId,
+      if (lastMessageAt != null) 'last_message_at': lastMessageAt,
+      if (messageCount != null) 'message_count': messageCount,
+      if (versionHash != null) 'version_hash': versionHash,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemoryConsolidationCheckpointsCompanion copyWith({
+    Value<String>? conversationId,
+    Value<String?>? lastMessageId,
+    Value<DateTime?>? lastMessageAt,
+    Value<int>? messageCount,
+    Value<String>? versionHash,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return MemoryConsolidationCheckpointsCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      lastMessageId: lastMessageId ?? this.lastMessageId,
+      lastMessageAt: lastMessageAt ?? this.lastMessageAt,
+      messageCount: messageCount ?? this.messageCount,
+      versionHash: versionHash ?? this.versionHash,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (lastMessageId.present) {
+      map['last_message_id'] = Variable<String>(lastMessageId.value);
+    }
+    if (lastMessageAt.present) {
+      map['last_message_at'] = Variable<DateTime>(lastMessageAt.value);
+    }
+    if (messageCount.present) {
+      map['message_count'] = Variable<int>(messageCount.value);
+    }
+    if (versionHash.present) {
+      map['version_hash'] = Variable<String>(versionHash.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryConsolidationCheckpointsCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('lastMessageId: $lastMessageId, ')
+          ..write('lastMessageAt: $lastMessageAt, ')
+          ..write('messageCount: $messageCount, ')
+          ..write('versionHash: $versionHash, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MemoryConsolidationJobsTable extends MemoryConsolidationJobs
+    with TableInfo<$MemoryConsolidationJobsTable, MemoryConsolidationJobRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MemoryConsolidationJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idempotencyKeyMeta = const VerificationMeta(
+    'idempotencyKey',
+  );
+  @override
+  late final GeneratedColumn<String> idempotencyKey = GeneratedColumn<String>(
+    'idempotency_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _assistantIdMeta = const VerificationMeta(
+    'assistantId',
+  );
+  @override
+  late final GeneratedColumn<String> assistantId = GeneratedColumn<String>(
+    'assistant_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _projectIdMeta = const VerificationMeta(
+    'projectId',
+  );
+  @override
+  late final GeneratedColumn<String> projectId = GeneratedColumn<String>(
+    'project_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _scopeSnapshotJsonMeta = const VerificationMeta(
+    'scopeSnapshotJson',
+  );
+  @override
+  late final GeneratedColumn<String> scopeSnapshotJson =
+      GeneratedColumn<String>(
+        'scope_snapshot_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('{}'),
+      );
+  static const VerificationMeta _messageIdsJsonMeta = const VerificationMeta(
+    'messageIdsJson',
+  );
+  @override
+  late final GeneratedColumn<String> messageIdsJson = GeneratedColumn<String>(
+    'message_ids_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _sourceVersionHashMeta = const VerificationMeta(
+    'sourceVersionHash',
+  );
+  @override
+  late final GeneratedColumn<String> sourceVersionHash =
+      GeneratedColumn<String>(
+        'source_version_hash',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _candidateOpsJsonMeta = const VerificationMeta(
+    'candidateOpsJson',
+  );
+  @override
+  late final GeneratedColumn<String> candidateOpsJson = GeneratedColumn<String>(
+    'candidate_ops_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _modelProfileIdMeta = const VerificationMeta(
+    'modelProfileId',
+  );
+  @override
+  late final GeneratedColumn<String> modelProfileId = GeneratedColumn<String>(
+    'model_profile_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _usageJsonMeta = const VerificationMeta(
+    'usageJson',
+  );
+  @override
+  late final GeneratedColumn<String> usageJson = GeneratedColumn<String>(
+    'usage_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _latencyMsMeta = const VerificationMeta(
+    'latencyMs',
+  );
+  @override
+  late final GeneratedColumn<int> latencyMs = GeneratedColumn<int>(
+    'latency_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _estimatedCostUsdMeta = const VerificationMeta(
+    'estimatedCostUsd',
+  );
+  @override
+  late final GeneratedColumn<double> estimatedCostUsd = GeneratedColumn<double>(
+    'estimated_cost_usd',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _errorMessageMeta = const VerificationMeta(
+    'errorMessage',
+  );
+  @override
+  late final GeneratedColumn<String> errorMessage = GeneratedColumn<String>(
+    'error_message',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startedAtMeta = const VerificationMeta(
+    'startedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> startedAt = GeneratedColumn<DateTime>(
+    'started_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _finishedAtMeta = const VerificationMeta(
+    'finishedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> finishedAt = GeneratedColumn<DateTime>(
+    'finished_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    idempotencyKey,
+    conversationId,
+    assistantId,
+    projectId,
+    scopeSnapshotJson,
+    messageIdsJson,
+    sourceVersionHash,
+    status,
+    candidateOpsJson,
+    modelProfileId,
+    modelId,
+    usageJson,
+    latencyMs,
+    estimatedCostUsd,
+    errorMessage,
+    createdAt,
+    startedAt,
+    finishedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'memory_consolidation_jobs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MemoryConsolidationJobRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('idempotency_key')) {
+      context.handle(
+        _idempotencyKeyMeta,
+        idempotencyKey.isAcceptableOrUnknown(
+          data['idempotency_key']!,
+          _idempotencyKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_idempotencyKeyMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('assistant_id')) {
+      context.handle(
+        _assistantIdMeta,
+        assistantId.isAcceptableOrUnknown(
+          data['assistant_id']!,
+          _assistantIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('project_id')) {
+      context.handle(
+        _projectIdMeta,
+        projectId.isAcceptableOrUnknown(data['project_id']!, _projectIdMeta),
+      );
+    }
+    if (data.containsKey('scope_snapshot_json')) {
+      context.handle(
+        _scopeSnapshotJsonMeta,
+        scopeSnapshotJson.isAcceptableOrUnknown(
+          data['scope_snapshot_json']!,
+          _scopeSnapshotJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('message_ids_json')) {
+      context.handle(
+        _messageIdsJsonMeta,
+        messageIdsJson.isAcceptableOrUnknown(
+          data['message_ids_json']!,
+          _messageIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('source_version_hash')) {
+      context.handle(
+        _sourceVersionHashMeta,
+        sourceVersionHash.isAcceptableOrUnknown(
+          data['source_version_hash']!,
+          _sourceVersionHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceVersionHashMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('candidate_ops_json')) {
+      context.handle(
+        _candidateOpsJsonMeta,
+        candidateOpsJson.isAcceptableOrUnknown(
+          data['candidate_ops_json']!,
+          _candidateOpsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('model_profile_id')) {
+      context.handle(
+        _modelProfileIdMeta,
+        modelProfileId.isAcceptableOrUnknown(
+          data['model_profile_id']!,
+          _modelProfileIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    }
+    if (data.containsKey('usage_json')) {
+      context.handle(
+        _usageJsonMeta,
+        usageJson.isAcceptableOrUnknown(data['usage_json']!, _usageJsonMeta),
+      );
+    }
+    if (data.containsKey('latency_ms')) {
+      context.handle(
+        _latencyMsMeta,
+        latencyMs.isAcceptableOrUnknown(data['latency_ms']!, _latencyMsMeta),
+      );
+    }
+    if (data.containsKey('estimated_cost_usd')) {
+      context.handle(
+        _estimatedCostUsdMeta,
+        estimatedCostUsd.isAcceptableOrUnknown(
+          data['estimated_cost_usd']!,
+          _estimatedCostUsdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('error_message')) {
+      context.handle(
+        _errorMessageMeta,
+        errorMessage.isAcceptableOrUnknown(
+          data['error_message']!,
+          _errorMessageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('started_at')) {
+      context.handle(
+        _startedAtMeta,
+        startedAt.isAcceptableOrUnknown(data['started_at']!, _startedAtMeta),
+      );
+    }
+    if (data.containsKey('finished_at')) {
+      context.handle(
+        _finishedAtMeta,
+        finishedAt.isAcceptableOrUnknown(data['finished_at']!, _finishedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MemoryConsolidationJobRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MemoryConsolidationJobRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      idempotencyKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}idempotency_key'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      assistantId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}assistant_id'],
+      ),
+      projectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}project_id'],
+      ),
+      scopeSnapshotJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scope_snapshot_json'],
+      )!,
+      messageIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_ids_json'],
+      )!,
+      sourceVersionHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_version_hash'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      candidateOpsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}candidate_ops_json'],
+      )!,
+      modelProfileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_profile_id'],
+      ),
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      ),
+      usageJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}usage_json'],
+      ),
+      latencyMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}latency_ms'],
+      ),
+      estimatedCostUsd: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}estimated_cost_usd'],
+      ),
+      errorMessage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error_message'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      startedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}started_at'],
+      ),
+      finishedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}finished_at'],
+      ),
+    );
+  }
+
+  @override
+  $MemoryConsolidationJobsTable createAlias(String alias) {
+    return $MemoryConsolidationJobsTable(attachedDatabase, alias);
+  }
+}
+
+class MemoryConsolidationJobRow extends DataClass
+    implements Insertable<MemoryConsolidationJobRow> {
+  final String id;
+  final String idempotencyKey;
+  final String conversationId;
+  final String? assistantId;
+  final String? projectId;
+  final String scopeSnapshotJson;
+  final String messageIdsJson;
+  final String sourceVersionHash;
+  final String status;
+  final String candidateOpsJson;
+  final String? modelProfileId;
+  final String? modelId;
+  final String? usageJson;
+  final int? latencyMs;
+  final double? estimatedCostUsd;
+  final String? errorMessage;
+  final DateTime createdAt;
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
+  const MemoryConsolidationJobRow({
+    required this.id,
+    required this.idempotencyKey,
+    required this.conversationId,
+    this.assistantId,
+    this.projectId,
+    required this.scopeSnapshotJson,
+    required this.messageIdsJson,
+    required this.sourceVersionHash,
+    required this.status,
+    required this.candidateOpsJson,
+    this.modelProfileId,
+    this.modelId,
+    this.usageJson,
+    this.latencyMs,
+    this.estimatedCostUsd,
+    this.errorMessage,
+    required this.createdAt,
+    this.startedAt,
+    this.finishedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['idempotency_key'] = Variable<String>(idempotencyKey);
+    map['conversation_id'] = Variable<String>(conversationId);
+    if (!nullToAbsent || assistantId != null) {
+      map['assistant_id'] = Variable<String>(assistantId);
+    }
+    if (!nullToAbsent || projectId != null) {
+      map['project_id'] = Variable<String>(projectId);
+    }
+    map['scope_snapshot_json'] = Variable<String>(scopeSnapshotJson);
+    map['message_ids_json'] = Variable<String>(messageIdsJson);
+    map['source_version_hash'] = Variable<String>(sourceVersionHash);
+    map['status'] = Variable<String>(status);
+    map['candidate_ops_json'] = Variable<String>(candidateOpsJson);
+    if (!nullToAbsent || modelProfileId != null) {
+      map['model_profile_id'] = Variable<String>(modelProfileId);
+    }
+    if (!nullToAbsent || modelId != null) {
+      map['model_id'] = Variable<String>(modelId);
+    }
+    if (!nullToAbsent || usageJson != null) {
+      map['usage_json'] = Variable<String>(usageJson);
+    }
+    if (!nullToAbsent || latencyMs != null) {
+      map['latency_ms'] = Variable<int>(latencyMs);
+    }
+    if (!nullToAbsent || estimatedCostUsd != null) {
+      map['estimated_cost_usd'] = Variable<double>(estimatedCostUsd);
+    }
+    if (!nullToAbsent || errorMessage != null) {
+      map['error_message'] = Variable<String>(errorMessage);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    if (!nullToAbsent || startedAt != null) {
+      map['started_at'] = Variable<DateTime>(startedAt);
+    }
+    if (!nullToAbsent || finishedAt != null) {
+      map['finished_at'] = Variable<DateTime>(finishedAt);
+    }
+    return map;
+  }
+
+  MemoryConsolidationJobsCompanion toCompanion(bool nullToAbsent) {
+    return MemoryConsolidationJobsCompanion(
+      id: Value(id),
+      idempotencyKey: Value(idempotencyKey),
+      conversationId: Value(conversationId),
+      assistantId: assistantId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assistantId),
+      projectId: projectId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(projectId),
+      scopeSnapshotJson: Value(scopeSnapshotJson),
+      messageIdsJson: Value(messageIdsJson),
+      sourceVersionHash: Value(sourceVersionHash),
+      status: Value(status),
+      candidateOpsJson: Value(candidateOpsJson),
+      modelProfileId: modelProfileId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(modelProfileId),
+      modelId: modelId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(modelId),
+      usageJson: usageJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(usageJson),
+      latencyMs: latencyMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(latencyMs),
+      estimatedCostUsd: estimatedCostUsd == null && nullToAbsent
+          ? const Value.absent()
+          : Value(estimatedCostUsd),
+      errorMessage: errorMessage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(errorMessage),
+      createdAt: Value(createdAt),
+      startedAt: startedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(startedAt),
+      finishedAt: finishedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(finishedAt),
+    );
+  }
+
+  factory MemoryConsolidationJobRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MemoryConsolidationJobRow(
+      id: serializer.fromJson<String>(json['id']),
+      idempotencyKey: serializer.fromJson<String>(json['idempotencyKey']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      assistantId: serializer.fromJson<String?>(json['assistantId']),
+      projectId: serializer.fromJson<String?>(json['projectId']),
+      scopeSnapshotJson: serializer.fromJson<String>(json['scopeSnapshotJson']),
+      messageIdsJson: serializer.fromJson<String>(json['messageIdsJson']),
+      sourceVersionHash: serializer.fromJson<String>(json['sourceVersionHash']),
+      status: serializer.fromJson<String>(json['status']),
+      candidateOpsJson: serializer.fromJson<String>(json['candidateOpsJson']),
+      modelProfileId: serializer.fromJson<String?>(json['modelProfileId']),
+      modelId: serializer.fromJson<String?>(json['modelId']),
+      usageJson: serializer.fromJson<String?>(json['usageJson']),
+      latencyMs: serializer.fromJson<int?>(json['latencyMs']),
+      estimatedCostUsd: serializer.fromJson<double?>(json['estimatedCostUsd']),
+      errorMessage: serializer.fromJson<String?>(json['errorMessage']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      startedAt: serializer.fromJson<DateTime?>(json['startedAt']),
+      finishedAt: serializer.fromJson<DateTime?>(json['finishedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'idempotencyKey': serializer.toJson<String>(idempotencyKey),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'assistantId': serializer.toJson<String?>(assistantId),
+      'projectId': serializer.toJson<String?>(projectId),
+      'scopeSnapshotJson': serializer.toJson<String>(scopeSnapshotJson),
+      'messageIdsJson': serializer.toJson<String>(messageIdsJson),
+      'sourceVersionHash': serializer.toJson<String>(sourceVersionHash),
+      'status': serializer.toJson<String>(status),
+      'candidateOpsJson': serializer.toJson<String>(candidateOpsJson),
+      'modelProfileId': serializer.toJson<String?>(modelProfileId),
+      'modelId': serializer.toJson<String?>(modelId),
+      'usageJson': serializer.toJson<String?>(usageJson),
+      'latencyMs': serializer.toJson<int?>(latencyMs),
+      'estimatedCostUsd': serializer.toJson<double?>(estimatedCostUsd),
+      'errorMessage': serializer.toJson<String?>(errorMessage),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'startedAt': serializer.toJson<DateTime?>(startedAt),
+      'finishedAt': serializer.toJson<DateTime?>(finishedAt),
+    };
+  }
+
+  MemoryConsolidationJobRow copyWith({
+    String? id,
+    String? idempotencyKey,
+    String? conversationId,
+    Value<String?> assistantId = const Value.absent(),
+    Value<String?> projectId = const Value.absent(),
+    String? scopeSnapshotJson,
+    String? messageIdsJson,
+    String? sourceVersionHash,
+    String? status,
+    String? candidateOpsJson,
+    Value<String?> modelProfileId = const Value.absent(),
+    Value<String?> modelId = const Value.absent(),
+    Value<String?> usageJson = const Value.absent(),
+    Value<int?> latencyMs = const Value.absent(),
+    Value<double?> estimatedCostUsd = const Value.absent(),
+    Value<String?> errorMessage = const Value.absent(),
+    DateTime? createdAt,
+    Value<DateTime?> startedAt = const Value.absent(),
+    Value<DateTime?> finishedAt = const Value.absent(),
+  }) => MemoryConsolidationJobRow(
+    id: id ?? this.id,
+    idempotencyKey: idempotencyKey ?? this.idempotencyKey,
+    conversationId: conversationId ?? this.conversationId,
+    assistantId: assistantId.present ? assistantId.value : this.assistantId,
+    projectId: projectId.present ? projectId.value : this.projectId,
+    scopeSnapshotJson: scopeSnapshotJson ?? this.scopeSnapshotJson,
+    messageIdsJson: messageIdsJson ?? this.messageIdsJson,
+    sourceVersionHash: sourceVersionHash ?? this.sourceVersionHash,
+    status: status ?? this.status,
+    candidateOpsJson: candidateOpsJson ?? this.candidateOpsJson,
+    modelProfileId: modelProfileId.present
+        ? modelProfileId.value
+        : this.modelProfileId,
+    modelId: modelId.present ? modelId.value : this.modelId,
+    usageJson: usageJson.present ? usageJson.value : this.usageJson,
+    latencyMs: latencyMs.present ? latencyMs.value : this.latencyMs,
+    estimatedCostUsd: estimatedCostUsd.present
+        ? estimatedCostUsd.value
+        : this.estimatedCostUsd,
+    errorMessage: errorMessage.present ? errorMessage.value : this.errorMessage,
+    createdAt: createdAt ?? this.createdAt,
+    startedAt: startedAt.present ? startedAt.value : this.startedAt,
+    finishedAt: finishedAt.present ? finishedAt.value : this.finishedAt,
+  );
+  MemoryConsolidationJobRow copyWithCompanion(
+    MemoryConsolidationJobsCompanion data,
+  ) {
+    return MemoryConsolidationJobRow(
+      id: data.id.present ? data.id.value : this.id,
+      idempotencyKey: data.idempotencyKey.present
+          ? data.idempotencyKey.value
+          : this.idempotencyKey,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      assistantId: data.assistantId.present
+          ? data.assistantId.value
+          : this.assistantId,
+      projectId: data.projectId.present ? data.projectId.value : this.projectId,
+      scopeSnapshotJson: data.scopeSnapshotJson.present
+          ? data.scopeSnapshotJson.value
+          : this.scopeSnapshotJson,
+      messageIdsJson: data.messageIdsJson.present
+          ? data.messageIdsJson.value
+          : this.messageIdsJson,
+      sourceVersionHash: data.sourceVersionHash.present
+          ? data.sourceVersionHash.value
+          : this.sourceVersionHash,
+      status: data.status.present ? data.status.value : this.status,
+      candidateOpsJson: data.candidateOpsJson.present
+          ? data.candidateOpsJson.value
+          : this.candidateOpsJson,
+      modelProfileId: data.modelProfileId.present
+          ? data.modelProfileId.value
+          : this.modelProfileId,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      usageJson: data.usageJson.present ? data.usageJson.value : this.usageJson,
+      latencyMs: data.latencyMs.present ? data.latencyMs.value : this.latencyMs,
+      estimatedCostUsd: data.estimatedCostUsd.present
+          ? data.estimatedCostUsd.value
+          : this.estimatedCostUsd,
+      errorMessage: data.errorMessage.present
+          ? data.errorMessage.value
+          : this.errorMessage,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
+      finishedAt: data.finishedAt.present
+          ? data.finishedAt.value
+          : this.finishedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryConsolidationJobRow(')
+          ..write('id: $id, ')
+          ..write('idempotencyKey: $idempotencyKey, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('assistantId: $assistantId, ')
+          ..write('projectId: $projectId, ')
+          ..write('scopeSnapshotJson: $scopeSnapshotJson, ')
+          ..write('messageIdsJson: $messageIdsJson, ')
+          ..write('sourceVersionHash: $sourceVersionHash, ')
+          ..write('status: $status, ')
+          ..write('candidateOpsJson: $candidateOpsJson, ')
+          ..write('modelProfileId: $modelProfileId, ')
+          ..write('modelId: $modelId, ')
+          ..write('usageJson: $usageJson, ')
+          ..write('latencyMs: $latencyMs, ')
+          ..write('estimatedCostUsd: $estimatedCostUsd, ')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('finishedAt: $finishedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    idempotencyKey,
+    conversationId,
+    assistantId,
+    projectId,
+    scopeSnapshotJson,
+    messageIdsJson,
+    sourceVersionHash,
+    status,
+    candidateOpsJson,
+    modelProfileId,
+    modelId,
+    usageJson,
+    latencyMs,
+    estimatedCostUsd,
+    errorMessage,
+    createdAt,
+    startedAt,
+    finishedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MemoryConsolidationJobRow &&
+          other.id == this.id &&
+          other.idempotencyKey == this.idempotencyKey &&
+          other.conversationId == this.conversationId &&
+          other.assistantId == this.assistantId &&
+          other.projectId == this.projectId &&
+          other.scopeSnapshotJson == this.scopeSnapshotJson &&
+          other.messageIdsJson == this.messageIdsJson &&
+          other.sourceVersionHash == this.sourceVersionHash &&
+          other.status == this.status &&
+          other.candidateOpsJson == this.candidateOpsJson &&
+          other.modelProfileId == this.modelProfileId &&
+          other.modelId == this.modelId &&
+          other.usageJson == this.usageJson &&
+          other.latencyMs == this.latencyMs &&
+          other.estimatedCostUsd == this.estimatedCostUsd &&
+          other.errorMessage == this.errorMessage &&
+          other.createdAt == this.createdAt &&
+          other.startedAt == this.startedAt &&
+          other.finishedAt == this.finishedAt);
+}
+
+class MemoryConsolidationJobsCompanion
+    extends UpdateCompanion<MemoryConsolidationJobRow> {
+  final Value<String> id;
+  final Value<String> idempotencyKey;
+  final Value<String> conversationId;
+  final Value<String?> assistantId;
+  final Value<String?> projectId;
+  final Value<String> scopeSnapshotJson;
+  final Value<String> messageIdsJson;
+  final Value<String> sourceVersionHash;
+  final Value<String> status;
+  final Value<String> candidateOpsJson;
+  final Value<String?> modelProfileId;
+  final Value<String?> modelId;
+  final Value<String?> usageJson;
+  final Value<int?> latencyMs;
+  final Value<double?> estimatedCostUsd;
+  final Value<String?> errorMessage;
+  final Value<DateTime> createdAt;
+  final Value<DateTime?> startedAt;
+  final Value<DateTime?> finishedAt;
+  final Value<int> rowid;
+  const MemoryConsolidationJobsCompanion({
+    this.id = const Value.absent(),
+    this.idempotencyKey = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.assistantId = const Value.absent(),
+    this.projectId = const Value.absent(),
+    this.scopeSnapshotJson = const Value.absent(),
+    this.messageIdsJson = const Value.absent(),
+    this.sourceVersionHash = const Value.absent(),
+    this.status = const Value.absent(),
+    this.candidateOpsJson = const Value.absent(),
+    this.modelProfileId = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.usageJson = const Value.absent(),
+    this.latencyMs = const Value.absent(),
+    this.estimatedCostUsd = const Value.absent(),
+    this.errorMessage = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.startedAt = const Value.absent(),
+    this.finishedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MemoryConsolidationJobsCompanion.insert({
+    required String id,
+    required String idempotencyKey,
+    required String conversationId,
+    this.assistantId = const Value.absent(),
+    this.projectId = const Value.absent(),
+    this.scopeSnapshotJson = const Value.absent(),
+    this.messageIdsJson = const Value.absent(),
+    required String sourceVersionHash,
+    required String status,
+    this.candidateOpsJson = const Value.absent(),
+    this.modelProfileId = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.usageJson = const Value.absent(),
+    this.latencyMs = const Value.absent(),
+    this.estimatedCostUsd = const Value.absent(),
+    this.errorMessage = const Value.absent(),
+    required DateTime createdAt,
+    this.startedAt = const Value.absent(),
+    this.finishedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       idempotencyKey = Value(idempotencyKey),
+       conversationId = Value(conversationId),
+       sourceVersionHash = Value(sourceVersionHash),
+       status = Value(status),
+       createdAt = Value(createdAt);
+  static Insertable<MemoryConsolidationJobRow> custom({
+    Expression<String>? id,
+    Expression<String>? idempotencyKey,
+    Expression<String>? conversationId,
+    Expression<String>? assistantId,
+    Expression<String>? projectId,
+    Expression<String>? scopeSnapshotJson,
+    Expression<String>? messageIdsJson,
+    Expression<String>? sourceVersionHash,
+    Expression<String>? status,
+    Expression<String>? candidateOpsJson,
+    Expression<String>? modelProfileId,
+    Expression<String>? modelId,
+    Expression<String>? usageJson,
+    Expression<int>? latencyMs,
+    Expression<double>? estimatedCostUsd,
+    Expression<String>? errorMessage,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? startedAt,
+    Expression<DateTime>? finishedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (assistantId != null) 'assistant_id': assistantId,
+      if (projectId != null) 'project_id': projectId,
+      if (scopeSnapshotJson != null) 'scope_snapshot_json': scopeSnapshotJson,
+      if (messageIdsJson != null) 'message_ids_json': messageIdsJson,
+      if (sourceVersionHash != null) 'source_version_hash': sourceVersionHash,
+      if (status != null) 'status': status,
+      if (candidateOpsJson != null) 'candidate_ops_json': candidateOpsJson,
+      if (modelProfileId != null) 'model_profile_id': modelProfileId,
+      if (modelId != null) 'model_id': modelId,
+      if (usageJson != null) 'usage_json': usageJson,
+      if (latencyMs != null) 'latency_ms': latencyMs,
+      if (estimatedCostUsd != null) 'estimated_cost_usd': estimatedCostUsd,
+      if (errorMessage != null) 'error_message': errorMessage,
+      if (createdAt != null) 'created_at': createdAt,
+      if (startedAt != null) 'started_at': startedAt,
+      if (finishedAt != null) 'finished_at': finishedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MemoryConsolidationJobsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? idempotencyKey,
+    Value<String>? conversationId,
+    Value<String?>? assistantId,
+    Value<String?>? projectId,
+    Value<String>? scopeSnapshotJson,
+    Value<String>? messageIdsJson,
+    Value<String>? sourceVersionHash,
+    Value<String>? status,
+    Value<String>? candidateOpsJson,
+    Value<String?>? modelProfileId,
+    Value<String?>? modelId,
+    Value<String?>? usageJson,
+    Value<int?>? latencyMs,
+    Value<double?>? estimatedCostUsd,
+    Value<String?>? errorMessage,
+    Value<DateTime>? createdAt,
+    Value<DateTime?>? startedAt,
+    Value<DateTime?>? finishedAt,
+    Value<int>? rowid,
+  }) {
+    return MemoryConsolidationJobsCompanion(
+      id: id ?? this.id,
+      idempotencyKey: idempotencyKey ?? this.idempotencyKey,
+      conversationId: conversationId ?? this.conversationId,
+      assistantId: assistantId ?? this.assistantId,
+      projectId: projectId ?? this.projectId,
+      scopeSnapshotJson: scopeSnapshotJson ?? this.scopeSnapshotJson,
+      messageIdsJson: messageIdsJson ?? this.messageIdsJson,
+      sourceVersionHash: sourceVersionHash ?? this.sourceVersionHash,
+      status: status ?? this.status,
+      candidateOpsJson: candidateOpsJson ?? this.candidateOpsJson,
+      modelProfileId: modelProfileId ?? this.modelProfileId,
+      modelId: modelId ?? this.modelId,
+      usageJson: usageJson ?? this.usageJson,
+      latencyMs: latencyMs ?? this.latencyMs,
+      estimatedCostUsd: estimatedCostUsd ?? this.estimatedCostUsd,
+      errorMessage: errorMessage ?? this.errorMessage,
+      createdAt: createdAt ?? this.createdAt,
+      startedAt: startedAt ?? this.startedAt,
+      finishedAt: finishedAt ?? this.finishedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (idempotencyKey.present) {
+      map['idempotency_key'] = Variable<String>(idempotencyKey.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (assistantId.present) {
+      map['assistant_id'] = Variable<String>(assistantId.value);
+    }
+    if (projectId.present) {
+      map['project_id'] = Variable<String>(projectId.value);
+    }
+    if (scopeSnapshotJson.present) {
+      map['scope_snapshot_json'] = Variable<String>(scopeSnapshotJson.value);
+    }
+    if (messageIdsJson.present) {
+      map['message_ids_json'] = Variable<String>(messageIdsJson.value);
+    }
+    if (sourceVersionHash.present) {
+      map['source_version_hash'] = Variable<String>(sourceVersionHash.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (candidateOpsJson.present) {
+      map['candidate_ops_json'] = Variable<String>(candidateOpsJson.value);
+    }
+    if (modelProfileId.present) {
+      map['model_profile_id'] = Variable<String>(modelProfileId.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (usageJson.present) {
+      map['usage_json'] = Variable<String>(usageJson.value);
+    }
+    if (latencyMs.present) {
+      map['latency_ms'] = Variable<int>(latencyMs.value);
+    }
+    if (estimatedCostUsd.present) {
+      map['estimated_cost_usd'] = Variable<double>(estimatedCostUsd.value);
+    }
+    if (errorMessage.present) {
+      map['error_message'] = Variable<String>(errorMessage.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (startedAt.present) {
+      map['started_at'] = Variable<DateTime>(startedAt.value);
+    }
+    if (finishedAt.present) {
+      map['finished_at'] = Variable<DateTime>(finishedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MemoryConsolidationJobsCompanion(')
+          ..write('id: $id, ')
+          ..write('idempotencyKey: $idempotencyKey, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('assistantId: $assistantId, ')
+          ..write('projectId: $projectId, ')
+          ..write('scopeSnapshotJson: $scopeSnapshotJson, ')
+          ..write('messageIdsJson: $messageIdsJson, ')
+          ..write('sourceVersionHash: $sourceVersionHash, ')
+          ..write('status: $status, ')
+          ..write('candidateOpsJson: $candidateOpsJson, ')
+          ..write('modelProfileId: $modelProfileId, ')
+          ..write('modelId: $modelId, ')
+          ..write('usageJson: $usageJson, ')
+          ..write('latencyMs: $latencyMs, ')
+          ..write('estimatedCostUsd: $estimatedCostUsd, ')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('finishedAt: $finishedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -14131,6 +18779,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ModelRequestsTable modelRequests = $ModelRequestsTable(this);
   late final $UsageArchivesTable usageArchives = $UsageArchivesTable(this);
   late final $MemoryEntriesTable memoryEntries = $MemoryEntriesTable(this);
+  late final $PersonalizationConfigsTable personalizationConfigs =
+      $PersonalizationConfigsTable(this);
+  late final $MemorySummariesTable memorySummaries = $MemorySummariesTable(
+    this,
+  );
+  late final $MemorySuppressionsTable memorySuppressions =
+      $MemorySuppressionsTable(this);
+  late final $MemoryChangeLogsTable memoryChangeLogs = $MemoryChangeLogsTable(
+    this,
+  );
+  late final $MemoryConsolidationCheckpointsTable
+  memoryConsolidationCheckpoints = $MemoryConsolidationCheckpointsTable(this);
+  late final $MemoryConsolidationJobsTable memoryConsolidationJobs =
+      $MemoryConsolidationJobsTable(this);
   late final $CommandTasksTable commandTasks = $CommandTasksTable(this);
   late final $SideAskThreadsTable sideAskThreads = $SideAskThreadsTable(this);
   late final $SideAskMessagesTable sideAskMessages = $SideAskMessagesTable(
@@ -14160,6 +18822,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     modelRequests,
     usageArchives,
     memoryEntries,
+    personalizationConfigs,
+    memorySummaries,
+    memorySuppressions,
+    memoryChangeLogs,
+    memoryConsolidationCheckpoints,
+    memoryConsolidationJobs,
     commandTasks,
     sideAskThreads,
     sideAskMessages,
@@ -14242,6 +18910,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('usage_archives', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'conversations',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [
+        TableUpdate(
+          'memory_consolidation_checkpoints',
+          kind: UpdateKind.delete,
+        ),
+      ],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -15158,10 +19838,16 @@ typedef $$ModelsTableProcessedTableManager =
 typedef $$AssistantsTableCreateCompanionBuilder = AssistantsCompanion Function({
   required String id,
   required String name,
+  Value<String?> avatar,
+  Value<String> bio,
+  Value<String> identity,
+  Value<String> persona,
+  Value<String?> styleOverride,
   Value<String> systemPrompt,
   Value<String?> defaultSelectionJson,
   Value<String> mcpServerIdsJson,
   Value<String> memoryScope,
+  Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
   required DateTime createdAt,
   Value<int> rowid,
@@ -15169,10 +19855,16 @@ typedef $$AssistantsTableCreateCompanionBuilder = AssistantsCompanion Function({
 typedef $$AssistantsTableUpdateCompanionBuilder = AssistantsCompanion Function({
   Value<String> id,
   Value<String> name,
+  Value<String?> avatar,
+  Value<String> bio,
+  Value<String> identity,
+  Value<String> persona,
+  Value<String?> styleOverride,
   Value<String> systemPrompt,
   Value<String?> defaultSelectionJson,
   Value<String> mcpServerIdsJson,
   Value<String> memoryScope,
+  Value<String?> contextPolicyJson,
   Value<String> skillIdsJson,
   Value<DateTime> createdAt,
   Value<int> rowid,
@@ -15197,6 +19889,31 @@ class $$AssistantsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get avatar => $composableBuilder(
+    column: $table.avatar,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bio => $composableBuilder(
+    column: $table.bio,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get identity => $composableBuilder(
+    column: $table.identity,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get persona => $composableBuilder(
+    column: $table.persona,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get styleOverride => $composableBuilder(
+    column: $table.styleOverride,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get systemPrompt => $composableBuilder(
     column: $table.systemPrompt,
     builder: (column) => ColumnFilters(column),
@@ -15214,6 +19931,11 @@ class $$AssistantsTableFilterComposer
 
   ColumnFilters<String> get memoryScope => $composableBuilder(
     column: $table.memoryScope,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contextPolicyJson => $composableBuilder(
+    column: $table.contextPolicyJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -15247,6 +19969,31 @@ class $$AssistantsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get avatar => $composableBuilder(
+    column: $table.avatar,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bio => $composableBuilder(
+    column: $table.bio,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get identity => $composableBuilder(
+    column: $table.identity,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get persona => $composableBuilder(
+    column: $table.persona,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get styleOverride => $composableBuilder(
+    column: $table.styleOverride,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get systemPrompt => $composableBuilder(
     column: $table.systemPrompt,
     builder: (column) => ColumnOrderings(column),
@@ -15264,6 +20011,11 @@ class $$AssistantsTableOrderingComposer
 
   ColumnOrderings<String> get memoryScope => $composableBuilder(
     column: $table.memoryScope,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contextPolicyJson => $composableBuilder(
+    column: $table.contextPolicyJson,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -15293,6 +20045,23 @@ class $$AssistantsTableAnnotationComposer
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
 
+  GeneratedColumn<String> get avatar =>
+      $composableBuilder(column: $table.avatar, builder: (column) => column);
+
+  GeneratedColumn<String> get bio =>
+      $composableBuilder(column: $table.bio, builder: (column) => column);
+
+  GeneratedColumn<String> get identity =>
+      $composableBuilder(column: $table.identity, builder: (column) => column);
+
+  GeneratedColumn<String> get persona =>
+      $composableBuilder(column: $table.persona, builder: (column) => column);
+
+  GeneratedColumn<String> get styleOverride => $composableBuilder(
+    column: $table.styleOverride,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get systemPrompt => $composableBuilder(
     column: $table.systemPrompt,
     builder: (column) => column,
@@ -15310,6 +20079,11 @@ class $$AssistantsTableAnnotationComposer
 
   GeneratedColumn<String> get memoryScope => $composableBuilder(
     column: $table.memoryScope,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contextPolicyJson => $composableBuilder(
+    column: $table.contextPolicyJson,
     builder: (column) => column,
   );
 
@@ -15355,20 +20129,32 @@ class $$AssistantsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
+                Value<String?> avatar = const Value.absent(),
+                Value<String> bio = const Value.absent(),
+                Value<String> identity = const Value.absent(),
+                Value<String> persona = const Value.absent(),
+                Value<String?> styleOverride = const Value.absent(),
                 Value<String> systemPrompt = const Value.absent(),
                 Value<String?> defaultSelectionJson = const Value.absent(),
                 Value<String> mcpServerIdsJson = const Value.absent(),
                 Value<String> memoryScope = const Value.absent(),
+                Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion(
                 id: id,
                 name: name,
+                avatar: avatar,
+                bio: bio,
+                identity: identity,
+                persona: persona,
+                styleOverride: styleOverride,
                 systemPrompt: systemPrompt,
                 defaultSelectionJson: defaultSelectionJson,
                 mcpServerIdsJson: mcpServerIdsJson,
                 memoryScope: memoryScope,
+                contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -15377,20 +20163,32 @@ class $$AssistantsTableTableManager
               ({
                 required String id,
                 required String name,
+                Value<String?> avatar = const Value.absent(),
+                Value<String> bio = const Value.absent(),
+                Value<String> identity = const Value.absent(),
+                Value<String> persona = const Value.absent(),
+                Value<String?> styleOverride = const Value.absent(),
                 Value<String> systemPrompt = const Value.absent(),
                 Value<String?> defaultSelectionJson = const Value.absent(),
                 Value<String> mcpServerIdsJson = const Value.absent(),
                 Value<String> memoryScope = const Value.absent(),
+                Value<String?> contextPolicyJson = const Value.absent(),
                 Value<String> skillIdsJson = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion.insert(
                 id: id,
                 name: name,
+                avatar: avatar,
+                bio: bio,
+                identity: identity,
+                persona: persona,
+                styleOverride: styleOverride,
                 systemPrompt: systemPrompt,
                 defaultSelectionJson: defaultSelectionJson,
                 mcpServerIdsJson: mcpServerIdsJson,
                 memoryScope: memoryScope,
+                contextPolicyJson: contextPolicyJson,
                 skillIdsJson: skillIdsJson,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -16614,6 +21412,8 @@ typedef $$WorkspacesTableProcessedTableManager =
 typedef $$ProjectsTableCreateCompanionBuilder = ProjectsCompanion Function({
   required String id,
   required String name,
+  Value<String> description,
+  Value<String> instructions,
   required String workspaceId,
   required DateTime createdAt,
   Value<int> rowid,
@@ -16621,6 +21421,8 @@ typedef $$ProjectsTableCreateCompanionBuilder = ProjectsCompanion Function({
 typedef $$ProjectsTableUpdateCompanionBuilder = ProjectsCompanion Function({
   Value<String> id,
   Value<String> name,
+  Value<String> description,
+  Value<String> instructions,
   Value<String> workspaceId,
   Value<DateTime> createdAt,
   Value<int> rowid,
@@ -16700,6 +21502,16 @@ class $$ProjectsTableFilterComposer
 
   ColumnFilters<String> get name => $composableBuilder(
     column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get instructions => $composableBuilder(
+    column: $table.instructions,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16801,6 +21613,16 @@ class $$ProjectsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get instructions => $composableBuilder(
+    column: $table.instructions,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -16844,6 +21666,16 @@ class $$ProjectsTableAnnotationComposer
 
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get instructions => $composableBuilder(
+    column: $table.instructions,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -16956,12 +21788,16 @@ class $$ProjectsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
+                Value<String> description = const Value.absent(),
+                Value<String> instructions = const Value.absent(),
                 Value<String> workspaceId = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProjectsCompanion(
                 id: id,
                 name: name,
+                description: description,
+                instructions: instructions,
                 workspaceId: workspaceId,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -16970,12 +21806,16 @@ class $$ProjectsTableTableManager
               ({
                 required String id,
                 required String name,
+                Value<String> description = const Value.absent(),
+                Value<String> instructions = const Value.absent(),
                 required String workspaceId,
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => ProjectsCompanion.insert(
                 id: id,
                 name: name,
+                description: description,
+                instructions: instructions,
                 workspaceId: workspaceId,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -17112,6 +21952,8 @@ typedef $$ConversationsTableCreateCompanionBuilder =
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
       Value<bool> pinned,
+      Value<bool> isTemporary,
+      Value<String?> sessionContextPolicyJson,
       required DateTime createdAt,
       required DateTime updatedAt,
       Value<int> rowid,
@@ -17128,6 +21970,8 @@ typedef $$ConversationsTableUpdateCompanionBuilder =
       Value<String?> selectionJson,
       Value<PermissionMode> permissionMode,
       Value<bool> pinned,
+      Value<bool> isTemporary,
+      Value<String?> sessionContextPolicyJson,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
       Value<int> rowid,
@@ -17286,6 +22130,33 @@ final class $$ConversationsTableReferences
     );
   }
 
+  static MultiTypedResultKey<
+    $MemoryConsolidationCheckpointsTable,
+    List<MemoryConsolidationCheckpointRow>
+  >
+  _memoryConsolidationCheckpointsRefsTable(
+    _$AppDatabase db,
+  ) => MultiTypedResultKey.fromTable(
+    db.memoryConsolidationCheckpoints,
+    aliasName:
+        'conversations__id__memory_consolidation_checkpoints__conversation_id',
+  );
+
+  $$MemoryConsolidationCheckpointsTableProcessedTableManager
+  get memoryConsolidationCheckpointsRefs {
+    final manager = $$MemoryConsolidationCheckpointsTableTableManager(
+      $_db,
+      $_db.memoryConsolidationCheckpoints,
+    ).filter((f) => f.conversationId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _memoryConsolidationCheckpointsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$CommandTasksTable, List<CommandTaskRow>>
   _commandTasksRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
     db.commandTasks,
@@ -17370,6 +22241,16 @@ class $$ConversationsTableFilterComposer
 
   ColumnFilters<bool> get pinned => $composableBuilder(
     column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isTemporary => $composableBuilder(
+    column: $table.isTemporary,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sessionContextPolicyJson => $composableBuilder(
+    column: $table.sessionContextPolicyJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -17579,6 +22460,35 @@ class $$ConversationsTableFilterComposer
     return f(composer);
   }
 
+  Expression<bool> memoryConsolidationCheckpointsRefs(
+    Expression<bool> Function(
+      $$MemoryConsolidationCheckpointsTableFilterComposer f,
+    )
+    f,
+  ) {
+    final $$MemoryConsolidationCheckpointsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.memoryConsolidationCheckpoints,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MemoryConsolidationCheckpointsTableFilterComposer(
+                $db: $db,
+                $table: $db.memoryConsolidationCheckpoints,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
   Expression<bool> commandTasksRefs(
     Expression<bool> Function($$CommandTasksTableFilterComposer f) f,
   ) {
@@ -17676,6 +22586,16 @@ class $$ConversationsTableOrderingComposer
 
   ColumnOrderings<bool> get pinned => $composableBuilder(
     column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isTemporary => $composableBuilder(
+    column: $table.isTemporary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sessionContextPolicyJson => $composableBuilder(
+    column: $table.sessionContextPolicyJson,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -17779,6 +22699,16 @@ class $$ConversationsTableAnnotationComposer
 
   GeneratedColumn<bool> get pinned =>
       $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<bool> get isTemporary => $composableBuilder(
+    column: $table.isTemporary,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sessionContextPolicyJson => $composableBuilder(
+    column: $table.sessionContextPolicyJson,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -17982,6 +22912,35 @@ class $$ConversationsTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> memoryConsolidationCheckpointsRefs<T extends Object>(
+    Expression<T> Function(
+      $$MemoryConsolidationCheckpointsTableAnnotationComposer a,
+    )
+    f,
+  ) {
+    final $$MemoryConsolidationCheckpointsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.memoryConsolidationCheckpoints,
+          getReferencedColumn: (t) => t.conversationId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MemoryConsolidationCheckpointsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.memoryConsolidationCheckpoints,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
   Expression<T> commandTasksRefs<T extends Object>(
     Expression<T> Function($$CommandTasksTableAnnotationComposer a) f,
   ) {
@@ -18055,6 +23014,7 @@ class $$ConversationsTableTableManager
             bool contextSummariesRefs,
             bool modelRequestsRefs,
             bool usageArchivesRefs,
+            bool memoryConsolidationCheckpointsRefs,
             bool commandTasksRefs,
             bool sideAskThreadsRefs,
           })
@@ -18082,6 +23042,8 @@ class $$ConversationsTableTableManager
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
+                Value<bool> isTemporary = const Value.absent(),
+                Value<String?> sessionContextPolicyJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -18096,6 +23058,8 @@ class $$ConversationsTableTableManager
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
                 pinned: pinned,
+                isTemporary: isTemporary,
+                sessionContextPolicyJson: sessionContextPolicyJson,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 rowid: rowid,
@@ -18112,6 +23076,8 @@ class $$ConversationsTableTableManager
                 Value<String?> selectionJson = const Value.absent(),
                 Value<PermissionMode> permissionMode = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
+                Value<bool> isTemporary = const Value.absent(),
+                Value<String?> sessionContextPolicyJson = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
                 Value<int> rowid = const Value.absent(),
@@ -18126,6 +23092,8 @@ class $$ConversationsTableTableManager
                 selectionJson: selectionJson,
                 permissionMode: permissionMode,
                 pinned: pinned,
+                isTemporary: isTemporary,
+                sessionContextPolicyJson: sessionContextPolicyJson,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 rowid: rowid,
@@ -18148,6 +23116,7 @@ class $$ConversationsTableTableManager
                 contextSummariesRefs = false,
                 modelRequestsRefs = false,
                 usageArchivesRefs = false,
+                memoryConsolidationCheckpointsRefs = false,
                 commandTasksRefs = false,
                 sideAskThreadsRefs = false,
               }) {
@@ -18160,6 +23129,8 @@ class $$ConversationsTableTableManager
                     if (contextSummariesRefs) db.contextSummaries,
                     if (modelRequestsRefs) db.modelRequests,
                     if (usageArchivesRefs) db.usageArchives,
+                    if (memoryConsolidationCheckpointsRefs)
+                      db.memoryConsolidationCheckpoints,
                     if (commandTasksRefs) db.commandTasks,
                     if (sideAskThreadsRefs) db.sideAskThreads,
                   ],
@@ -18332,6 +23303,27 @@ class $$ConversationsTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (memoryConsolidationCheckpointsRefs)
+                        await $_getPrefetchedData<
+                          ConversationRow,
+                          $ConversationsTable,
+                          MemoryConsolidationCheckpointRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ConversationsTableReferences
+                              ._memoryConsolidationCheckpointsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ConversationsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).memoryConsolidationCheckpointsRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.conversationId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                       if (commandTasksRefs)
                         await $_getPrefetchedData<
                           ConversationRow,
@@ -18403,6 +23395,7 @@ typedef $$ConversationsTableProcessedTableManager =
         bool contextSummariesRefs,
         bool modelRequestsRefs,
         bool usageArchivesRefs,
+        bool memoryConsolidationCheckpointsRefs,
         bool commandTasksRefs,
         bool sideAskThreadsRefs,
       })
@@ -23224,8 +28217,18 @@ typedef $$MemoryEntriesTableCreateCompanionBuilder =
     MemoryEntriesCompanion Function({
       required String id,
       Value<String?> assistantId,
+      Value<String> scopeType,
+      Value<String?> ownerId,
+      Value<String> category,
+      Value<String> sourceType,
       Value<String?> sourceMessageId,
       Value<String?> sourceRunId,
+      Value<String> sourcesJson,
+      Value<int> revision,
+      Value<bool> pinned,
+      Value<DateTime?> expiresAt,
+      Value<DateTime?> confirmedAt,
+      Value<String?> embeddingJson,
       required String content,
       Value<bool> enabled,
       required DateTime createdAt,
@@ -23236,8 +28239,18 @@ typedef $$MemoryEntriesTableUpdateCompanionBuilder =
     MemoryEntriesCompanion Function({
       Value<String> id,
       Value<String?> assistantId,
+      Value<String> scopeType,
+      Value<String?> ownerId,
+      Value<String> category,
+      Value<String> sourceType,
       Value<String?> sourceMessageId,
       Value<String?> sourceRunId,
+      Value<String> sourcesJson,
+      Value<int> revision,
+      Value<bool> pinned,
+      Value<DateTime?> expiresAt,
+      Value<DateTime?> confirmedAt,
+      Value<String?> embeddingJson,
       Value<String> content,
       Value<bool> enabled,
       Value<DateTime> createdAt,
@@ -23264,6 +28277,26 @@ class $$MemoryEntriesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get sourceMessageId => $composableBuilder(
     column: $table.sourceMessageId,
     builder: (column) => ColumnFilters(column),
@@ -23271,6 +28304,36 @@ class $$MemoryEntriesTableFilterComposer
 
   ColumnFilters<String> get sourceRunId => $composableBuilder(
     column: $table.sourceRunId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourcesJson => $composableBuilder(
+    column: $table.sourcesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get confirmedAt => $composableBuilder(
+    column: $table.confirmedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get embeddingJson => $composableBuilder(
+    column: $table.embeddingJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -23314,6 +28377,26 @@ class $$MemoryEntriesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get category => $composableBuilder(
+    column: $table.category,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sourceMessageId => $composableBuilder(
     column: $table.sourceMessageId,
     builder: (column) => ColumnOrderings(column),
@@ -23321,6 +28404,36 @@ class $$MemoryEntriesTableOrderingComposer
 
   ColumnOrderings<String> get sourceRunId => $composableBuilder(
     column: $table.sourceRunId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourcesJson => $composableBuilder(
+    column: $table.sourcesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get confirmedAt => $composableBuilder(
+    column: $table.confirmedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get embeddingJson => $composableBuilder(
+    column: $table.embeddingJson,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -23362,6 +28475,20 @@ class $$MemoryEntriesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get scopeType =>
+      $composableBuilder(column: $table.scopeType, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get category =>
+      $composableBuilder(column: $table.category, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceType => $composableBuilder(
+    column: $table.sourceType,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get sourceMessageId => $composableBuilder(
     column: $table.sourceMessageId,
     builder: (column) => column,
@@ -23369,6 +28496,30 @@ class $$MemoryEntriesTableAnnotationComposer
 
   GeneratedColumn<String> get sourceRunId => $composableBuilder(
     column: $table.sourceRunId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourcesJson => $composableBuilder(
+    column: $table.sourcesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get confirmedAt => $composableBuilder(
+    column: $table.confirmedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get embeddingJson => $composableBuilder(
+    column: $table.embeddingJson,
     builder: (column) => column,
   );
 
@@ -23418,8 +28569,18 @@ class $$MemoryEntriesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String?> assistantId = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String> category = const Value.absent(),
+                Value<String> sourceType = const Value.absent(),
                 Value<String?> sourceMessageId = const Value.absent(),
                 Value<String?> sourceRunId = const Value.absent(),
+                Value<String> sourcesJson = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<DateTime?> expiresAt = const Value.absent(),
+                Value<DateTime?> confirmedAt = const Value.absent(),
+                Value<String?> embeddingJson = const Value.absent(),
                 Value<String> content = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -23428,8 +28589,18 @@ class $$MemoryEntriesTableTableManager
               }) => MemoryEntriesCompanion(
                 id: id,
                 assistantId: assistantId,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                category: category,
+                sourceType: sourceType,
                 sourceMessageId: sourceMessageId,
                 sourceRunId: sourceRunId,
+                sourcesJson: sourcesJson,
+                revision: revision,
+                pinned: pinned,
+                expiresAt: expiresAt,
+                confirmedAt: confirmedAt,
+                embeddingJson: embeddingJson,
                 content: content,
                 enabled: enabled,
                 createdAt: createdAt,
@@ -23440,8 +28611,18 @@ class $$MemoryEntriesTableTableManager
               ({
                 required String id,
                 Value<String?> assistantId = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String> category = const Value.absent(),
+                Value<String> sourceType = const Value.absent(),
                 Value<String?> sourceMessageId = const Value.absent(),
                 Value<String?> sourceRunId = const Value.absent(),
+                Value<String> sourcesJson = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<DateTime?> expiresAt = const Value.absent(),
+                Value<DateTime?> confirmedAt = const Value.absent(),
+                Value<String?> embeddingJson = const Value.absent(),
                 required String content,
                 Value<bool> enabled = const Value.absent(),
                 required DateTime createdAt,
@@ -23450,8 +28631,18 @@ class $$MemoryEntriesTableTableManager
               }) => MemoryEntriesCompanion.insert(
                 id: id,
                 assistantId: assistantId,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                category: category,
+                sourceType: sourceType,
                 sourceMessageId: sourceMessageId,
                 sourceRunId: sourceRunId,
+                sourcesJson: sourcesJson,
+                revision: revision,
+                pinned: pinned,
+                expiresAt: expiresAt,
+                confirmedAt: confirmedAt,
+                embeddingJson: embeddingJson,
                 content: content,
                 enabled: enabled,
                 createdAt: createdAt,
@@ -23490,6 +28681,2020 @@ typedef $$MemoryEntriesTableProcessedTableManager =
         BaseReferences<_$AppDatabase, $MemoryEntriesTable, MemoryEntryRow>,
       ),
       MemoryEntryRow,
+      PrefetchHooks Function()
+    >;
+typedef $$PersonalizationConfigsTableCreateCompanionBuilder =
+    PersonalizationConfigsCompanion Function({
+      required String id,
+      Value<String> payloadJson,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$PersonalizationConfigsTableUpdateCompanionBuilder =
+    PersonalizationConfigsCompanion Function({
+      Value<String> id,
+      Value<String> payloadJson,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$PersonalizationConfigsTableFilterComposer
+    extends Composer<_$AppDatabase, $PersonalizationConfigsTable> {
+  $$PersonalizationConfigsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PersonalizationConfigsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PersonalizationConfigsTable> {
+  $$PersonalizationConfigsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PersonalizationConfigsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PersonalizationConfigsTable> {
+  $$PersonalizationConfigsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get payloadJson => $composableBuilder(
+    column: $table.payloadJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$PersonalizationConfigsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PersonalizationConfigsTable,
+          PersonalizationConfigRow,
+          $$PersonalizationConfigsTableFilterComposer,
+          $$PersonalizationConfigsTableOrderingComposer,
+          $$PersonalizationConfigsTableAnnotationComposer,
+          $$PersonalizationConfigsTableCreateCompanionBuilder,
+          $$PersonalizationConfigsTableUpdateCompanionBuilder,
+          (
+            PersonalizationConfigRow,
+            BaseReferences<
+              _$AppDatabase,
+              $PersonalizationConfigsTable,
+              PersonalizationConfigRow
+            >,
+          ),
+          PersonalizationConfigRow,
+          PrefetchHooks Function()
+        > {
+  $$PersonalizationConfigsTableTableManager(
+    _$AppDatabase db,
+    $PersonalizationConfigsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PersonalizationConfigsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$PersonalizationConfigsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PersonalizationConfigsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> payloadJson = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PersonalizationConfigsCompanion(
+                id: id,
+                payloadJson: payloadJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String> payloadJson = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => PersonalizationConfigsCompanion.insert(
+                id: id,
+                payloadJson: payloadJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $PersonalizationConfigsTable,
+                    PersonalizationConfigRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $PersonalizationConfigsTable,
+                    PersonalizationConfigRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PersonalizationConfigsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PersonalizationConfigsTable,
+      PersonalizationConfigRow,
+      $$PersonalizationConfigsTableFilterComposer,
+      $$PersonalizationConfigsTableOrderingComposer,
+      $$PersonalizationConfigsTableAnnotationComposer,
+      $$PersonalizationConfigsTableCreateCompanionBuilder,
+      $$PersonalizationConfigsTableUpdateCompanionBuilder,
+      (
+        PersonalizationConfigRow,
+        BaseReferences<
+          _$AppDatabase,
+          $PersonalizationConfigsTable,
+          PersonalizationConfigRow
+        >,
+      ),
+      PersonalizationConfigRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MemorySummariesTableCreateCompanionBuilder =
+    MemorySummariesCompanion Function({
+      required String id,
+      required String scopeType,
+      Value<String?> ownerId,
+      required String content,
+      Value<String> sourceEntryIdsJson,
+      Value<String> sourceRevisionsJson,
+      Value<int> version,
+      Value<bool> valid,
+      Value<String?> sourceModel,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$MemorySummariesTableUpdateCompanionBuilder =
+    MemorySummariesCompanion Function({
+      Value<String> id,
+      Value<String> scopeType,
+      Value<String?> ownerId,
+      Value<String> content,
+      Value<String> sourceEntryIdsJson,
+      Value<String> sourceRevisionsJson,
+      Value<int> version,
+      Value<bool> valid,
+      Value<String?> sourceModel,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$MemorySummariesTableFilterComposer
+    extends Composer<_$AppDatabase, $MemorySummariesTable> {
+  $$MemorySummariesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceEntryIdsJson => $composableBuilder(
+    column: $table.sourceEntryIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceRevisionsJson => $composableBuilder(
+    column: $table.sourceRevisionsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get valid => $composableBuilder(
+    column: $table.valid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceModel => $composableBuilder(
+    column: $table.sourceModel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MemorySummariesTableOrderingComposer
+    extends Composer<_$AppDatabase, $MemorySummariesTable> {
+  $$MemorySummariesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceEntryIdsJson => $composableBuilder(
+    column: $table.sourceEntryIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceRevisionsJson => $composableBuilder(
+    column: $table.sourceRevisionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get valid => $composableBuilder(
+    column: $table.valid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceModel => $composableBuilder(
+    column: $table.sourceModel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MemorySummariesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MemorySummariesTable> {
+  $$MemorySummariesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeType =>
+      $composableBuilder(column: $table.scopeType, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceEntryIdsJson => $composableBuilder(
+    column: $table.sourceEntryIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceRevisionsJson => $composableBuilder(
+    column: $table.sourceRevisionsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<bool> get valid =>
+      $composableBuilder(column: $table.valid, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceModel => $composableBuilder(
+    column: $table.sourceModel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$MemorySummariesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MemorySummariesTable,
+          MemorySummaryRow,
+          $$MemorySummariesTableFilterComposer,
+          $$MemorySummariesTableOrderingComposer,
+          $$MemorySummariesTableAnnotationComposer,
+          $$MemorySummariesTableCreateCompanionBuilder,
+          $$MemorySummariesTableUpdateCompanionBuilder,
+          (
+            MemorySummaryRow,
+            BaseReferences<
+              _$AppDatabase,
+              $MemorySummariesTable,
+              MemorySummaryRow
+            >,
+          ),
+          MemorySummaryRow,
+          PrefetchHooks Function()
+        > {
+  $$MemorySummariesTableTableManager(
+    _$AppDatabase db,
+    $MemorySummariesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemorySummariesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MemorySummariesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MemorySummariesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String> sourceEntryIdsJson = const Value.absent(),
+                Value<String> sourceRevisionsJson = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<bool> valid = const Value.absent(),
+                Value<String?> sourceModel = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemorySummariesCompanion(
+                id: id,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                content: content,
+                sourceEntryIdsJson: sourceEntryIdsJson,
+                sourceRevisionsJson: sourceRevisionsJson,
+                version: version,
+                valid: valid,
+                sourceModel: sourceModel,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String scopeType,
+                Value<String?> ownerId = const Value.absent(),
+                required String content,
+                Value<String> sourceEntryIdsJson = const Value.absent(),
+                Value<String> sourceRevisionsJson = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<bool> valid = const Value.absent(),
+                Value<String?> sourceModel = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MemorySummariesCompanion.insert(
+                id: id,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                content: content,
+                sourceEntryIdsJson: sourceEntryIdsJson,
+                sourceRevisionsJson: sourceRevisionsJson,
+                version: version,
+                valid: valid,
+                sourceModel: sourceModel,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MemorySummariesTable, MemorySummaryRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $MemorySummariesTable,
+                    MemorySummaryRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MemorySummariesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MemorySummariesTable,
+      MemorySummaryRow,
+      $$MemorySummariesTableFilterComposer,
+      $$MemorySummariesTableOrderingComposer,
+      $$MemorySummariesTableAnnotationComposer,
+      $$MemorySummariesTableCreateCompanionBuilder,
+      $$MemorySummariesTableUpdateCompanionBuilder,
+      (
+        MemorySummaryRow,
+        BaseReferences<_$AppDatabase, $MemorySummariesTable, MemorySummaryRow>,
+      ),
+      MemorySummaryRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MemorySuppressionsTableCreateCompanionBuilder =
+    MemorySuppressionsCompanion Function({
+      required String id,
+      required String scopeType,
+      Value<String?> ownerId,
+      required String fingerprint,
+      required String topicLabel,
+      Value<String> keywordsJson,
+      Value<String> sourceMessageIdsJson,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$MemorySuppressionsTableUpdateCompanionBuilder =
+    MemorySuppressionsCompanion Function({
+      Value<String> id,
+      Value<String> scopeType,
+      Value<String?> ownerId,
+      Value<String> fingerprint,
+      Value<String> topicLabel,
+      Value<String> keywordsJson,
+      Value<String> sourceMessageIdsJson,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+class $$MemorySuppressionsTableFilterComposer
+    extends Composer<_$AppDatabase, $MemorySuppressionsTable> {
+  $$MemorySuppressionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get topicLabel => $composableBuilder(
+    column: $table.topicLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get keywordsJson => $composableBuilder(
+    column: $table.keywordsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceMessageIdsJson => $composableBuilder(
+    column: $table.sourceMessageIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MemorySuppressionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $MemorySuppressionsTable> {
+  $$MemorySuppressionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get topicLabel => $composableBuilder(
+    column: $table.topicLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get keywordsJson => $composableBuilder(
+    column: $table.keywordsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceMessageIdsJson => $composableBuilder(
+    column: $table.sourceMessageIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MemorySuppressionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MemorySuppressionsTable> {
+  $$MemorySuppressionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeType =>
+      $composableBuilder(column: $table.scopeType, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<String> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get topicLabel => $composableBuilder(
+    column: $table.topicLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get keywordsJson => $composableBuilder(
+    column: $table.keywordsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceMessageIdsJson => $composableBuilder(
+    column: $table.sourceMessageIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$MemorySuppressionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MemorySuppressionsTable,
+          MemorySuppressionRow,
+          $$MemorySuppressionsTableFilterComposer,
+          $$MemorySuppressionsTableOrderingComposer,
+          $$MemorySuppressionsTableAnnotationComposer,
+          $$MemorySuppressionsTableCreateCompanionBuilder,
+          $$MemorySuppressionsTableUpdateCompanionBuilder,
+          (
+            MemorySuppressionRow,
+            BaseReferences<
+              _$AppDatabase,
+              $MemorySuppressionsTable,
+              MemorySuppressionRow
+            >,
+          ),
+          MemorySuppressionRow,
+          PrefetchHooks Function()
+        > {
+  $$MemorySuppressionsTableTableManager(
+    _$AppDatabase db,
+    $MemorySuppressionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemorySuppressionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MemorySuppressionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MemorySuppressionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<String> fingerprint = const Value.absent(),
+                Value<String> topicLabel = const Value.absent(),
+                Value<String> keywordsJson = const Value.absent(),
+                Value<String> sourceMessageIdsJson = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemorySuppressionsCompanion(
+                id: id,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                fingerprint: fingerprint,
+                topicLabel: topicLabel,
+                keywordsJson: keywordsJson,
+                sourceMessageIdsJson: sourceMessageIdsJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String scopeType,
+                Value<String?> ownerId = const Value.absent(),
+                required String fingerprint,
+                required String topicLabel,
+                Value<String> keywordsJson = const Value.absent(),
+                Value<String> sourceMessageIdsJson = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MemorySuppressionsCompanion.insert(
+                id: id,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                fingerprint: fingerprint,
+                topicLabel: topicLabel,
+                keywordsJson: keywordsJson,
+                sourceMessageIdsJson: sourceMessageIdsJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MemorySuppressionsTable, MemorySuppressionRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $MemorySuppressionsTable,
+                    MemorySuppressionRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MemorySuppressionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MemorySuppressionsTable,
+      MemorySuppressionRow,
+      $$MemorySuppressionsTableFilterComposer,
+      $$MemorySuppressionsTableOrderingComposer,
+      $$MemorySuppressionsTableAnnotationComposer,
+      $$MemorySuppressionsTableCreateCompanionBuilder,
+      $$MemorySuppressionsTableUpdateCompanionBuilder,
+      (
+        MemorySuppressionRow,
+        BaseReferences<
+          _$AppDatabase,
+          $MemorySuppressionsTable,
+          MemorySuppressionRow
+        >,
+      ),
+      MemorySuppressionRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MemoryChangeLogsTableCreateCompanionBuilder =
+    MemoryChangeLogsCompanion Function({
+      required String id,
+      required String memoryId,
+      required String action,
+      required String actor,
+      required String scopeType,
+      Value<String?> ownerId,
+      Value<int?> previousRevision,
+      Value<int?> newRevision,
+      required String summary,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$MemoryChangeLogsTableUpdateCompanionBuilder =
+    MemoryChangeLogsCompanion Function({
+      Value<String> id,
+      Value<String> memoryId,
+      Value<String> action,
+      Value<String> actor,
+      Value<String> scopeType,
+      Value<String?> ownerId,
+      Value<int?> previousRevision,
+      Value<int?> newRevision,
+      Value<String> summary,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+class $$MemoryChangeLogsTableFilterComposer
+    extends Composer<_$AppDatabase, $MemoryChangeLogsTable> {
+  $$MemoryChangeLogsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memoryId => $composableBuilder(
+    column: $table.memoryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get actor => $composableBuilder(
+    column: $table.actor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get previousRevision => $composableBuilder(
+    column: $table.previousRevision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get newRevision => $composableBuilder(
+    column: $table.newRevision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get summary => $composableBuilder(
+    column: $table.summary,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MemoryChangeLogsTableOrderingComposer
+    extends Composer<_$AppDatabase, $MemoryChangeLogsTable> {
+  $$MemoryChangeLogsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memoryId => $composableBuilder(
+    column: $table.memoryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get actor => $composableBuilder(
+    column: $table.actor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeType => $composableBuilder(
+    column: $table.scopeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get previousRevision => $composableBuilder(
+    column: $table.previousRevision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get newRevision => $composableBuilder(
+    column: $table.newRevision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get summary => $composableBuilder(
+    column: $table.summary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MemoryChangeLogsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MemoryChangeLogsTable> {
+  $$MemoryChangeLogsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get memoryId =>
+      $composableBuilder(column: $table.memoryId, builder: (column) => column);
+
+  GeneratedColumn<String> get action =>
+      $composableBuilder(column: $table.action, builder: (column) => column);
+
+  GeneratedColumn<String> get actor =>
+      $composableBuilder(column: $table.actor, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeType =>
+      $composableBuilder(column: $table.scopeType, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get previousRevision => $composableBuilder(
+    column: $table.previousRevision,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get newRevision => $composableBuilder(
+    column: $table.newRevision,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get summary =>
+      $composableBuilder(column: $table.summary, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$MemoryChangeLogsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MemoryChangeLogsTable,
+          MemoryChangeLogRow,
+          $$MemoryChangeLogsTableFilterComposer,
+          $$MemoryChangeLogsTableOrderingComposer,
+          $$MemoryChangeLogsTableAnnotationComposer,
+          $$MemoryChangeLogsTableCreateCompanionBuilder,
+          $$MemoryChangeLogsTableUpdateCompanionBuilder,
+          (
+            MemoryChangeLogRow,
+            BaseReferences<
+              _$AppDatabase,
+              $MemoryChangeLogsTable,
+              MemoryChangeLogRow
+            >,
+          ),
+          MemoryChangeLogRow,
+          PrefetchHooks Function()
+        > {
+  $$MemoryChangeLogsTableTableManager(
+    _$AppDatabase db,
+    $MemoryChangeLogsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemoryChangeLogsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MemoryChangeLogsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MemoryChangeLogsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> memoryId = const Value.absent(),
+                Value<String> action = const Value.absent(),
+                Value<String> actor = const Value.absent(),
+                Value<String> scopeType = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<int?> previousRevision = const Value.absent(),
+                Value<int?> newRevision = const Value.absent(),
+                Value<String> summary = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryChangeLogsCompanion(
+                id: id,
+                memoryId: memoryId,
+                action: action,
+                actor: actor,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                previousRevision: previousRevision,
+                newRevision: newRevision,
+                summary: summary,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String memoryId,
+                required String action,
+                required String actor,
+                required String scopeType,
+                Value<String?> ownerId = const Value.absent(),
+                Value<int?> previousRevision = const Value.absent(),
+                Value<int?> newRevision = const Value.absent(),
+                required String summary,
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryChangeLogsCompanion.insert(
+                id: id,
+                memoryId: memoryId,
+                action: action,
+                actor: actor,
+                scopeType: scopeType,
+                ownerId: ownerId,
+                previousRevision: previousRevision,
+                newRevision: newRevision,
+                summary: summary,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MemoryChangeLogsTable, MemoryChangeLogRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $MemoryChangeLogsTable,
+                    MemoryChangeLogRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MemoryChangeLogsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MemoryChangeLogsTable,
+      MemoryChangeLogRow,
+      $$MemoryChangeLogsTableFilterComposer,
+      $$MemoryChangeLogsTableOrderingComposer,
+      $$MemoryChangeLogsTableAnnotationComposer,
+      $$MemoryChangeLogsTableCreateCompanionBuilder,
+      $$MemoryChangeLogsTableUpdateCompanionBuilder,
+      (
+        MemoryChangeLogRow,
+        BaseReferences<
+          _$AppDatabase,
+          $MemoryChangeLogsTable,
+          MemoryChangeLogRow
+        >,
+      ),
+      MemoryChangeLogRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MemoryConsolidationCheckpointsTableCreateCompanionBuilder =
+    MemoryConsolidationCheckpointsCompanion Function({
+      required String conversationId,
+      Value<String?> lastMessageId,
+      Value<DateTime?> lastMessageAt,
+      Value<int> messageCount,
+      Value<String> versionHash,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$MemoryConsolidationCheckpointsTableUpdateCompanionBuilder =
+    MemoryConsolidationCheckpointsCompanion Function({
+      Value<String> conversationId,
+      Value<String?> lastMessageId,
+      Value<DateTime?> lastMessageAt,
+      Value<int> messageCount,
+      Value<String> versionHash,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$MemoryConsolidationCheckpointsTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $MemoryConsolidationCheckpointsTable,
+          MemoryConsolidationCheckpointRow
+        > {
+  $$MemoryConsolidationCheckpointsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ConversationsTable _conversationIdTable(_$AppDatabase db) =>
+      db.conversations.createAlias(
+        'memory_consolidation_checkpoints__conversation_id__conversations__id',
+      );
+
+  $$ConversationsTableProcessedTableManager get conversationId {
+    final $_column = $_itemColumn<String>('conversation_id')!;
+
+    final manager = $$ConversationsTableTableManager(
+      $_db,
+      $_db.conversations,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_conversationIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$MemoryConsolidationCheckpointsTableFilterComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationCheckpointsTable> {
+  $$MemoryConsolidationCheckpointsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get lastMessageId => $composableBuilder(
+    column: $table.lastMessageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastMessageAt => $composableBuilder(
+    column: $table.lastMessageAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get messageCount => $composableBuilder(
+    column: $table.messageCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get versionHash => $composableBuilder(
+    column: $table.versionHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ConversationsTableFilterComposer get conversationId {
+    final $$ConversationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableFilterComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MemoryConsolidationCheckpointsTableOrderingComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationCheckpointsTable> {
+  $$MemoryConsolidationCheckpointsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get lastMessageId => $composableBuilder(
+    column: $table.lastMessageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastMessageAt => $composableBuilder(
+    column: $table.lastMessageAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get messageCount => $composableBuilder(
+    column: $table.messageCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get versionHash => $composableBuilder(
+    column: $table.versionHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ConversationsTableOrderingComposer get conversationId {
+    final $$ConversationsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableOrderingComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MemoryConsolidationCheckpointsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationCheckpointsTable> {
+  $$MemoryConsolidationCheckpointsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get lastMessageId => $composableBuilder(
+    column: $table.lastMessageId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get lastMessageAt => $composableBuilder(
+    column: $table.lastMessageAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get messageCount => $composableBuilder(
+    column: $table.messageCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get versionHash => $composableBuilder(
+    column: $table.versionHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$ConversationsTableAnnotationComposer get conversationId {
+    final $$ConversationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.conversationId,
+      referencedTable: $db.conversations,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ConversationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.conversations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MemoryConsolidationCheckpointsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MemoryConsolidationCheckpointsTable,
+          MemoryConsolidationCheckpointRow,
+          $$MemoryConsolidationCheckpointsTableFilterComposer,
+          $$MemoryConsolidationCheckpointsTableOrderingComposer,
+          $$MemoryConsolidationCheckpointsTableAnnotationComposer,
+          $$MemoryConsolidationCheckpointsTableCreateCompanionBuilder,
+          $$MemoryConsolidationCheckpointsTableUpdateCompanionBuilder,
+          (
+            MemoryConsolidationCheckpointRow,
+            $$MemoryConsolidationCheckpointsTableReferences,
+          ),
+          MemoryConsolidationCheckpointRow,
+          PrefetchHooks Function({bool conversationId})
+        > {
+  $$MemoryConsolidationCheckpointsTableTableManager(
+    _$AppDatabase db,
+    $MemoryConsolidationCheckpointsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemoryConsolidationCheckpointsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$MemoryConsolidationCheckpointsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MemoryConsolidationCheckpointsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<String?> lastMessageId = const Value.absent(),
+                Value<DateTime?> lastMessageAt = const Value.absent(),
+                Value<int> messageCount = const Value.absent(),
+                Value<String> versionHash = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryConsolidationCheckpointsCompanion(
+                conversationId: conversationId,
+                lastMessageId: lastMessageId,
+                lastMessageAt: lastMessageAt,
+                messageCount: messageCount,
+                versionHash: versionHash,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                Value<String?> lastMessageId = const Value.absent(),
+                Value<DateTime?> lastMessageAt = const Value.absent(),
+                Value<int> messageCount = const Value.absent(),
+                Value<String> versionHash = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryConsolidationCheckpointsCompanion.insert(
+                conversationId: conversationId,
+                lastMessageId: lastMessageId,
+                lastMessageAt: lastMessageAt,
+                messageCount: messageCount,
+                versionHash: versionHash,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $MemoryConsolidationCheckpointsTable,
+                    MemoryConsolidationCheckpointRow
+                  >(table),
+                  $$MemoryConsolidationCheckpointsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({conversationId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (conversationId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.conversationId,
+                        referencedTable:
+                            $$MemoryConsolidationCheckpointsTableReferences
+                                ._conversationIdTable(db),
+                        referencedColumn:
+                            $$MemoryConsolidationCheckpointsTableReferences
+                                ._conversationIdTable(db)
+                                .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MemoryConsolidationCheckpointsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MemoryConsolidationCheckpointsTable,
+      MemoryConsolidationCheckpointRow,
+      $$MemoryConsolidationCheckpointsTableFilterComposer,
+      $$MemoryConsolidationCheckpointsTableOrderingComposer,
+      $$MemoryConsolidationCheckpointsTableAnnotationComposer,
+      $$MemoryConsolidationCheckpointsTableCreateCompanionBuilder,
+      $$MemoryConsolidationCheckpointsTableUpdateCompanionBuilder,
+      (
+        MemoryConsolidationCheckpointRow,
+        $$MemoryConsolidationCheckpointsTableReferences,
+      ),
+      MemoryConsolidationCheckpointRow,
+      PrefetchHooks Function({bool conversationId})
+    >;
+typedef $$MemoryConsolidationJobsTableCreateCompanionBuilder =
+    MemoryConsolidationJobsCompanion Function({
+      required String id,
+      required String idempotencyKey,
+      required String conversationId,
+      Value<String?> assistantId,
+      Value<String?> projectId,
+      Value<String> scopeSnapshotJson,
+      Value<String> messageIdsJson,
+      required String sourceVersionHash,
+      required String status,
+      Value<String> candidateOpsJson,
+      Value<String?> modelProfileId,
+      Value<String?> modelId,
+      Value<String?> usageJson,
+      Value<int?> latencyMs,
+      Value<double?> estimatedCostUsd,
+      Value<String?> errorMessage,
+      required DateTime createdAt,
+      Value<DateTime?> startedAt,
+      Value<DateTime?> finishedAt,
+      Value<int> rowid,
+    });
+typedef $$MemoryConsolidationJobsTableUpdateCompanionBuilder =
+    MemoryConsolidationJobsCompanion Function({
+      Value<String> id,
+      Value<String> idempotencyKey,
+      Value<String> conversationId,
+      Value<String?> assistantId,
+      Value<String?> projectId,
+      Value<String> scopeSnapshotJson,
+      Value<String> messageIdsJson,
+      Value<String> sourceVersionHash,
+      Value<String> status,
+      Value<String> candidateOpsJson,
+      Value<String?> modelProfileId,
+      Value<String?> modelId,
+      Value<String?> usageJson,
+      Value<int?> latencyMs,
+      Value<double?> estimatedCostUsd,
+      Value<String?> errorMessage,
+      Value<DateTime> createdAt,
+      Value<DateTime?> startedAt,
+      Value<DateTime?> finishedAt,
+      Value<int> rowid,
+    });
+
+class $$MemoryConsolidationJobsTableFilterComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationJobsTable> {
+  $$MemoryConsolidationJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get idempotencyKey => $composableBuilder(
+    column: $table.idempotencyKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get assistantId => $composableBuilder(
+    column: $table.assistantId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeSnapshotJson => $composableBuilder(
+    column: $table.scopeSnapshotJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get messageIdsJson => $composableBuilder(
+    column: $table.messageIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceVersionHash => $composableBuilder(
+    column: $table.sourceVersionHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get candidateOpsJson => $composableBuilder(
+    column: $table.candidateOpsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelProfileId => $composableBuilder(
+    column: $table.modelProfileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get usageJson => $composableBuilder(
+    column: $table.usageJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get latencyMs => $composableBuilder(
+    column: $table.latencyMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get estimatedCostUsd => $composableBuilder(
+    column: $table.estimatedCostUsd,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get finishedAt => $composableBuilder(
+    column: $table.finishedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MemoryConsolidationJobsTableOrderingComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationJobsTable> {
+  $$MemoryConsolidationJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get idempotencyKey => $composableBuilder(
+    column: $table.idempotencyKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get assistantId => $composableBuilder(
+    column: $table.assistantId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeSnapshotJson => $composableBuilder(
+    column: $table.scopeSnapshotJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get messageIdsJson => $composableBuilder(
+    column: $table.messageIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceVersionHash => $composableBuilder(
+    column: $table.sourceVersionHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get candidateOpsJson => $composableBuilder(
+    column: $table.candidateOpsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelProfileId => $composableBuilder(
+    column: $table.modelProfileId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get usageJson => $composableBuilder(
+    column: $table.usageJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get latencyMs => $composableBuilder(
+    column: $table.latencyMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get estimatedCostUsd => $composableBuilder(
+    column: $table.estimatedCostUsd,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get startedAt => $composableBuilder(
+    column: $table.startedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get finishedAt => $composableBuilder(
+    column: $table.finishedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MemoryConsolidationJobsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MemoryConsolidationJobsTable> {
+  $$MemoryConsolidationJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get idempotencyKey => $composableBuilder(
+    column: $table.idempotencyKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get assistantId => $composableBuilder(
+    column: $table.assistantId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get projectId =>
+      $composableBuilder(column: $table.projectId, builder: (column) => column);
+
+  GeneratedColumn<String> get scopeSnapshotJson => $composableBuilder(
+    column: $table.scopeSnapshotJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get messageIdsJson => $composableBuilder(
+    column: $table.messageIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceVersionHash => $composableBuilder(
+    column: $table.sourceVersionHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get candidateOpsJson => $composableBuilder(
+    column: $table.candidateOpsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get modelProfileId => $composableBuilder(
+    column: $table.modelProfileId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get usageJson =>
+      $composableBuilder(column: $table.usageJson, builder: (column) => column);
+
+  GeneratedColumn<int> get latencyMs =>
+      $composableBuilder(column: $table.latencyMs, builder: (column) => column);
+
+  GeneratedColumn<double> get estimatedCostUsd => $composableBuilder(
+    column: $table.estimatedCostUsd,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get startedAt =>
+      $composableBuilder(column: $table.startedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get finishedAt => $composableBuilder(
+    column: $table.finishedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$MemoryConsolidationJobsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MemoryConsolidationJobsTable,
+          MemoryConsolidationJobRow,
+          $$MemoryConsolidationJobsTableFilterComposer,
+          $$MemoryConsolidationJobsTableOrderingComposer,
+          $$MemoryConsolidationJobsTableAnnotationComposer,
+          $$MemoryConsolidationJobsTableCreateCompanionBuilder,
+          $$MemoryConsolidationJobsTableUpdateCompanionBuilder,
+          (
+            MemoryConsolidationJobRow,
+            BaseReferences<
+              _$AppDatabase,
+              $MemoryConsolidationJobsTable,
+              MemoryConsolidationJobRow
+            >,
+          ),
+          MemoryConsolidationJobRow,
+          PrefetchHooks Function()
+        > {
+  $$MemoryConsolidationJobsTableTableManager(
+    _$AppDatabase db,
+    $MemoryConsolidationJobsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MemoryConsolidationJobsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$MemoryConsolidationJobsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MemoryConsolidationJobsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> idempotencyKey = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String?> assistantId = const Value.absent(),
+                Value<String?> projectId = const Value.absent(),
+                Value<String> scopeSnapshotJson = const Value.absent(),
+                Value<String> messageIdsJson = const Value.absent(),
+                Value<String> sourceVersionHash = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> candidateOpsJson = const Value.absent(),
+                Value<String?> modelProfileId = const Value.absent(),
+                Value<String?> modelId = const Value.absent(),
+                Value<String?> usageJson = const Value.absent(),
+                Value<int?> latencyMs = const Value.absent(),
+                Value<double?> estimatedCostUsd = const Value.absent(),
+                Value<String?> errorMessage = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime?> startedAt = const Value.absent(),
+                Value<DateTime?> finishedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryConsolidationJobsCompanion(
+                id: id,
+                idempotencyKey: idempotencyKey,
+                conversationId: conversationId,
+                assistantId: assistantId,
+                projectId: projectId,
+                scopeSnapshotJson: scopeSnapshotJson,
+                messageIdsJson: messageIdsJson,
+                sourceVersionHash: sourceVersionHash,
+                status: status,
+                candidateOpsJson: candidateOpsJson,
+                modelProfileId: modelProfileId,
+                modelId: modelId,
+                usageJson: usageJson,
+                latencyMs: latencyMs,
+                estimatedCostUsd: estimatedCostUsd,
+                errorMessage: errorMessage,
+                createdAt: createdAt,
+                startedAt: startedAt,
+                finishedAt: finishedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String idempotencyKey,
+                required String conversationId,
+                Value<String?> assistantId = const Value.absent(),
+                Value<String?> projectId = const Value.absent(),
+                Value<String> scopeSnapshotJson = const Value.absent(),
+                Value<String> messageIdsJson = const Value.absent(),
+                required String sourceVersionHash,
+                required String status,
+                Value<String> candidateOpsJson = const Value.absent(),
+                Value<String?> modelProfileId = const Value.absent(),
+                Value<String?> modelId = const Value.absent(),
+                Value<String?> usageJson = const Value.absent(),
+                Value<int?> latencyMs = const Value.absent(),
+                Value<double?> estimatedCostUsd = const Value.absent(),
+                Value<String?> errorMessage = const Value.absent(),
+                required DateTime createdAt,
+                Value<DateTime?> startedAt = const Value.absent(),
+                Value<DateTime?> finishedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MemoryConsolidationJobsCompanion.insert(
+                id: id,
+                idempotencyKey: idempotencyKey,
+                conversationId: conversationId,
+                assistantId: assistantId,
+                projectId: projectId,
+                scopeSnapshotJson: scopeSnapshotJson,
+                messageIdsJson: messageIdsJson,
+                sourceVersionHash: sourceVersionHash,
+                status: status,
+                candidateOpsJson: candidateOpsJson,
+                modelProfileId: modelProfileId,
+                modelId: modelId,
+                usageJson: usageJson,
+                latencyMs: latencyMs,
+                estimatedCostUsd: estimatedCostUsd,
+                errorMessage: errorMessage,
+                createdAt: createdAt,
+                startedAt: startedAt,
+                finishedAt: finishedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $MemoryConsolidationJobsTable,
+                    MemoryConsolidationJobRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $MemoryConsolidationJobsTable,
+                    MemoryConsolidationJobRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MemoryConsolidationJobsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MemoryConsolidationJobsTable,
+      MemoryConsolidationJobRow,
+      $$MemoryConsolidationJobsTableFilterComposer,
+      $$MemoryConsolidationJobsTableOrderingComposer,
+      $$MemoryConsolidationJobsTableAnnotationComposer,
+      $$MemoryConsolidationJobsTableCreateCompanionBuilder,
+      $$MemoryConsolidationJobsTableUpdateCompanionBuilder,
+      (
+        MemoryConsolidationJobRow,
+        BaseReferences<
+          _$AppDatabase,
+          $MemoryConsolidationJobsTable,
+          MemoryConsolidationJobRow
+        >,
+      ),
+      MemoryConsolidationJobRow,
       PrefetchHooks Function()
     >;
 typedef $$CommandTasksTableCreateCompanionBuilder =
@@ -24834,6 +32039,28 @@ class $AppDatabaseManager {
       $$UsageArchivesTableTableManager(_db, _db.usageArchives);
   $$MemoryEntriesTableTableManager get memoryEntries =>
       $$MemoryEntriesTableTableManager(_db, _db.memoryEntries);
+  $$PersonalizationConfigsTableTableManager get personalizationConfigs =>
+      $$PersonalizationConfigsTableTableManager(
+        _db,
+        _db.personalizationConfigs,
+      );
+  $$MemorySummariesTableTableManager get memorySummaries =>
+      $$MemorySummariesTableTableManager(_db, _db.memorySummaries);
+  $$MemorySuppressionsTableTableManager get memorySuppressions =>
+      $$MemorySuppressionsTableTableManager(_db, _db.memorySuppressions);
+  $$MemoryChangeLogsTableTableManager get memoryChangeLogs =>
+      $$MemoryChangeLogsTableTableManager(_db, _db.memoryChangeLogs);
+  $$MemoryConsolidationCheckpointsTableTableManager
+  get memoryConsolidationCheckpoints =>
+      $$MemoryConsolidationCheckpointsTableTableManager(
+        _db,
+        _db.memoryConsolidationCheckpoints,
+      );
+  $$MemoryConsolidationJobsTableTableManager get memoryConsolidationJobs =>
+      $$MemoryConsolidationJobsTableTableManager(
+        _db,
+        _db.memoryConsolidationJobs,
+      );
   $$CommandTasksTableTableManager get commandTasks =>
       $$CommandTasksTableTableManager(_db, _db.commandTasks);
   $$SideAskThreadsTableTableManager get sideAskThreads =>

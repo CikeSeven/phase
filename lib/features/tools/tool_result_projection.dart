@@ -102,7 +102,11 @@ int _previewLimit(ToolCallRecord record) =>
     ? ToolOutputLimits.maxBytes * 6 + 2 * 1024
     : const {'grep', 'find'}.contains(record.toolName)
     ? ToolOutputLimits.maxBytes + 2 * 1024
-    : record.toolName == 'read_memory'
+    : const {
+        'read_memory',
+        'search_history',
+        'read_conversation',
+      }.contains(record.toolName)
     ? 16 * 1024
     : record.toolName == 'delegate_task'
     ? 64 * 1024

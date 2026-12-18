@@ -1,5 +1,6 @@
 import '../models/memory_entry.dart';
 import '../models/permission_mode.dart';
+import '../models/personalization.dart';
 import '../models/tool_permission.dart';
 
 import 'dart:convert';
@@ -38,6 +39,10 @@ Conversation conversationFromRow(ConversationRow row) => Conversation(
   currentMessageId: row.currentMessageId,
   modelSelectionOverride: _decodeSelection(row.selectionJson),
   pinned: row.pinned,
+  isTemporary: row.isTemporary,
+  sessionContextPolicy: _decodeSessionContextPolicy(
+    row.sessionContextPolicyJson,
+  ),
   permissions: PermissionSelection(mode: row.permissionMode),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
@@ -72,10 +77,16 @@ ChatMessage messageFromRowWithUsage(
 Assistant assistantFromRow(AssistantRow row) => Assistant(
   id: row.id,
   name: row.name,
+  avatar: row.avatar,
+  bio: row.bio,
+  identity: row.identity,
+  persona: row.persona,
+  styleOverride: row.styleOverride,
   systemPrompt: row.systemPrompt,
   defaultModelSelection: _decodeSelection(row.defaultSelectionJson),
   mcpServerIds: _decodeStringList(row.mcpServerIdsJson).toSet(),
   memoryScope: MemoryScope.values.byName(row.memoryScope),
+  contextPolicy: _decodeAssistantContextPolicy(row.contextPolicyJson),
   skillIds: (jsonDecode(row.skillIdsJson) as List).cast<String>().toSet(),
   createdAt: row.createdAt,
 );
@@ -233,6 +244,13 @@ ConversationsCompanion conversationCompanion(Conversation conversation) =>
         _encodeSelection(conversation.modelSelectionOverride),
       ),
       pinned: Value(conversation.pinned),
+      isTemporary: Value(conversation.isTemporary),
+      sessionContextPolicyJson: Value(
+        conversation.sessionContextPolicy == null ||
+                conversation.sessionContextPolicy!.isDefault
+            ? null
+            : jsonEncode(conversation.sessionContextPolicy!.toJson()),
+      ),
       permissionMode: Value(conversation.permissions.mode),
       createdAt: Value(conversation.createdAt),
       updatedAt: Value(conversation.updatedAt),
@@ -255,12 +273,22 @@ AssistantsCompanion assistantCompanion(Assistant assistant) =>
     AssistantsCompanion(
       id: Value(assistant.id),
       name: Value(assistant.name),
+      avatar: Value(assistant.avatar),
+      bio: Value(assistant.bio),
+      identity: Value(assistant.identity),
+      persona: Value(assistant.persona),
+      styleOverride: Value(assistant.styleOverride),
       systemPrompt: Value(assistant.systemPrompt),
       defaultSelectionJson: Value(
         _encodeSelection(assistant.defaultModelSelection),
       ),
       mcpServerIdsJson: Value(jsonEncode(assistant.mcpServerIds.toList())),
       memoryScope: Value(assistant.memoryScope.name),
+      contextPolicyJson: Value(
+        assistant.contextPolicy == null
+            ? null
+            : jsonEncode(assistant.contextPolicy!.toJson()),
+      ),
       skillIdsJson: Value(jsonEncode(assistant.skillIds.toList())),
       createdAt: Value(assistant.createdAt),
     );
@@ -349,6 +377,24 @@ String? _encodeSelection(ModelSelection? selection) =>
 ModelSelection? _decodeSelection(String? json) {
   if (json == null || json.isEmpty) return null;
   return ModelSelection.fromJson(_decodeMap(json));
+}
+
+AssistantContextPolicy? _decodeAssistantContextPolicy(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    return AssistantContextPolicy.fromJson(_decodeMap(raw));
+  } on FormatException {
+    return null;
+  }
+}
+
+SessionContextPolicy _decodeSessionContextPolicy(String? raw) {
+  if (raw == null || raw.isEmpty) return const SessionContextPolicy();
+  try {
+    return SessionContextPolicy.fromJson(_decodeMap(raw));
+  } on FormatException {
+    return const SessionContextPolicy();
+  }
 }
 
 Map<String, dynamic> _decodeMap(String json) =>

@@ -108,7 +108,7 @@ class StreamingToolArgumentScanner {
         }
       }
     } else if (isLongText) {
-      if (toolName == 'write_memory') {
+      if (toolName == 'write_memory' || toolName == 'update_memory') {
         charCount = _contentChars;
         previewText = _contentPreview.build();
       } else {
@@ -147,6 +147,7 @@ class StreamingToolArgumentScanner {
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
       'grep' || 'find' => pattern,
+      'read_memory' || 'search_history' => query,
       'http_request' => switch ((method, url)) {
         (final String m, final String u) => '$m $u',
         (null, final String u) => u,

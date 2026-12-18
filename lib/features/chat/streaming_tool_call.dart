@@ -50,6 +50,7 @@ class StreamingToolCall {
   /// 自然语言长文本类工具：流式期显示实时字数，较长时抬升展示尾部预览。
   static bool isLongTextTool(String toolName) =>
       toolName == 'write_memory' ||
+      toolName == 'update_memory' ||
       toolName == 'generate_image' ||
       toolName == 'generate_video' ||
       toolName == 'wait_for_user';

@@ -1,26 +1,38 @@
+import 'dart:convert';
+
 import '../../../core/error/failure.dart';
 import '../../../data/models/assistant.dart';
+import '../../../data/models/conversation.dart';
 import '../../../data/models/memory_entry.dart';
+import '../../../data/models/personalization.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/repositories/assistant_repository.dart';
+import '../../../data/repositories/conversation_repository.dart';
 import '../../../data/repositories/memory_repository.dart';
+import '../../../data/repositories/personalization_repository.dart';
 import '../tools/tool.dart';
 
-class MemoryTool extends Tool {
-  const MemoryTool({
-    required this.repository,
+/// 记忆工具共用的实时权限复核器：冻结快照与实时策略取单调交集，运行中收紧权限立即生效。
+class MemoryToolAuth {
+  const MemoryToolAuth({
     required this.assistants,
     required this.assistantId,
     required this.scope,
-    required this.sourceMessageId,
-    required this.write,
+    this.personalization,
+    this.conversations,
+    this.conversationId,
+    this.projectId,
+    this.effectivePolicy,
   });
-  final MemoryRepository repository;
+
   final AssistantRepository assistants;
+  final PersonalizationRepository? personalization;
+  final ConversationRepository? conversations;
+  final String? conversationId;
   final String? assistantId;
-  final String sourceMessageId;
+  final String? projectId;
   final MemoryScope scope;
-  final bool write;
+  final EffectiveContextPolicy? effectivePolicy;
 
   Future<Assistant?> _readAssistant() async {
     try {
@@ -34,27 +46,178 @@ class MemoryTool extends Tool {
     }
   }
 
-  Future<MemoryScope> currentScope() async {
-    final current =
-        (await _readAssistant())?.memoryScope ?? MemoryScope.disabled;
-    return current.index < scope.index ? current : scope;
+  Future<Conversation?> _readConversation() async {
+    if (conversations == null || conversationId == null) return null;
+    try {
+      return (await conversations!.getThread(conversationId!))?.conversation;
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取会话权限失败', cause: error);
+    }
   }
 
-  Future<ToolPolicy> currentPolicy() async {
+  Future<GlobalPersonalizationSettings> _readGlobal() async {
+    if (personalization == null) return const GlobalPersonalizationSettings();
+    try {
+      return await personalization!.load();
+    } on Failure {
+      rethrow;
+    } on Exception catch (error) {
+      throw StorageFailure('读取个性化策略失败', cause: error);
+    }
+  }
+
+  /// 计算冻结快照与实时配置的更严格交集，保证权限收紧后无法继续读写。
+  Future<EffectiveContextPolicy> resolveLivePolicy() async {
     final assistant = await _readAssistant();
-    if (scope == MemoryScope.disabled ||
-        assistant == null ||
-        assistant.memoryScope == MemoryScope.disabled) {
+    if (assistantId != null && assistant == null) {
+      return _deniedPolicy;
+    }
+    final conversation = await _readConversation();
+    if (conversations != null &&
+        conversationId != null &&
+        conversation == null) {
+      return _deniedPolicy;
+    }
+    final global = await _readGlobal();
+    final live = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: assistant?.contextPolicy,
+      legacyAssistantMemoryScope: assistant?.memoryScope,
+      isTemporarySession: conversation?.isTemporary ?? false,
+      sessionPolicy: conversation?.sessionContextPolicy,
+      hasProject: projectId != null,
+    );
+    final frozen =
+        effectivePolicy ??
+        resolveEffectiveContextPolicy(
+          global: const GlobalPersonalizationSettings(),
+          legacyAssistantMemoryScope: scope,
+          hasProject: projectId != null,
+        );
+    return frozen.intersect(live);
+  }
+
+  Future<MemoryScope> currentLegacyScope() async {
+    final live = await resolveLivePolicy();
+    return live.memoryReadScope.toLegacy();
+  }
+
+  Future<ToolPolicy> currentPolicy({required bool isWrite}) async {
+    final live = await resolveLivePolicy();
+    if (live.isTemporarySession || !live.personalizationEnabled) {
       return ToolPolicy.deny;
     }
-    return ToolPolicy.allow;
+    if (isWrite) {
+      if (!live.canWriteMemory) return ToolPolicy.deny;
+      return live.memoryWriteApproval;
+    }
+    return live.canReadMemory ? ToolPolicy.allow : ToolPolicy.deny;
   }
+
+  static const _deniedPolicy = EffectiveContextPolicy(
+    personalizationEnabled: false,
+    isTemporarySession: true,
+    userProfileEnabled: false,
+    userInstructionsEnabled: false,
+    memoryReadScope: MemoryAccessScope.none,
+    memoryWriteScope: MemoryAccessScope.none,
+    memoryWriteApproval: ToolPolicy.deny,
+    proactiveInjectionEnabled: false,
+    autoConsolidationEnabled: false,
+    recentConversationsEnabled: false,
+    crossConversationSearchEnabled: false,
+    projectContextEnabled: false,
+    environmentContextEnabled: false,
+    uiPerceptionEnabled: false,
+    semanticHybridEnabled: false,
+    recentConversationLimit: 0,
+    lookbackDays: 0,
+    budgetConfig: PersonalizationBudgetConfig(),
+  );
+}
+
+const _memoryCategoryValues = [
+  'fact',
+  'preference',
+  'project',
+  'experience',
+  'assistantKnowledge',
+  'other',
+];
+
+bool _scopeAllowedForWrite(
+  MemoryAccessScope allowed,
+  MemoryScopeType targetScope,
+  String? ownerId, {
+  required String? assistantId,
+  required String? projectId,
+}) => switch (targetScope) {
+  MemoryScopeType.global => allowed.allowsGlobal && ownerId == null,
+  MemoryScopeType.assistant =>
+    allowed.allowsAssistant && assistantId != null && ownerId == assistantId,
+  MemoryScopeType.project =>
+    allowed.allowsProject && projectId != null && ownerId == projectId,
+};
+
+String _scopeName(MemoryScopeType scope) => switch (scope) {
+  MemoryScopeType.global => '全局',
+  MemoryScopeType.assistant => '助手',
+  MemoryScopeType.project => '项目',
+};
+
+/// 记忆读取与写入工具（`read_memory` / `write_memory`）。
+class MemoryTool extends Tool {
+  const MemoryTool({
+    required this.repository,
+    required this.assistants,
+    required this.assistantId,
+    required this.scope,
+    required this.sourceMessageId,
+    required this.write,
+    this.personalization,
+    this.conversations,
+    this.conversationId,
+    this.projectId,
+    this.effectivePolicy,
+  });
+
+  final MemoryRepository repository;
+  final AssistantRepository assistants;
+  final PersonalizationRepository? personalization;
+  final ConversationRepository? conversations;
+  final String? conversationId;
+  final String? assistantId;
+  final String? projectId;
+  final String sourceMessageId;
+  final MemoryScope scope;
+  final EffectiveContextPolicy? effectivePolicy;
+  final bool write;
+
+  MemoryToolAuth get _auth => MemoryToolAuth(
+    assistants: assistants,
+    personalization: personalization,
+    conversations: conversations,
+    conversationId: conversationId,
+    assistantId: assistantId,
+    projectId: projectId,
+    scope: scope,
+    effectivePolicy: effectivePolicy,
+  );
+
+  Future<MemoryScope> currentScope() => _auth.currentLegacyScope();
+
+  Future<ToolPolicy> currentPolicy() => _auth.currentPolicy(isWrite: write);
 
   @override
   String get name => write ? 'write_memory' : 'read_memory';
+
   @override
-  String get description =>
-      write ? '保存长期记忆条目。' : '按关键词检索已保存的长期记忆，query 为空时列出近期条目。';
+  String get description => write
+      ? '保存长期记忆条目。支持指定作用域（assistant/global/project）、分类与置顶；写入前检查重复或冲突，可按 mode 执行新增、替换或合并。'
+      : '按关键词或分类检索当前授权范围内的长期记忆；query 为空时列出近期有效条目。';
+
   @override
   Map<String, dynamic> get inputSchema => write
       ? const {
@@ -63,9 +226,19 @@ class MemoryTool extends Tool {
             'description': toolDescriptionSchemaProperty,
             'scope': {
               'type': 'string',
-              'enum': ['assistant', 'global'],
+              'enum': ['assistant', 'global', 'project'],
             },
             'content': {'type': 'string', 'maxLength': 2000},
+            'category': {'type': 'string', 'enum': _memoryCategoryValues},
+            'pinned': {'type': 'boolean'},
+            'expiresAt': {'type': 'string'},
+            'mode': {
+              'type': 'string',
+              'enum': ['add', 'replace', 'merge'],
+            },
+            'targetId': {'type': 'string'},
+            'expectedRevision': {'type': 'integer', 'minimum': 1},
+            'force': {'type': 'boolean'},
           },
           'required': ['content', 'scope'],
           'additionalProperties': false,
@@ -75,31 +248,75 @@ class MemoryTool extends Tool {
           'properties': {
             'description': toolDescriptionSchemaProperty,
             'query': {'type': 'string', 'minLength': 0, 'maxLength': 200},
+            'category': {'type': 'string', 'enum': _memoryCategoryValues},
+            'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20},
           },
           'required': ['query'],
           'additionalProperties': false,
         };
+
   @override
   Set<String> get requiredCapabilities => const {};
+
   @override
-  ToolPolicy get defaultPolicy => write ? ToolPolicy.ask : ToolPolicy.allow;
+  ToolPolicy get defaultPolicy => write
+      ? (effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask)
+      : ToolPolicy.allow;
+
   @override
-  String describeAction(Map<String, dynamic> arguments) => write
-      ? '保存${arguments['scope'] == 'global' ? '全局' : '助手'}记忆：${arguments['content']}'
-      : '检索记忆';
+  String describeAction(Map<String, dynamic> arguments) {
+    if (!write) return '检索长期记忆';
+    final scopeLabel = switch (arguments['scope']) {
+      'global' => '全局',
+      'project' => '项目',
+      _ => '助手',
+    };
+    return '保存$scopeLabel记忆：${arguments['content']}';
+  }
+
   @override
   String? validateArguments(Map<String, dynamic> arguments) {
     if (!write) {
-      return arguments['query'] is String &&
-              (arguments['query'] as String).length <= 200
-          ? null
-          : '查询最多 200 字';
+      if (arguments['query'] is! String ||
+          (arguments['query'] as String).length > 200) {
+        return '查询最多 200 字';
+      }
+      if (arguments['category'] != null &&
+          !_memoryCategoryValues.contains(arguments['category'])) {
+        return '记忆分类无效';
+      }
+      if (arguments['limit'] != null &&
+          (arguments['limit'] is! int ||
+              (arguments['limit'] as int) < 1 ||
+              (arguments['limit'] as int) > 20)) {
+        return 'limit 须为 1–20 的整数';
+      }
+      return null;
     }
     if (arguments['content'] is! String ||
         (arguments['content'] as String).trim().isEmpty ||
         (arguments['content'] as String).length > 2000 ||
-        !['assistant', 'global'].contains(arguments['scope'])) {
+        !['assistant', 'global', 'project'].contains(arguments['scope'])) {
       return '记忆内容或范围无效';
+    }
+    if (arguments['category'] != null &&
+        !_memoryCategoryValues.contains(arguments['category'])) {
+      return '记忆分类无效';
+    }
+    if (arguments['expiresAt'] case final String raw when raw.isNotEmpty) {
+      if (DateTime.tryParse(raw) == null) {
+        return 'expiresAt 须为 ISO-8601 时间格式';
+      }
+    }
+    final mode = arguments['mode'] as String?;
+    if (mode != null && !['add', 'replace', 'merge'].contains(mode)) {
+      return 'mode 仅支持 add、replace 或 merge';
+    }
+    if ((mode == 'replace' || mode == 'merge') &&
+        (arguments['targetId'] is! String ||
+            (arguments['targetId'] as String).trim().isEmpty ||
+            arguments['expectedRevision'] is! int)) {
+      return '$mode 模式需要提供 targetId 与 expectedRevision';
     }
     return null;
   }
@@ -112,33 +329,563 @@ class MemoryTool extends Tool {
     ToolProgress? onProgress,
   }) async {
     cancellation.throwIfCancelled();
-    final activeScope = await currentScope();
+    final livePolicy = await _auth.resolveLivePolicy();
     cancellation.throwIfCancelled();
-    if (activeScope == MemoryScope.disabled) {
-      return const ToolOutcome.failure('记忆已停用');
+
+    if (livePolicy.isTemporarySession) {
+      return const ToolOutcome.failure('临时会话不读取或写入长期记忆');
     }
-    if (write) {
-      final global = arguments['scope'] == 'global';
-      if (global && activeScope != MemoryScope.assistantAndGlobal) {
-        return const ToolOutcome.failure('未启用全局记忆');
+    if (!livePolicy.personalizationEnabled) {
+      return const ToolOutcome.failure('当前会话已关闭个性化与长期记忆');
+    }
+
+    if (!write) {
+      if (!livePolicy.canReadMemory) {
+        return const ToolOutcome.failure('记忆读取已停用');
       }
-      final entry = await repository.add(
-        content: arguments['content'] as String,
-        assistantId: global ? null : assistantId,
-        sourceRunId: context.runId,
-        sourceMessageId: sourceMessageId,
+      final category = arguments['category'] is String
+          ? MemoryCategory.fromName(arguments['category'] as String)
+          : null;
+      final limit = (arguments['limit'] as int?) ?? 20;
+      final hits = await repository.searchScored(
+        arguments['query'] as String,
+        scope: livePolicy.memoryReadScope,
+        assistantId: assistantId,
+        projectId: projectId,
+        category: category,
+        useSemanticHybrid: livePolicy.semanticHybridEnabled,
+        maxResults: limit,
+        maxCharacters: 4000,
       );
-      return ToolOutcome.success('已保存记忆 ${entry.id}');
+      if (hits.isEmpty) {
+        return const ToolOutcome.success('没有匹配的已启用记忆。');
+      }
+      final body = hits.map((h) => memoryText(h.entry)).join('\n');
+      return ToolOutcome.success('匹配的记忆（共 ${hits.length} 条，最多 4000 字）：\n$body');
     }
-    final entries = await repository.search(
-      arguments['query'] as String,
+
+    if (!livePolicy.canWriteMemory) {
+      return const ToolOutcome.failure('当前策略不允许写入长期记忆');
+    }
+
+    final rawScope = arguments['scope'] as String;
+    final scopeType = switch (rawScope) {
+      'global' => MemoryScopeType.global,
+      'project' => MemoryScopeType.project,
+      _ => MemoryScopeType.assistant,
+    };
+    final ownerId = switch (scopeType) {
+      MemoryScopeType.global => null,
+      MemoryScopeType.assistant => assistantId,
+      MemoryScopeType.project => projectId,
+    };
+    if (!_scopeAllowedForWrite(
+      livePolicy.memoryWriteScope,
+      scopeType,
+      ownerId,
       assistantId: assistantId,
-      scope: activeScope,
+      projectId: projectId,
+    )) {
+      final msg = switch (scopeType) {
+        MemoryScopeType.global => '未启用全局记忆写入',
+        MemoryScopeType.project =>
+          projectId == null ? '当前会话未绑定项目，无法写入项目记忆' : '未启用项目记忆写入',
+        MemoryScopeType.assistant => '未启用当前助手记忆写入',
+      };
+      return ToolOutcome.failure(msg);
+    }
+
+    final content = (arguments['content'] as String).trim();
+    final category = arguments['category'] is String
+        ? MemoryCategory.fromName(arguments['category'] as String)
+        : (scopeType == MemoryScopeType.project
+              ? MemoryCategory.project
+              : MemoryCategory.fact);
+    final pinned = arguments['pinned'] as bool? ?? false;
+    final expiresAt =
+        arguments['expiresAt'] is String &&
+            (arguments['expiresAt'] as String).isNotEmpty
+        ? DateTime.tryParse(arguments['expiresAt'] as String)
+        : null;
+    final mode = arguments['mode'] as String? ?? 'add';
+    final force = arguments['force'] as bool? ?? false;
+    final sourceRef = MemorySourceRef(
+      conversationId: context.conversationId,
+      messageId: sourceMessageId,
+      runId: context.runId,
+      recordedAt: DateTime.now(),
+    );
+
+    if (mode == 'replace' || mode == 'merge') {
+      final targetId = (arguments['targetId'] as String).trim();
+      final expectedRevision = arguments['expectedRevision'] as int;
+      final updated = mode == 'replace'
+          ? await repository.replace(
+              targetId,
+              content: content,
+              expectedRevision: expectedRevision,
+              category: category,
+              pinned: arguments.containsKey('pinned') ? pinned : null,
+              expiresAt: expiresAt,
+              appendSources: [sourceRef],
+              sourceType: MemorySourceType.modelExplicitTool,
+              expectedScopeType: scopeType,
+              expectedOwnerId: ownerId,
+              actor: 'mainModel',
+            )
+          : await repository.merge(
+              targetId: targetId,
+              mergeIds: const [],
+              mergedContent: content,
+              expectedTargetRevision: expectedRevision,
+              category: category,
+              pinned: arguments.containsKey('pinned') ? pinned : null,
+              extraSources: [sourceRef],
+              expectedScopeType: scopeType,
+              expectedOwnerId: ownerId,
+              actor: 'mainModel',
+            );
+      return ToolOutcome.success(
+        jsonEncode({
+          'action': mode,
+          'id': updated.id,
+          'revision': updated.revision,
+          'scope': updated.scopeType.name,
+          'category': updated.category.name,
+          'pinned': updated.pinned,
+          'content': updated.content,
+          'message':
+              '已${mode == 'replace' ? '替换' : '合并'}${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
+        }),
+      );
+    }
+
+    if (!force) {
+      final conflicts = await repository.findConflicts(
+        content: content,
+        scopeType: scopeType,
+        ownerId: ownerId,
+        threshold: 0.72,
+      );
+      if (conflicts.isNotEmpty) {
+        final top = conflicts.first;
+        if (top.isExactDuplicate) {
+          return ToolOutcome.success(
+            jsonEncode({
+              'action': 'duplicate',
+              'id': top.entry.id,
+              'revision': top.entry.revision,
+              'scope': top.entry.scopeType.name,
+              'category': top.entry.category.name,
+              'content': top.entry.content,
+              'message':
+                  '已有相同长期记忆 ${top.entry.id}（v${top.entry.revision}），未重复创建',
+            }),
+          );
+        }
+        return ToolOutcome.failure(
+          jsonEncode({
+            'action': 'conflict',
+            'message': '检测到同作用域内已有高度相似的记忆条目，可使用 update_memory 或 mode=replace/merge 更新，或传 force=true 另建条目',
+            'conflicts': [
+              for (final match in conflicts.take(3))
+                {
+                  'id': match.entry.id,
+                  'revision': match.entry.revision,
+                  'category': match.entry.category.name,
+                  'similarity': double.parse(
+                    match.similarity.toStringAsFixed(2),
+                  ),
+                  'content': match.entry.content,
+                },
+            ],
+          }),
+          errorCode: 'memoryConflict',
+        );
+      }
+    }
+
+    final entry = await repository.add(
+      content: content,
+      assistantId: scopeType == MemoryScopeType.assistant ? ownerId : null,
+      scopeType: scopeType,
+      ownerId: ownerId,
+      category: category,
+      sourceType: MemorySourceType.modelExplicitTool,
+      sourceConversationId: context.conversationId,
+      sourceRunId: context.runId,
+      sourceMessageId: sourceMessageId,
+      sources: [sourceRef],
+      pinned: pinned,
+      expiresAt: expiresAt,
+      actor: 'mainModel',
     );
     return ToolOutcome.success(
-      entries.isEmpty
-          ? '没有匹配的已启用记忆。'
-          : '匹配的记忆（最多 4000 字，20 条）：\n${entries.map(memoryText).join('\n')}',
+      jsonEncode({
+        'action': 'create',
+        'id': entry.id,
+        'revision': entry.revision,
+        'scope': entry.scopeType.name,
+        'category': entry.category.name,
+        'pinned': entry.pinned,
+        'content': entry.content,
+        'message':
+            '已保存${_scopeName(entry.scopeType)}记忆 ${entry.id}（v${entry.revision}）',
+      }),
     );
+  }
+}
+
+/// 修改、停用/启用、置顶或合并既有长期记忆的工具（`update_memory`）。
+class UpdateMemoryTool extends Tool {
+  const UpdateMemoryTool({
+    required this.repository,
+    required this.auth,
+    required this.sourceMessageId,
+  });
+
+  static const toolName = 'update_memory';
+
+  final MemoryRepository repository;
+  final MemoryToolAuth auth;
+  final String sourceMessageId;
+
+  Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
+
+  @override
+  String get name => toolName;
+
+  @override
+  String get description =>
+      '修改既有长期记忆的内容、分类、启用状态、置顶、有效期，或将多条同作用域记忆合并为一条。需提供条目 id 与当前版本号 expectedRevision。';
+
+  @override
+  Map<String, dynamic> get inputSchema => const {
+    'type': 'object',
+    'properties': {
+      'description': toolDescriptionSchemaProperty,
+      'id': {'type': 'string', 'minLength': 1},
+      'expectedRevision': {'type': 'integer', 'minimum': 1},
+      'content': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
+      'category': {'type': 'string', 'enum': _memoryCategoryValues},
+      'enabled': {'type': 'boolean'},
+      'pinned': {'type': 'boolean'},
+      'expiresAt': {'type': 'string'},
+      'clearExpiresAt': {'type': 'boolean'},
+      'mergeIds': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'maxItems': 10,
+      },
+      'expectedMergeRevisions': {
+        'type': 'object',
+        'additionalProperties': {'type': 'integer', 'minimum': 1},
+      },
+    },
+    'required': ['id', 'expectedRevision'],
+    'additionalProperties': false,
+  };
+
+  @override
+  Set<String> get requiredCapabilities => const {};
+
+  @override
+  ToolPolicy get defaultPolicy =>
+      auth.effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask;
+
+  @override
+  String describeAction(Map<String, dynamic> arguments) {
+    final id = arguments['id'] ?? '';
+    if (arguments['mergeIds'] is List &&
+        (arguments['mergeIds'] as List).isNotEmpty) {
+      return '合并记忆 $id';
+    }
+    if (arguments['enabled'] == false) return '停用记忆 $id';
+    if (arguments['content'] case final String content
+        when content.isNotEmpty) {
+      return '更新记忆 $id：$content';
+    }
+    return '修改记忆 $id';
+  }
+
+  @override
+  String? validateArguments(Map<String, dynamic> arguments) {
+    if (arguments['id'] is! String ||
+        (arguments['id'] as String).trim().isEmpty) {
+      return '缺少记忆 id';
+    }
+    if (arguments['expectedRevision'] is! int ||
+        (arguments['expectedRevision'] as int) < 1) {
+      return '缺少有效的 expectedRevision';
+    }
+    final hasChange =
+        arguments.containsKey('content') ||
+        arguments.containsKey('category') ||
+        arguments.containsKey('enabled') ||
+        arguments.containsKey('pinned') ||
+        arguments.containsKey('expiresAt') ||
+        arguments.containsKey('clearExpiresAt') ||
+        (arguments['mergeIds'] is List &&
+            (arguments['mergeIds'] as List).isNotEmpty);
+    if (!hasChange) return '至少需要指定一项变更字段';
+    if (arguments['content'] case final String content) {
+      if (content.trim().isEmpty || content.length > 2000) {
+        return '记忆内容需为 1–2000 字';
+      }
+    }
+    if (arguments['category'] != null &&
+        !_memoryCategoryValues.contains(arguments['category'])) {
+      return '记忆分类无效';
+    }
+    if (arguments['expiresAt'] case final String raw when raw.isNotEmpty) {
+      if (DateTime.tryParse(raw) == null) return 'expiresAt 时间格式无效';
+    }
+    if (arguments['mergeIds'] is List &&
+        (arguments['mergeIds'] as List).isNotEmpty &&
+        (arguments['content'] is! String ||
+            (arguments['content'] as String).trim().isEmpty)) {
+      return '合并记忆时必须提供合并后的 content';
+    }
+    return null;
+  }
+
+  @override
+  Future<ToolOutcome> execute(
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation, {
+    ToolProgress? onProgress,
+  }) async {
+    cancellation.throwIfCancelled();
+    final livePolicy = await auth.resolveLivePolicy();
+    cancellation.throwIfCancelled();
+    if (livePolicy.isTemporarySession ||
+        !livePolicy.personalizationEnabled ||
+        !livePolicy.canWriteMemory) {
+      return const ToolOutcome.failure('当前策略不允许修改长期记忆');
+    }
+
+    final id = (arguments['id'] as String).trim();
+    final existing = await repository.getById(id);
+    if (existing == null) {
+      return const ToolOutcome.failure('目标记忆不存在或已删除');
+    }
+    if (!_scopeAllowedForWrite(
+      livePolicy.memoryWriteScope,
+      existing.scopeType,
+      existing.ownerId,
+      assistantId: auth.assistantId,
+      projectId: auth.projectId,
+    )) {
+      return const ToolOutcome.failure('目标记忆不在当前允许写入的作用域内');
+    }
+    final rawExpectedRevision = arguments['expectedRevision'];
+    if (rawExpectedRevision is! int || rawExpectedRevision < 1) {
+      return const ToolOutcome.failure('更新记忆需要提供有效的 expectedRevision');
+    }
+    final expectedRevision = rawExpectedRevision;
+
+    final sourceRef = MemorySourceRef(
+      conversationId: context.conversationId,
+      messageId: sourceMessageId,
+      runId: context.runId,
+      recordedAt: DateTime.now(),
+    );
+    final category = arguments['category'] is String
+        ? MemoryCategory.fromName(arguments['category'] as String)
+        : null;
+    final mergeIds = [
+      for (final item in arguments['mergeIds'] as List? ?? const [])
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+
+    try {
+      final MemoryEntry updated;
+      if (mergeIds.isNotEmpty) {
+        final rawRevMap = arguments['expectedMergeRevisions'] as Map?;
+        final mergeRevs = <String, int>{
+          if (rawRevMap != null)
+            for (final e in rawRevMap.entries)
+              if (e.key is String && e.value is int)
+                e.key as String: e.value as int,
+        };
+        updated = await repository.merge(
+          targetId: id,
+          mergeIds: mergeIds,
+          mergedContent: arguments['content'] as String,
+          expectedTargetRevision: expectedRevision,
+          expectedMergeRevisions: mergeRevs,
+          category: category,
+          pinned: arguments['pinned'] as bool?,
+          extraSources: [sourceRef],
+          expectedScopeType: existing.scopeType,
+          expectedOwnerId: existing.ownerId,
+          actor: 'mainModel',
+        );
+      } else {
+        final rawExpires = arguments['expiresAt'] as String?;
+        final clearExpires =
+            arguments['clearExpiresAt'] == true ||
+            (rawExpires != null && rawExpires.isEmpty);
+        updated = await repository.update(
+          id,
+          content: arguments['content'] as String?,
+          enabled: arguments['enabled'] as bool?,
+          category: category,
+          pinned: arguments['pinned'] as bool?,
+          expiresAt: rawExpires != null && rawExpires.isNotEmpty
+              ? DateTime.tryParse(rawExpires)
+              : null,
+          clearExpiresAt: clearExpires,
+          appendSources: [sourceRef],
+          sourceType: arguments['content'] != null
+              ? MemorySourceType.modelExplicitTool
+              : null,
+          confirmedAt: arguments['content'] != null ? DateTime.now() : null,
+          expectedRevision: expectedRevision,
+          expectedScopeType: existing.scopeType,
+          expectedOwnerId: existing.ownerId,
+          actor: 'mainModel',
+        );
+      }
+      return ToolOutcome.success(
+        jsonEncode({
+          'action': mergeIds.isNotEmpty ? 'merge' : 'update',
+          'id': updated.id,
+          'revision': updated.revision,
+          'scope': updated.scopeType.name,
+          'category': updated.category.name,
+          'enabled': updated.enabled,
+          'pinned': updated.pinned,
+          'content': updated.content,
+          'message':
+              '已更新${_scopeName(updated.scopeType)}记忆 ${updated.id}（v${updated.revision}）',
+        }),
+      );
+    } on Failure catch (e) {
+      return ToolOutcome.failure(e.userMessage);
+    }
+  }
+}
+
+/// 删除指定长期记忆的工具（`delete_memory`），支持附带最小化遗忘抑制记录。
+class DeleteMemoryTool extends Tool {
+  const DeleteMemoryTool({required this.repository, required this.auth});
+
+  static const toolName = 'delete_memory';
+
+  final MemoryRepository repository;
+  final MemoryToolAuth auth;
+
+  Future<ToolPolicy> currentPolicy() => auth.currentPolicy(isWrite: true);
+
+  @override
+  String get name => toolName;
+
+  @override
+  String get description => '删除指定的长期记忆条目；同步失效关联摘要与索引，可选记录遗忘抑制以防止自动整理从旧聊天重新提取。';
+
+  @override
+  Map<String, dynamic> get inputSchema => const {
+    'type': 'object',
+    'properties': {
+      'description': toolDescriptionSchemaProperty,
+      'id': {'type': 'string', 'minLength': 1},
+      'expectedRevision': {'type': 'integer', 'minimum': 1},
+      'suppress': {'type': 'boolean'},
+      'suppressionTopic': {'type': 'string', 'maxLength': 80},
+    },
+    'required': ['id'],
+    'additionalProperties': false,
+  };
+
+  @override
+  Set<String> get requiredCapabilities => const {};
+
+  @override
+  ToolPolicy get defaultPolicy =>
+      auth.effectivePolicy?.memoryWriteApproval ?? ToolPolicy.ask;
+
+  @override
+  String describeAction(Map<String, dynamic> arguments) {
+    final id = arguments['id'] ?? '';
+    final suppress = arguments['suppress'] == true;
+    return suppress ? '删除记忆 $id 并记录遗忘抑制' : '删除记忆 $id';
+  }
+
+  @override
+  String? validateArguments(Map<String, dynamic> arguments) {
+    if (arguments['id'] is! String ||
+        (arguments['id'] as String).trim().isEmpty) {
+      return '缺少记忆 id';
+    }
+    if (arguments['expectedRevision'] != null &&
+        (arguments['expectedRevision'] is! int ||
+            (arguments['expectedRevision'] as int) < 1)) {
+      return 'expectedRevision 须为正整数';
+    }
+    if (arguments['suppressionTopic'] case final String topic
+        when topic.length > 80) {
+      return 'suppressionTopic 最多 80 字';
+    }
+    return null;
+  }
+
+  @override
+  Future<ToolOutcome> execute(
+    Map<String, dynamic> arguments,
+    ToolContext context,
+    RunCancellation cancellation, {
+    ToolProgress? onProgress,
+  }) async {
+    cancellation.throwIfCancelled();
+    final livePolicy = await auth.resolveLivePolicy();
+    cancellation.throwIfCancelled();
+    if (livePolicy.isTemporarySession ||
+        !livePolicy.personalizationEnabled ||
+        !livePolicy.canWriteMemory) {
+      return const ToolOutcome.failure('当前策略不允许删除长期记忆');
+    }
+
+    final id = (arguments['id'] as String).trim();
+    final existing = await repository.getById(id);
+    if (existing == null) {
+      return const ToolOutcome.failure('目标记忆不存在或已删除');
+    }
+    if (!_scopeAllowedForWrite(
+      livePolicy.memoryWriteScope,
+      existing.scopeType,
+      existing.ownerId,
+      assistantId: auth.assistantId,
+      projectId: auth.projectId,
+    )) {
+      return const ToolOutcome.failure('目标记忆不在当前允许操作的作用域内');
+    }
+
+    final suppress = arguments['suppress'] == true;
+    try {
+      await repository.delete(
+        id,
+        expectedRevision: arguments['expectedRevision'] as int?,
+        expectedScopeType: existing.scopeType,
+        expectedOwnerId: existing.ownerId,
+        suppress: suppress,
+        suppressionTopic: arguments['suppressionTopic'] as String?,
+        actor: 'mainModel',
+      );
+      return ToolOutcome.success(
+        jsonEncode({
+          'action': 'delete',
+          'id': id,
+          'scope': existing.scopeType.name,
+          'suppressed': suppress,
+          'message': suppress
+              ? '已删除${_scopeName(existing.scopeType)}记忆 $id，并记录遗忘抑制'
+              : '已删除${_scopeName(existing.scopeType)}记忆 $id',
+        }),
+      );
+    } on Failure catch (e) {
+      return ToolOutcome.failure(e.userMessage);
+    }
   }
 }

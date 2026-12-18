@@ -78,7 +78,7 @@ final class ConversationMediaContextProvider
 }
 
 String _$conversationMediaContextHash() =>
-    r'c94243ff7fe7b76917618c1341403c0bfb268abc';
+    r'b8235a30e970dd5f384ba87bec186d89fd27b9d6';
 
 /// 读取当前会话的 Markdown 媒体宿主机路径上下文；工作区服务不可用时自动优雅降级。
 

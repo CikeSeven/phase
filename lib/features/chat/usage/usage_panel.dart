@@ -20,6 +20,7 @@ import '../../../data/repositories/agent_run_repository.dart';
 import '../../../data/repositories/model_request_repository.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../core/widgets/icons/icons.dart';
+import '../context/context_debug_sheet.dart';
 
 String cacheRateLabel(double? rate) => rate == null
     ? '不适用'
@@ -41,6 +42,7 @@ String requestPurposeLabel(ModelRequestPurpose purpose) => switch (purpose) {
   ModelRequestPurpose.turnPrefixSummary => '任务前缀摘要',
   ModelRequestPurpose.conversationTitle => '会话标题',
   ModelRequestPurpose.subagent => '子代理',
+  ModelRequestPurpose.memoryConsolidation => '自动记忆整理',
 };
 
 String requestStatusLabel(ModelRequestStatus status) => switch (status) {
@@ -349,6 +351,7 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
               ModelRequestPurpose.contextSummary,
               ModelRequestPurpose.turnPrefixSummary,
               ModelRequestPurpose.conversationTitle,
+              ModelRequestPurpose.memoryConsolidation,
             ])
               if (totals.requests.any((r) => r.purpose == purpose))
                 Padding(
@@ -363,6 +366,21 @@ class _UsagePanelState extends ConsumerState<UsagePanel> {
                     ),
                   ),
                 ),
+            const SizedBox(height: 12),
+            QiaoyueGroupedCard(
+              children: [
+                QiaoyueSettingsRow(
+                  key: const ValueKey('open-context-debug-sheet'),
+                  icon: QiaoyueIcons.logs,
+                  title: '上下文调试',
+                  subtitle: '查看最近装配来源、预算分桶与自动整理统计',
+                  onTap: () => showContextDebugSheet(
+                    context,
+                    conversationId: widget.conversationId,
+                  ),
+                ),
+              ],
+            ),
             if (visible.isNotEmpty) ...[
               const SizedBox(height: 12),
               const QiaoyueSectionHeader(title: '请求明细'),

@@ -40,6 +40,7 @@ import 'tool_diff_view.dart';
 import 'tool_manage_mcp_panel.dart';
 import 'tool_mcp_proxy_panel.dart';
 import 'tool_mcp_resource_prompt_panel.dart';
+import 'tool_memory_history_panel.dart';
 import 'tool_panel_scroll_box.dart';
 import 'tool_presentation.dart';
 import 'tool_header_icon.dart';
@@ -1204,10 +1205,32 @@ class _ToolCardState extends State<ToolCard>
       );
     }
 
-    // 10. 记忆读写（read_memory / write_memory）
-    if (record.toolName == 'read_memory' || record.toolName == 'write_memory') {
+    // 10. 记忆管理（read_memory / write_memory / update_memory / delete_memory）
+    if (record.toolName == 'read_memory' ||
+        record.toolName == 'write_memory' ||
+        record.toolName == 'update_memory' ||
+        record.toolName == 'delete_memory') {
       return wrapWithExtras(
-        _buildMemoryPanel(context, record, display),
+        ToolMemoryPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
+        extraArtifacts: artifacts,
+      );
+    }
+
+    // 10b. 跨会话历史检索与有界回读（search_history / read_conversation）
+    if (record.toolName == 'search_history' ||
+        record.toolName == 'read_conversation') {
+      return wrapWithExtras(
+        ToolCrossConversationPanel(
+          record: record,
+          output: display.output ?? '',
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+        ),
         extraArtifacts: artifacts,
       );
     }
@@ -2486,77 +2509,6 @@ class _ToolCardState extends State<ToolCard>
       return _buildRunningPlaceholder(record);
     }
     return const SizedBox.shrink();
-  }
-
-  /// 记忆读写面板（read_memory / write_memory）。
-  Widget _buildMemoryPanel(
-    BuildContext context,
-    ToolCallRecord record,
-    ToolCallDisplay display,
-  ) {
-    final qy = context.qy;
-    final failed = record.status == ToolCallStatus.failed;
-    if (failed) {
-      return _buildErrorBanner(
-        context,
-        display.output?.isNotEmpty == true ? display.output! : '记忆操作失败',
-      );
-    }
-    final scope = (record.arguments['scope'] as String?) ?? '全局';
-    final content = record.toolName == 'write_memory'
-        ? ((record.arguments['content'] as String?) ?? (display.output ?? ''))
-        : (display.output?.isNotEmpty == true
-              ? display.output!
-              : (record.arguments['query'] as String? ?? ''));
-    return Container(
-      decoration: BoxDecoration(
-        color: qy.code,
-        borderRadius: AppRadius.innerAll,
-        border: Border.all(color: qy.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: qy.tag,
-                  borderRadius: AppRadius.tagAll,
-                ),
-                child: Text(
-                  scope == 'project'
-                      ? '项目'
-                      : (scope == 'global' ? '全局' : scope),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink3,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          ToolPanelScrollBox(
-            defaultMaxHeight: 220,
-            previewMaxHeight: 108,
-            pinnedMaxHeight: 420,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: SelectionArea(
-              child: Text(
-                content.isEmpty ? '（无内容）' : content,
-                key: ValueKey('tool-result-${record.id}'),
-                style: TextStyle(fontSize: 13, height: 20 / 13, color: qy.ink),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   /// MCP 工具卡片面板（MCP 墨底标牌 + 服务名 + 工具名 + 虚线参数表 + 结果）。

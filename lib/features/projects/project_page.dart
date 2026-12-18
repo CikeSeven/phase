@@ -9,6 +9,7 @@ import '../../core/theme/app_control_style.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_option_sheet.dart';
@@ -20,6 +21,7 @@ import '../../data/models/conversation.dart';
 import '../../data/models/conversation_search_result.dart';
 import '../../data/models/project.dart';
 import '../../data/models/ssh_profile.dart';
+import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/ssh_profile_repository.dart';
 import '../../data/repositories/workspace_repository.dart';
 import '../chat/chat_controller.dart';
@@ -253,6 +255,7 @@ class _ProjectPageState extends ConsumerState<ProjectPage> {
                         '/settings/workspaces/${project.workspaceId}',
                       ),
                     ),
+                    _ProjectInstructionsRow(project: project),
                     _ProjectSshBindingRow(workspaceId: project.workspaceId),
                   ],
                 ),
@@ -608,6 +611,105 @@ class _ProjectSshBindingRow extends ConsumerWidget {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(buildAppSnackBar(content: Text(failure.userMessage)));
+    }
+  }
+}
+
+class _ProjectInstructionsRow extends ConsumerWidget {
+  const _ProjectInstructionsRow({required this.project});
+
+  final Project project;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasInstructions = project.instructions.trim().isNotEmpty;
+    final hasDescription = project.description.trim().isNotEmpty;
+    final subtitle = hasInstructions
+        ? project.instructions.trim()
+        : (hasDescription
+              ? project.description.trim()
+              : '设置项目背景与专属指令，仅本项目会话生效');
+    return QiaoyueSettingsRow(
+      key: const ValueKey('project-instructions'),
+      icon: QiaoyueIcons.prompt,
+      title: '项目说明与指令',
+      subtitle: subtitle,
+      trailing: hasInstructions
+          ? const QiaoyueStatusPill(
+              label: '已配置',
+              tone: QiaoyuePillTone.ready,
+              showDot: false,
+            )
+          : null,
+      onTap: () => _openEditor(context, ref),
+    );
+  }
+
+  Future<void> _openEditor(BuildContext context, WidgetRef ref) async {
+    final descController = TextEditingController(text: project.description);
+    final instController = TextEditingController(text: project.instructions);
+    try {
+      final saved = await showAppDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AppDialog(
+          title: '项目说明与指令',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const QiaoyueFieldLabel('项目说明'),
+              TextField(
+                key: const ValueKey('project-description-field'),
+                controller: descController,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(hintText: '一句话概括项目目标与技术栈'),
+              ),
+              const SizedBox(height: 12),
+              const QiaoyueFieldLabel('项目指令'),
+              TextField(
+                key: const ValueKey('project-instructions-field'),
+                controller: instController,
+                minLines: 3,
+                maxLines: 8,
+                decoration: const InputDecoration(
+                  hintText: '本项目会话共同遵循的规范、约定或上下文约束',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('save-project-instructions'),
+              style: AppControlStyle.inkPrimary(dialogContext, compact: true),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (saved != true || !context.mounted) return;
+      final repo = await ref.read(projectRepositoryProvider.future);
+      await repo.updateDetails(
+        project.id,
+        description: descController.text.trim(),
+        instructions: instController.text.trim(),
+      );
+      ref.invalidate(projectProvider(project.id));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(buildAppSnackBar(content: const Text('已保存项目说明与指令')));
+    } on Failure catch (failure) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(buildAppSnackBar(content: Text(failure.userMessage)));
+    } finally {
+      descController.dispose();
+      instController.dispose();
     }
   }
 }

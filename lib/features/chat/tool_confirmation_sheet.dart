@@ -27,6 +27,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_mcp_resource_prompt_panel.dart';
+import '../tools/tool_memory_history_panel.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_question_panel.dart';
 import '../tools/tool_skill_panel.dart';
@@ -300,6 +301,11 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
       ),
       'delegate_task' => ToolSubagentPanel(
         record: record,
+        onCopy: (text, label) => _copyText(context, text, label),
+      ),
+      'write_memory' || 'update_memory' || 'delete_memory' => ToolMemoryPanel(
+        record: record,
+        output: '',
         onCopy: (text, label) => _copyText(context, text, label),
       ),
       'ask_question' => ToolQuestionPanel(

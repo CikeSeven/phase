@@ -307,6 +307,7 @@ class ModelTurnRunner {
     required String? parentId,
     required ContextMeasurement? inputMeasurement,
     required ProviderRuntimeCredentials credentials,
+    Map<String, dynamic>? personalizationSnapshot,
   }) async {
     final run = _run;
     final repository = _repository;
@@ -336,7 +337,10 @@ class ModelTurnRunner {
         protocol: run.configuration.connection.protocol,
         requestedModelId: selection.model,
         assistantMessageId: assistantMessage.id,
-        contextSnapshot: inputMeasurement?.toSnapshot() ?? const {},
+        contextSnapshot: {
+          ...?inputMeasurement?.toSnapshot(),
+          'personalization': ?personalizationSnapshot,
+        },
         createdAt: DateTime.now(),
       ),
     );
@@ -787,6 +791,8 @@ class ModelTurnRunner {
           parentId: attemptParentId,
           inputMeasurement: context.measurement,
           credentials: credentials,
+          personalizationSnapshot: context.personalizationDiagnostics
+              ?.toSafeMetadataJson(),
         );
         if (isCancelled || turn.cancelled || turn.steered) return turn;
         final error = _streamError;

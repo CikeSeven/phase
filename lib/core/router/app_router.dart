@@ -20,6 +20,7 @@ import '../../features/chat/html_preview_page.dart';
 import '../../features/providers_config/provider_edit_page.dart';
 import '../../features/providers_config/providers_page.dart';
 import '../../features/settings/model_routing_page.dart';
+import '../../features/settings/personalization_page.dart';
 import '../../features/settings/settings_appearance_page.dart';
 import '../../features/settings/settings_page.dart';
 import '../../features/tools/run_recovery_page.dart';
@@ -144,6 +145,11 @@ GoRouter appRouter(Ref ref) {
                 ),
               ),
             ],
+          ),
+          GoRoute(
+            path: 'personalization',
+            pageBuilder: (context, state) =>
+                materialPage(state, const PersonalizationPage()),
           ),
           GoRoute(
             path: 'memories',

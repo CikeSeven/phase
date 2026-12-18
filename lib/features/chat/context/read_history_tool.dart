@@ -12,6 +12,7 @@ import '../../mcp/mcp_proxy_tools.dart';
 import '../../skills/read_skill_tool.dart';
 import '../../memory/memory_tools.dart';
 import '../../web_search/web_tools.dart';
+import 'cross_conversation_tools.dart';
 
 /// 宿主类型白名单；不接受 MCP 自报的 readOnly 或同名工具。
 bool historyReadOnlyTool(Tool? tool) =>
@@ -24,6 +25,8 @@ bool historyReadOnlyTool(Tool? tool) =>
     tool is ReadSkillTool ||
     tool is McpSearchTool ||
     tool is ReadHistoryTool ||
+    tool is SearchHistoryTool ||
+    tool is ReadConversationTool ||
     (tool is MemoryTool && !tool.write);
 
 class ReadHistoryTool extends Tool {

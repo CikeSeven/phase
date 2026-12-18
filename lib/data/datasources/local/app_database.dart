@@ -20,6 +20,8 @@ import 'conversation_search_fts.dart';
 import 'database_key.dart';
 import 'key_store.dart';
 import 'mcp_server_scope_upgrade.dart';
+import 'memory_search_fts.dart';
+import 'personalization_schema_upgrade.dart';
 import 'workspace_schema_upgrade.dart';
 import 'project_schema_upgrade.dart';
 
@@ -87,6 +89,11 @@ class Models extends Table {
 class Assistants extends Table {
   TextColumn get id => text()();
   TextColumn get name => text().withLength(min: 1, max: 100)();
+  TextColumn get avatar => text().nullable()();
+  TextColumn get bio => text().withDefault(const Constant(''))();
+  TextColumn get identity => text().withDefault(const Constant(''))();
+  TextColumn get persona => text().withDefault(const Constant(''))();
+  TextColumn get styleOverride => text().nullable()();
   TextColumn get systemPrompt => text().withDefault(const Constant(''))();
 
   /// ModelSelection 的 JSON；未设置默认模型时为 null。
@@ -96,6 +103,9 @@ class Assistants extends Table {
   TextColumn get mcpServerIdsJson => text().withDefault(const Constant('[]'))();
   TextColumn get memoryScope =>
       text().withDefault(const Constant('disabled'))();
+
+  /// 助手级精细记忆与上下文策略覆盖（AssistantContextPolicy JSON）；为空时按 memoryScope 兼容解析。
+  TextColumn get contextPolicyJson => text().nullable()();
   TextColumn get skillIdsJson => text().withDefault(const Constant('[]'))();
   DateTimeColumn get createdAt => dateTime()();
 
@@ -130,6 +140,12 @@ class Conversations extends Table {
     Constant(PermissionMode.basic.name),
   )();
   BoolColumn get pinned => boolean().withDefault(const Constant(false))();
+
+  /// 临时会话标记：默认不读写个性化记忆与跨会话历史，不进入自动整理。
+  BoolColumn get isTemporary => boolean().withDefault(const Constant(false))();
+
+  /// 会话级临时上下文收紧策略（SessionContextPolicy JSON）。
+  TextColumn get sessionContextPolicyJson => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 
@@ -343,6 +359,8 @@ class Workspaces extends Table {
 class Projects extends Table {
   TextColumn get id => text()();
   TextColumn get name => text().withLength(min: 1, max: 100)();
+  TextColumn get description => text().withDefault(const Constant(''))();
+  TextColumn get instructions => text().withDefault(const Constant(''))();
   TextColumn get workspaceId => text().unique().references(
     Workspaces,
     #id,
@@ -448,12 +466,126 @@ class UsageArchives extends Table {
 class MemoryEntries extends Table {
   TextColumn get id => text()();
   TextColumn get assistantId => text().nullable()();
+  TextColumn get scopeType => text().withDefault(const Constant('global'))();
+  TextColumn get ownerId => text().nullable()();
+  TextColumn get category => text().withDefault(const Constant('fact'))();
+  TextColumn get sourceType =>
+      text().withDefault(const Constant('userEdited'))();
   TextColumn get sourceMessageId => text().nullable()();
   TextColumn get sourceRunId => text().nullable()();
+  TextColumn get sourcesJson => text().withDefault(const Constant('[]'))();
+  IntColumn get revision => integer().withDefault(const Constant(1))();
+  BoolColumn get pinned => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get expiresAt => dateTime().nullable()();
+  DateTimeColumn get confirmedAt => dateTime().nullable()();
+  TextColumn get embeddingJson => text().nullable()();
   TextColumn get content => text()();
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 全局个性化配置单行表（加密库内存储用户档案、指令、偏好、预算与整理策略）。
+@DataClassName('PersonalizationConfigRow')
+class PersonalizationConfigs extends Table {
+  TextColumn get id => text()();
+  TextColumn get payloadJson => text().withDefault(const Constant('{}'))();
+  DateTimeColumn get updatedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 基于有效长期记忆条目的可重建派生摘要；源条目变更或停用时同步失效。
+@DataClassName('MemorySummaryRow')
+class MemorySummaries extends Table {
+  TextColumn get id => text()();
+  TextColumn get scopeType => text()();
+  TextColumn get ownerId => text().nullable()();
+  TextColumn get content => text()();
+  TextColumn get sourceEntryIdsJson =>
+      text().withDefault(const Constant('[]'))();
+  TextColumn get sourceRevisionsJson =>
+      text().withDefault(const Constant('{}'))();
+  IntColumn get version => integer().withDefault(const Constant(1))();
+  BoolColumn get valid => boolean().withDefault(const Constant(true))();
+  TextColumn get sourceModel => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 最小化遗忘抑制记录：阻止自动整理从旧聊天来源重新提取已被拒绝的信息。
+@DataClassName('MemorySuppressionRow')
+class MemorySuppressions extends Table {
+  TextColumn get id => text()();
+  TextColumn get scopeType => text()();
+  TextColumn get ownerId => text().nullable()();
+  TextColumn get fingerprint => text()();
+  TextColumn get topicLabel => text()();
+  TextColumn get keywordsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get sourceMessageIdsJson =>
+      text().withDefault(const Constant('[]'))();
+  DateTimeColumn get createdAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 长期记忆变更审计记录。
+@DataClassName('MemoryChangeLogRow')
+class MemoryChangeLogs extends Table {
+  TextColumn get id => text()();
+  TextColumn get memoryId => text()();
+  TextColumn get action => text()();
+  TextColumn get actor => text()();
+  TextColumn get scopeType => text()();
+  TextColumn get ownerId => text().nullable()();
+  IntColumn get previousRevision => integer().nullable()();
+  IntColumn get newRevision => integer().nullable()();
+  TextColumn get summary => text()();
+  DateTimeColumn get createdAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 异步记忆整理（Dreaming）会话级增量检查点。
+@DataClassName('MemoryConsolidationCheckpointRow')
+class MemoryConsolidationCheckpoints extends Table {
+  TextColumn get conversationId =>
+      text().references(Conversations, #id, onDelete: KeyAction.cascade)();
+  TextColumn get lastMessageId => text().nullable()();
+  DateTimeColumn get lastMessageAt => dateTime().nullable()();
+  IntColumn get messageCount => integer().withDefault(const Constant(0))();
+  TextColumn get versionHash => text().withDefault(const Constant(''))();
+  DateTimeColumn get updatedAt => dateTime()();
+  @override
+  Set<Column> get primaryKey => {conversationId};
+}
+
+/// 异步记忆整理（Dreaming）持久化任务队列与独立用量/费用统计。
+@DataClassName('MemoryConsolidationJobRow')
+class MemoryConsolidationJobs extends Table {
+  TextColumn get id => text()();
+  TextColumn get idempotencyKey => text().unique()();
+  TextColumn get conversationId => text()();
+  TextColumn get assistantId => text().nullable()();
+  TextColumn get projectId => text().nullable()();
+  TextColumn get scopeSnapshotJson =>
+      text().withDefault(const Constant('{}'))();
+  TextColumn get messageIdsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get sourceVersionHash => text()();
+  TextColumn get status => text()();
+  TextColumn get candidateOpsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get modelProfileId => text().nullable()();
+  TextColumn get modelId => text().nullable()();
+  TextColumn get usageJson => text().nullable()();
+  IntColumn get latencyMs => integer().nullable()();
+  RealColumn get estimatedCostUsd => real().nullable()();
+  TextColumn get errorMessage => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get startedAt => dateTime().nullable()();
+  DateTimeColumn get finishedAt => dateTime().nullable()();
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -518,6 +650,12 @@ class SideAskMessages extends Table {
     ModelRequests,
     UsageArchives,
     MemoryEntries,
+    PersonalizationConfigs,
+    MemorySummaries,
+    MemorySuppressions,
+    MemoryChangeLogs,
+    MemoryConsolidationCheckpoints,
+    MemoryConsolidationJobs,
     CommandTasks,
     SideAskThreads,
     SideAskMessages,
@@ -527,14 +665,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列。
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 21 || to != 22) {
+      if (from < 10 || from > 22 || to != 23) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -706,11 +844,14 @@ class AppDatabase extends _$AppDatabase {
               await migrator.addColumn(mcpServers, mcpServers.capabilitiesJson);
             }
           }
+          if (from < 23) {
+            await upgradePersonalizationSchema(this, migrator);
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 22 保数据升级已提交');
+      AppLogger.info('数据库 $from → 23 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );
@@ -718,6 +859,7 @@ class AppDatabase extends _$AppDatabase {
   /// 每次打开都确保外键与索引就绪（建表、升级后都会执行）。
   Future<void> _prepareDatabase(OpeningDetails details) async {
     await ensureMessageSearchFtsTables(this);
+    await ensureMemorySearchFtsTables(this);
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_workspaces_ssh_profile '
       'ON workspaces (ssh_profile_id)',
@@ -786,6 +928,21 @@ class AppDatabase extends _$AppDatabase {
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_memory_scope ON memory_entries (assistant_id, enabled, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_memory_scope_owner ON memory_entries (scope_type, owner_id, enabled, pinned DESC, updated_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_memory_summaries_scope ON memory_summaries (scope_type, owner_id, valid)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_memory_suppressions_scope ON memory_suppressions (scope_type, owner_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_memory_change_logs_memory ON memory_change_logs (memory_id, created_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_memory_consolidation_jobs_status ON memory_consolidation_jobs (status, created_at DESC)',
     );
     // 引用约束需要显式打开；索引围绕实际查询建立。
     await customStatement('PRAGMA foreign_keys = ON');

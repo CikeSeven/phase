@@ -17,6 +17,7 @@ import '../../data/models/memory_entry.dart';
 import '../../data/models/message_part.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
+import '../../data/models/personalization.dart';
 import '../../data/models/conversation.dart';
 import '../../data/models/command_task.dart';
 import '../../data/models/reasoning_effort.dart';
@@ -31,6 +32,7 @@ import '../browser/browser_driver.dart';
 import '../browser/workbench/side_ask/side_ask_controller.dart';
 import '../browser/workbench/workbench_controller.dart';
 import '../execution/execution_controller.dart';
+import '../memory/dreaming/dreaming_scheduler.dart';
 import '../settings/default_permission_mode_controller.dart';
 import '../tools/run_recovery_controller.dart';
 import '../tools/tool.dart';
@@ -80,6 +82,7 @@ part 'chat_controller.g.dart';
     chatContextCoordinator,
     modelTurnRunnerFactory,
     conversationTitleGenerator,
+    dreamingScheduler,
   ],
 )
 class ChatController extends _$ChatController {
@@ -201,10 +204,45 @@ class ChatController extends _$ChatController {
     }
   }
 
-  void startNewConversation({String? projectId}) {
+  void startNewConversation({String? projectId, bool isTemporary = false}) {
     _viewRevision++;
-    ref.read(activeConversationProvider.notifier).clear(projectId: projectId);
+    ref
+        .read(activeConversationProvider.notifier)
+        .clear(projectId: projectId, isTemporary: isTemporary);
     state = state.selectConversation(null);
+  }
+
+  /// 切换当前会话（含未落库草稿）的临时会话标记；开启后不读写个性化记忆与跨会话历史。
+  Future<void> setTemporarySession({required bool isTemporary}) async {
+    final active = ref.read(activeConversationProvider);
+    if (active.conversationId == null) {
+      ref.read(activeConversationProvider.notifier).draftTemporary(isTemporary);
+      return;
+    }
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    await repository.setTemporary(
+      active.conversationId!,
+      isTemporary: isTemporary,
+    );
+    if (ref.mounted) {
+      ref.invalidate(conversationThreadProvider(active.conversationId!));
+    }
+  }
+
+  /// 更新当前会话（含未落库草稿）的临时个性化限制策略。
+  Future<void> setSessionContextPolicy(SessionContextPolicy policy) async {
+    final active = ref.read(activeConversationProvider);
+    if (active.conversationId == null) {
+      ref
+          .read(activeConversationProvider.notifier)
+          .draftSessionPolicy(policy.isDefault ? null : policy);
+      return;
+    }
+    final repository = await ref.read(conversationRepositoryProvider.future);
+    await repository.setSessionContextPolicy(active.conversationId!, policy);
+    if (ref.mounted) {
+      ref.invalidate(conversationThreadProvider(active.conversationId!));
+    }
   }
 
   void clearCompleted(String conversationId) {
@@ -363,22 +401,37 @@ class ChatController extends _$ChatController {
   /// 新建助手（名称必填，其余留空表示未设置）。
   Future<Assistant> createAssistant({
     required String name,
+    String? avatar,
+    String bio = '',
+    String identity = '',
+    String persona = '',
+    String? styleOverride,
     String systemPrompt = '',
     model.ModelSelection? defaultModelSelection,
     Set<String> mcpServerIds = const {},
     Set<String> skillIds = const {},
     MemoryScope memoryScope = MemoryScope.disabled,
+    AssistantContextPolicy? contextPolicy,
   }) {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
+      final normalizedStyle = styleOverride?.trim();
       final assistant = Assistant(
         id: generateId(),
         name: name.trim(),
+        avatar: avatar?.trim().isEmpty == true ? null : avatar?.trim(),
+        bio: bio.trim(),
+        identity: identity.trim(),
+        persona: persona.trim(),
+        styleOverride: normalizedStyle == null || normalizedStyle.isEmpty
+            ? null
+            : normalizedStyle,
         systemPrompt: systemPrompt.trim(),
         defaultModelSelection: defaultModelSelection,
         mcpServerIds: mcpServerIds,
         skillIds: skillIds,
         memoryScope: memoryScope,
+        contextPolicy: contextPolicy,
         createdAt: DateTime.now(),
       );
       await repository.save(assistant);
@@ -388,16 +441,25 @@ class ChatController extends _$ChatController {
     });
   }
 
-  /// 更新助手；未传的字段保持不变（含清空默认模型）。
+  /// 更新助手；未传的字段保持不变（含清空默认模型、风格覆盖或策略覆盖）。
   Future<Assistant> updateAssistant({
     required String id,
     required String name,
     required String systemPrompt,
+    String? avatar,
+    bool clearAvatar = false,
+    String? bio,
+    String? identity,
+    String? persona,
+    String? styleOverride,
+    bool clearStyleOverride = false,
     model.ModelSelection? defaultModelSelection,
     bool clearDefaultModel = false,
     Set<String>? mcpServerIds,
     Set<String>? skillIds,
     MemoryScope? memoryScope,
+    AssistantContextPolicy? contextPolicy,
+    bool clearContextPolicy = false,
   }) {
     return _guardAssistant('保存助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -405,17 +467,28 @@ class ChatController extends _$ChatController {
       if (existing == null) {
         throw const UnknownFailure('助手已不存在');
       }
-      final updated = Assistant(
-        id: existing.id,
+      final normalizedStyle = styleOverride?.trim();
+      final updated = existing.copyWith(
         name: name.trim(),
-        systemPrompt: systemPrompt.trim(),
-        defaultModelSelection: clearDefaultModel
+        avatar: avatar?.trim().isEmpty == true ? null : avatar?.trim(),
+        clearAvatar: clearAvatar,
+        bio: bio?.trim(),
+        identity: identity?.trim(),
+        persona: persona?.trim(),
+        styleOverride: normalizedStyle == null || normalizedStyle.isEmpty
             ? null
-            : (defaultModelSelection ?? existing.defaultModelSelection),
-        mcpServerIds: mcpServerIds ?? existing.mcpServerIds,
-        skillIds: skillIds ?? existing.skillIds,
-        memoryScope: memoryScope ?? existing.memoryScope,
-        createdAt: existing.createdAt,
+            : normalizedStyle,
+        clearStyleOverride:
+            clearStyleOverride ||
+            (styleOverride != null && styleOverride.trim().isEmpty),
+        systemPrompt: systemPrompt.trim(),
+        defaultModelSelection: defaultModelSelection,
+        clearDefaultModel: clearDefaultModel,
+        mcpServerIds: mcpServerIds,
+        skillIds: skillIds,
+        memoryScope: memoryScope,
+        contextPolicy: contextPolicy,
+        clearContextPolicy: clearContextPolicy,
       );
       await repository.save(updated);
       ref.invalidate(modelSelectionProvider);
@@ -749,12 +822,18 @@ class ChatController extends _$ChatController {
               permissions: permissions,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
+              isTemporary: active.draftTemporary,
+              sessionContextPolicy:
+                  active.draftSessionPolicy ?? const SessionContextPolicy(),
             )
           : await repository.createProjectConversation(
               active.projectId!,
               permissions: permissions,
               assistantId: assistant?.id,
               modelSelectionOverride: modelSelectionOverride,
+              isTemporary: active.draftTemporary,
+              sessionContextPolicy:
+                  active.draftSessionPolicy ?? const SessionContextPolicy(),
             );
       if (draftWorkingDirectory != null) {
         await repository.setWorkingDirectory(
@@ -1322,6 +1401,16 @@ class ChatController extends _$ChatController {
     } finally {
       await prepared.close(operation);
       await _refreshTailAnswerToolCallIdsIfNeeded(conversationId, repository);
+      if (ref.mounted) {
+        unawaited(
+          ref
+              .read(dreamingSchedulerProvider.future)
+              .then(
+                (scheduler) => scheduler.notifyTurnCompleted(conversationId),
+              )
+              .catchError((Object _) {}),
+        );
+      }
     }
     operation.throwIfCleanupFailed();
   }

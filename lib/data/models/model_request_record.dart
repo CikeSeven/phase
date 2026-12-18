@@ -6,6 +6,7 @@ enum ModelRequestPurpose {
   turnPrefixSummary,
   conversationTitle,
   subagent,
+  memoryConsolidation,
 }
 
 enum ModelRequestStatus {

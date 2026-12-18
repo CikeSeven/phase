@@ -22,8 +22,42 @@ class ProjectRepository {
     id: row.id,
     name: row.name,
     workspaceId: row.workspaceId,
+    description: row.description,
+    instructions: row.instructions,
     createdAt: row.createdAt,
   );
+
+  Future<Project> updateDetails(
+    String id, {
+    String? name,
+    String? description,
+    String? instructions,
+  }) => _records(() async {
+    final existing = await get(id);
+    if (existing == null) throw const OperationFailure('项目已不存在');
+    final nextName = name == null ? existing.name : name.trim();
+    if (nextName.isEmpty || nextName.length > 100) {
+      throw const OperationFailure('项目名称需为 1–100 个字符');
+    }
+    final nextDescription = description == null
+        ? existing.description
+        : description.trim();
+    final nextInstructions = instructions == null
+        ? existing.instructions
+        : instructions.trim();
+    await (db.update(db.projects)..where((t) => t.id.equals(id))).write(
+      ProjectsCompanion(
+        name: Value(nextName),
+        description: Value(nextDescription),
+        instructions: Value(nextInstructions),
+      ),
+    );
+    return existing.copyWith(
+      name: nextName,
+      description: nextDescription,
+      instructions: nextInstructions,
+    );
+  });
 
   Stream<List<Project>> watchProjects() async* {
     try {
@@ -59,11 +93,17 @@ class ProjectRepository {
     return row == null ? null : _project(row);
   });
 
-  Future<Project> create(String name) => _records(() async {
+  Future<Project> create(
+    String name, {
+    String description = '',
+    String instructions = '',
+  }) => _records(() async {
     final trimmed = name.trim();
     if (trimmed.isEmpty || trimmed.length > 100) {
       throw const OperationFailure('项目名称需为 1–100 个字符');
     }
+    final cleanDescription = description.trim();
+    final cleanInstructions = instructions.trim();
     final id = generateId();
     final workspace = await workspaces.create(
       trimmed,
@@ -77,6 +117,8 @@ class ProjectRepository {
                 id: id,
                 name: trimmed,
                 workspaceId: workspace.id,
+                description: Value(cleanDescription),
+                instructions: Value(cleanInstructions),
                 createdAt: workspace.createdAt,
               ),
             );
@@ -86,6 +128,8 @@ class ProjectRepository {
       id: id,
       name: trimmed,
       workspaceId: workspace.id,
+      description: cleanDescription,
+      instructions: cleanInstructions,
       createdAt: workspace.createdAt,
     );
   });

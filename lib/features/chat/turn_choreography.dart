@@ -645,7 +645,9 @@ StitchKind stitchKindForTool(
   }
   if (toolName == 'edit_file' ||
       toolName == 'write_file' ||
-      toolName == 'write_memory') {
+      toolName == 'write_memory' ||
+      toolName == 'update_memory' ||
+      toolName == 'delete_memory') {
     return StitchKind.edit;
   }
   if (toolName == 'manage_skill') {
@@ -1869,7 +1871,9 @@ InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
   'find' => InspectKind.find,
   'system_info' => InspectKind.info,
   'read_memory' => InspectKind.memory,
-  'read_history' => InspectKind.history,
+  'read_history' ||
+  'search_history' ||
+  'read_conversation' => InspectKind.history,
   'read_skill' => InspectKind.skill,
   'mcp_search' => InspectKind.mcpSearch,
   'mcp_resource' => InspectKind.mcpResource,
@@ -1891,7 +1895,7 @@ String _inspectTarget(
     'read_file' => (args['path'] as String?) ?? '',
     'list_files' => (args['path'] as String?) ?? '.',
     'grep' || 'find' => (args['pattern'] as String?) ?? '',
-    'read_memory' => (args['query'] as String?) ?? '',
+    'read_memory' || 'search_history' => (args['query'] as String?) ?? '',
     'read_skill' => ((args['name'] ?? args['skillId']) as String?) ?? '',
     'mcp_search' => ((args['query'] ?? args['server']) as String?) ?? '',
     'mcp_resource' => ((args['uri'] ?? args['server']) as String?) ?? '',
@@ -1934,7 +1938,11 @@ String _inspectLabel(
     InspectKind.find => target.isEmpty ? '查找文件' : '查找「$target」',
     InspectKind.info => '查看时间与时区',
     InspectKind.memory => target.isEmpty ? '检索记忆' : '检索「$target」',
-    InspectKind.history => '读取历史详情',
+    InspectKind.history => switch (toolName) {
+      'search_history' => target.isEmpty ? '搜索历史会话' : '搜索历史「$target」',
+      'read_conversation' => '回读历史会话',
+      _ => '读取历史详情',
+    },
     InspectKind.skill => target.isEmpty ? '读取 Skill' : '读取 Skill $target',
     InspectKind.mcpSearch => target.isEmpty ? '搜索 MCP 工具' : '搜索 MCP「$target」',
     InspectKind.mcpResource => target.isEmpty ? '查看 MCP 资源' : '读取资源 $target',

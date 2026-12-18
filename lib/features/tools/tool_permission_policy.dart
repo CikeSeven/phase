@@ -3,6 +3,7 @@ import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
 import '../browser/browser_tool.dart';
+import '../chat/context/cross_conversation_tools.dart';
 import '../chat/context/read_history_tool.dart';
 import '../commands/android_shell_tool.dart';
 import '../execution/platform_tools.dart';
@@ -105,9 +106,12 @@ ToolPermissionRequest permissionRequestFor(
     WebFetchTool() => ToolEffect.networkRequest,
     SystemInfoTool() ||
     ReadHistoryTool() ||
+    SearchHistoryTool() ||
+    ReadConversationTool() ||
     DelegateTaskTool() => ToolEffect.informationRead,
     MemoryTool(:final write) =>
       write ? ToolEffect.stateWrite : ToolEffect.informationRead,
+    UpdateMemoryTool() || DeleteMemoryTool() => ToolEffect.stateWrite,
     WaitForUserTool() || AskQuestionTool() => ToolEffect.userHandoff,
     ApplicationTool() =>
       tool.name == 'list_apps'

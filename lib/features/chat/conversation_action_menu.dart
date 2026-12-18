@@ -12,10 +12,12 @@ import '../../core/widgets/app_menu_anchor.dart';
 import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/models/conversation.dart';
+import '../../data/models/personalization.dart';
 import '../../data/repositories/conversation_repository.dart';
 import '../execution/execution_api.g.dart';
 import '../execution/execution_setup_controller.dart';
 import 'chat_controller.dart';
+import 'context/context_debug_sheet.dart';
 import 'conversation_export.dart';
 import 'conversation_export_sheet.dart';
 import '../../core/widgets/icons/icons.dart';
@@ -179,6 +181,60 @@ class _ConversationActionMenuState
           onPressed: () =>
               context.push('/conversations/${conversation.id}/tools'),
           child: const Text('执行记录'),
+        ),
+        AppMenuItemButton(
+          key: ValueKey('context-debug-${conversation.id}'),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.logs, size: 16),
+          onPressed: () =>
+              showContextDebugSheet(context, conversationId: conversation.id),
+          child: const Text('上下文调试'),
+        ),
+        AppMenuItemButton(
+          key: ValueKey('toggle-temporary-${conversation.id}'),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.hide, size: 16),
+          onPressed: () => _runGuarded(context, () async {
+            final next = !conversation.isTemporary;
+            final repository = await ref.read(
+              conversationRepositoryProvider.future,
+            );
+            await repository.setTemporary(conversation.id, isTemporary: next);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              buildAppSnackBar(
+                content: Text(next ? '已切换为临时会话（不读不写记忆与跨会话历史）' : '已取消临时会话隔离'),
+              ),
+            );
+          }),
+          child: Text(conversation.isTemporary ? '取消临时会话' : '设为临时会话'),
+        ),
+        AppMenuItemButton(
+          key: ValueKey('toggle-session-personalization-${conversation.id}'),
+          leadingIcon: const QiaoyueIcon(QiaoyueIcons.memory, size: 16),
+          onPressed: () => _runGuarded(context, () async {
+            final paused =
+                conversation.sessionContextPolicy?.personalizationDisabled ==
+                true;
+            final repository = await ref.read(
+              conversationRepositoryProvider.future,
+            );
+            await repository.setSessionContextPolicy(
+              conversation.id,
+              paused
+                  ? const SessionContextPolicy()
+                  : const SessionContextPolicy(personalizationDisabled: true),
+            );
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              buildAppSnackBar(
+                content: Text(paused ? '已恢复本会话个性化' : '已暂停本会话个性化与记忆读写'),
+              ),
+            );
+          }),
+          child: Text(
+            conversation.sessionContextPolicy?.personalizationDisabled == true
+                ? '恢复本会话个性化'
+                : '暂停本会话个性化',
+          ),
         ),
         AppMenuItemButton(
           leadingIcon: const QiaoyueIcon(QiaoyueIcons.pin, size: 16),

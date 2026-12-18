@@ -184,7 +184,7 @@ final class EnvironmentControllerProvider
 }
 
 String _$environmentControllerHash() =>
-    r'08673a50ff5ebec6d924a5ddba5a2a07cf881263';
+    r'2a89ccfd529df6c67768422ea69b65d7be411b61';
 
 abstract class _$EnvironmentController extends $Notifier<EnvironmentOperation> {
   EnvironmentOperation build();

@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../core/error/failure.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
+import '../../data/models/personalization.dart';
 import '../settings/default_permission_mode_controller.dart';
 import 'conversation_providers.dart';
 part 'active_conversation.g.dart';
@@ -20,6 +21,8 @@ class ActiveConversationState {
     this.draftModelSelection,
     this.draftPermissions,
     this.draftWorkingDirectory,
+    this.draftTemporary = false,
+    this.draftSessionPolicy,
   });
 
   /// 当前打开的会话；null 表示新会话（尚未落库）。
@@ -37,6 +40,12 @@ class ActiveConversationState {
 
   /// 新会话尚未落库前手动选择的工作目录（cwd）；为 null 表示默认工作区目录。
   final String? draftWorkingDirectory;
+
+  /// 新会话是否为临时会话（不读写记忆与跨会话历史，不进入自动整理）。
+  final bool draftTemporary;
+
+  /// 新会话尚未落库前的临时上下文限制策略。
+  final SessionContextPolicy? draftSessionPolicy;
 }
 
 @Riverpod(keepAlive: true)
@@ -52,9 +61,12 @@ class ActiveConversation extends _$ActiveConversation {
     );
   }
 
-  /// 回到新会话状态（或开始新的会话）。
-  void clear({String? projectId}) =>
-      state = ActiveConversationState(projectId: projectId);
+  /// 回到新会话状态（或开始新的会话 / 临时会话）。
+  void clear({String? projectId, bool isTemporary = false}) =>
+      state = ActiveConversationState(
+        projectId: projectId,
+        draftTemporary: isTemporary,
+      );
 
   void restore(ActiveConversationState previous) => state = previous;
 
@@ -76,6 +88,8 @@ class ActiveConversation extends _$ActiveConversation {
       draftModelSelection: state.draftModelSelection,
       draftPermissions: state.draftPermissions,
       draftWorkingDirectory: state.draftWorkingDirectory,
+      draftTemporary: state.draftTemporary,
+      draftSessionPolicy: state.draftSessionPolicy,
     );
   }
 
@@ -89,6 +103,8 @@ class ActiveConversation extends _$ActiveConversation {
       draftModelSelection: state.draftModelSelection,
       draftPermissions: PermissionSelection(mode: mode),
       draftWorkingDirectory: state.draftWorkingDirectory,
+      draftTemporary: state.draftTemporary,
+      draftSessionPolicy: state.draftSessionPolicy,
     );
   }
 
@@ -102,6 +118,38 @@ class ActiveConversation extends _$ActiveConversation {
       draftModelSelection: state.draftModelSelection,
       draftPermissions: state.draftPermissions,
       draftWorkingDirectory: workingDirectory,
+      draftTemporary: state.draftTemporary,
+      draftSessionPolicy: state.draftSessionPolicy,
+    );
+  }
+
+  void draftTemporary(bool isTemporary) {
+    if (state.conversationId != null) {
+      throw StateError('Not a draft conversation');
+    }
+    state = ActiveConversationState(
+      projectId: state.projectId,
+      draftAssistantId: state.draftAssistantId,
+      draftModelSelection: state.draftModelSelection,
+      draftPermissions: state.draftPermissions,
+      draftWorkingDirectory: state.draftWorkingDirectory,
+      draftTemporary: isTemporary,
+      draftSessionPolicy: state.draftSessionPolicy,
+    );
+  }
+
+  void draftSessionPolicy(SessionContextPolicy? policy) {
+    if (state.conversationId != null) {
+      throw StateError('Not a draft conversation');
+    }
+    state = ActiveConversationState(
+      projectId: state.projectId,
+      draftAssistantId: state.draftAssistantId,
+      draftModelSelection: state.draftModelSelection,
+      draftPermissions: state.draftPermissions,
+      draftWorkingDirectory: state.draftWorkingDirectory,
+      draftTemporary: state.draftTemporary,
+      draftSessionPolicy: policy,
     );
   }
 
@@ -113,6 +161,8 @@ class ActiveConversation extends _$ActiveConversation {
       draftModelSelection: selection,
       draftPermissions: state.draftPermissions,
       draftWorkingDirectory: state.draftWorkingDirectory,
+      draftTemporary: state.draftTemporary,
+      draftSessionPolicy: state.draftSessionPolicy,
     );
   }
 }
