@@ -70,7 +70,7 @@ void main() {
   });
 
   test('真实 Pigeon 编解码保留应用调用 ID 和固定参数；进度不产生终态', () async {
-    expect(sessions.single.encode(), ['run', true, <String>[]]);
+    expect(sessions.single.encode(), ['run', true, <String>[], null]);
     final cancel = RunCancellation();
     addTearDown(cancel.cancel);
     final progress = <int>[];
@@ -217,6 +217,81 @@ void main() {
       events[2],
       isA<NativeContinue>().having((e) => e.toolCallId, 'call', 'user-call'),
     );
+  });
+
+  test('消息通知桥接透传会话标识、预览、完成提醒、清除与点击跳转', () async {
+    ExecutionSession? startedSession;
+    (String, String?)? updatedPreview;
+    MessageNotificationPayload? notified;
+    String? clearedConversation;
+    host('startRun', (message) async {
+      startedSession = (message as List).single as ExecutionSession;
+      return [HostReply()];
+    });
+    host('endRun', (_) async => [null]);
+    host('updateRunNotification', (message) async {
+      final args = message as List;
+      updatedPreview = (args[0] as String, args[1] as String?);
+      return [null];
+    });
+    host('notifyMessageEvent', (message) async {
+      notified = (message as List).single as MessageNotificationPayload;
+      return [null];
+    });
+    host('clearConversationNotification', (message) async {
+      clearedConversation = (message as List).single as String;
+      return [null];
+    });
+    host('takePendingOpenConversation', (_) async => ['conv-pending']);
+
+    await driver.startRun(
+      'run-chat',
+      deviceTask: false,
+      conversationId: 'conv-1',
+    );
+    expect(startedSession?.conversationId, 'conv-1');
+
+    await driver.updateRunNotification('run-chat', '正文单行预览');
+    expect(updatedPreview, ('run-chat', '正文单行预览'));
+
+    await driver.notifyMessageEvent(
+      MessageNotificationPayload(
+        runId: 'run-chat',
+        conversationId: 'conv-1',
+        title: '通知重构',
+        body: '第一行\n第二行',
+        kind: MessageNotificationKind.completed,
+      ),
+    );
+    expect(notified?.conversationId, 'conv-1');
+    expect(notified?.kind, MessageNotificationKind.completed);
+    expect(notified?.body, '第一行\n第二行');
+
+    await driver.clearConversationNotification('conv-1');
+    expect(clearedConversation, 'conv-1');
+
+    expect(await driver.takePendingOpenConversation(), 'conv-pending');
+
+    final events = <NativeExecutionEvent>[];
+    final sub = driver.events.listen(events.add);
+    addTearDown(sub.cancel);
+    final done = Completer<void>();
+    messenger.handlePlatformMessage(
+      'dev.flutter.pigeon.phase.ExecutionFlutterApi.openConversationRequested',
+      ExecutionFlutterApi.pigeonChannelCodec.encodeMessage(['conv-2']),
+      (_) => done.complete(),
+    );
+    await done.future;
+    expect(
+      events.single,
+      isA<NativeOpenConversation>().having(
+        (e) => e.conversationId,
+        'conversationId',
+        'conv-2',
+      ),
+    );
+
+    await driver.endRun('run-chat');
   });
 
   test('面板快照通过真实桥接保留独立正文、公开思考与等待标识', () async {

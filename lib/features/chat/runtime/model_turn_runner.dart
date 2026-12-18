@@ -110,6 +110,7 @@ class ModelTurnRunnerFactory {
     required ExecutionController execution,
     bool Function()? hasPendingSteering,
     RunDynamicContextSession? dynamicSession,
+    void Function(String safeErrorText)? onRetryFailure,
   }) => ModelTurnRunner(
     run: run,
     selection: selection,
@@ -119,6 +120,7 @@ class ModelTurnRunnerFactory {
     execution: execution,
     hasPendingSteering: hasPendingSteering,
     dynamicSession: dynamicSession,
+    onRetryFailure: onRetryFailure,
     conversations: conversations,
     runs: runs,
     requests: requests,
@@ -143,6 +145,7 @@ class ModelTurnRunner {
     required this._execution,
     this._hasPendingSteering,
     this._dynamicSession,
+    this._onRetryFailure,
     required ConversationRepository conversations,
     required this._runs,
     required this._requests,
@@ -174,6 +177,7 @@ class ModelTurnRunner {
   final ExecutionController _execution;
   final bool Function()? _hasPendingSteering;
   final RunDynamicContextSession? _dynamicSession;
+  final void Function(String safeErrorText)? _onRetryFailure;
   final ConversationRepository _repository;
   final AgentRunRepository _runs;
   final ModelRequestRepository _requests;
@@ -243,6 +247,7 @@ class ModelTurnRunner {
   int? _turnThinkingDurationMs;
   String? _turnTailId;
   RunFinishReason? _turnFailure;
+  String? _lastSafeErrorText;
   bool _responseComplete = false;
   final _cacheDiagnostics = CacheDiagnostics.enabled
       ? CacheDiagnostics()
@@ -256,6 +261,7 @@ class ModelTurnRunner {
       isCancelled || _stoppedManually || _steerInterrupted;
   RunCancellation get _activeCancellation => _turnCancellation ?? _cancellation;
   String? get tailId => _turnTailId;
+  String? get lastSafeErrorText => _lastSafeErrorText;
 
   /// 最近一次上下文测算估算出的剩余可用上下文空间（字节，供工具目录大 Schema 降级判定）。
   int? get lastRemainingContextBudgetBytes {
@@ -276,6 +282,7 @@ class ModelTurnRunner {
     _attachments = attachments;
     _turnFailure = null;
     _turnTailId = null;
+    _lastSafeErrorText = null;
     _steerInterrupted = false;
     final turnCancellation = RunCancellation();
     _turnCancellation = turnCancellation;
@@ -880,6 +887,7 @@ class ModelTurnRunner {
         await _repository.appendMessage(message);
         _turnTailId = message.id;
         _turnFailure = RunFinishReason.contextLimit;
+        _lastSafeErrorText = failure.userMessage;
         return StreamedTurn(
           messageId: message.id,
           parts: message.parts,
@@ -952,6 +960,7 @@ class ModelTurnRunner {
           apiKey: credentials.apiKey,
           extraSecrets: credentials.redactionSecrets,
         );
+        _lastSafeErrorText = safeErrorText;
         // 上游报 413 / 容量超限时，若当前保留了多轮视觉截图，先无损降级为仅留最新 1 轮重试；
         // 避免先触发耗时的摘要压缩，或在最近工具组不可摘要时直接失败。
         if (error.category == ProviderErrorCategory.contextLimit &&
@@ -1091,6 +1100,7 @@ class ModelTurnRunner {
         final delay = policy.delayFor(error, retry);
         if (delay == null) return turn;
         retries = retry;
+        _onRetryFailure?.call(safeErrorText);
         {
           _observe(
             ChatRetryChanged(
@@ -1604,6 +1614,14 @@ class ModelTurnRunner {
     );
     final runId = _run.id;
     if (isCancelled) return;
+    final turnText = _cachedDisplayParts
+        .whereType<TextPart>()
+        .map((part) => part.text)
+        .where((text) => text.isNotEmpty)
+        .join('\n');
+    if (turnText.isNotEmpty) {
+      _execution.updateNotificationPreview(runId, turnText);
+    }
     final visible = _liveParts.where(
       (part) => part.kind == PartKind.toolCall
           ? (part.toolName?.isNotEmpty == true)
