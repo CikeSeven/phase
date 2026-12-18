@@ -713,6 +713,7 @@ class ToolQuestionSheet extends StatelessWidget {
     return AppSheet(
       title: count > 1 ? '需要你回答 $count 个问题' : '需要你回答',
       showClose: true,
+      scrollableChild: false,
       fitContent: true,
       child: Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.s),

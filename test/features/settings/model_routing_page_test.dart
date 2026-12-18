@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/core/widgets/app_linear_progress_indicator.dart';
+import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
@@ -603,6 +604,145 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('记忆整理模型与向量模型底板在长列表下均可纵向滚动选择（$themeLabel · 360×640）', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+
+      late ToolLoopHarness h;
+      await tester.runAsync(() async {
+        h = await ToolLoopHarness.create(registry: ToolRegistry([]));
+        final repo = await h.container.read(
+          providerProfileRepositoryProvider.future,
+        );
+        for (var p = 0; p < 10; p++) {
+          await repo.saveProfile(
+            ProviderProfile(
+              id: 'p-many-$p',
+              name: '服务商 $p',
+              protocol: ApiProtocol.openaiCompletions,
+              baseUrl: 'https://api-$p.example.com/v1',
+              requiresKey: false,
+              models: [
+                for (var m = 0; m < 3; m++)
+                  ProfileModel(
+                    id: 'model-$p-$m',
+                    displayName: '候选模型 $p-$m',
+                    supportsTools: true,
+                  ),
+              ],
+              createdAt: DateTime(2026, 12, 8, 0, p),
+            ),
+          );
+        }
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: h.container,
+          child: MaterialApp(
+            theme: dark ? AppTheme.dark() : AppTheme.light(),
+            home: const ModelRoutingPage(),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. 打开「选择记忆整理模型」面板，滑到底部选中最后一个模型。
+      final memoryRoleRow = find.byKey(
+        const ValueKey('routing-role-memoryConsolidation'),
+      );
+      await _scrollRoutingTo(tester, memoryRoleRow);
+      await tester.tap(memoryRoleRow);
+      await tester.pumpAndSettle();
+      expect(find.text('选择记忆整理模型'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final lastModelOption = find.byKey(
+        const ValueKey('routing-option-p-many-9-model-9-2'),
+      );
+      final modelSheetScroll = find
+          .descendant(
+            of: find.byType(AppSheet),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      expect(tester.getTopLeft(lastModelOption).dy, greaterThan(640));
+      for (
+        var i = 0;
+        i < 12 && tester.getTopLeft(lastModelOption).dy > 560;
+        i++
+      ) {
+        await tester.drag(modelSheetScroll, const Offset(0, -300));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getTopLeft(lastModelOption).dy, lessThanOrEqualTo(560));
+      await tester.tap(lastModelOption);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+
+      final savedMemory = h.container
+          .read(modelRoutingControllerProvider)
+          .memoryConsolidation;
+      expect(savedMemory?.profileId, 'p-many-9');
+      expect(savedMemory?.modelId, 'model-9-2');
+
+      // 2. 打开「配置记忆向量模型」面板，多服务商场景下可真实拖拽滚动到底部输入并保存。
+      final embeddingRow = find.byKey(
+        const ValueKey('routing-role-memoryEmbedding'),
+      );
+      await _scrollRoutingTo(tester, embeddingRow);
+      await tester.tap(embeddingRow);
+      await tester.pumpAndSettle();
+      expect(find.text('配置记忆向量模型'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final embeddingSheetScroll = find
+          .descendant(
+            of: find.byType(AppSheet),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      final modelField = find.byKey(const ValueKey('embedding-model-id-field'));
+      expect(tester.getTopLeft(modelField).dy, greaterThan(640));
+      for (var i = 0; i < 10 && tester.getTopLeft(modelField).dy > 540; i++) {
+        await tester.drag(embeddingSheetScroll, const Offset(0, -260));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getTopLeft(modelField).dy, lessThanOrEqualTo(540));
+      await tester.enterText(modelField, 'text-embedding-3-small');
+      await tester.pumpAndSettle();
+
+      final saveButton = find.byKey(const ValueKey('embedding-save-button'));
+      for (var i = 0; i < 6 && tester.getBottomLeft(saveButton).dy > 640; i++) {
+        await tester.drag(embeddingSheetScroll, const Offset(0, -260));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getBottomLeft(saveButton).dy, lessThanOrEqualTo(640));
+      await tester.tap(saveButton);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        h.container
+            .read(modelRoutingControllerProvider)
+            .memoryEmbedding
+            ?.modelId,
+        'text-embedding-3-small',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 }
 

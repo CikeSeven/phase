@@ -1343,6 +1343,8 @@ class _MemoryEmbeddingConfigSheetState
 
     return AppSheet(
       title: '配置记忆向量模型',
+      scrollableChild: false,
+      fitContent: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -1497,7 +1499,6 @@ class _MemoryEmbeddingConfigSheetState
               ),
             ],
           ),
-          const SizedBox(height: 16),
         ],
       ),
     );
@@ -1956,6 +1957,8 @@ class _ModelRolePickerSheet extends StatelessWidget {
     return AppSheet(
       title: '选择${role.label}模型',
       subtitle: role.subtitle,
+      scrollableChild: false,
+      fitContent: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -2015,7 +2018,6 @@ class _ModelRolePickerSheet extends StatelessWidget {
               ),
             ],
           ],
-          const SizedBox(height: 16),
         ],
       ),
     );

@@ -10,8 +10,10 @@ import 'package:phase/features/browser/browser_api.g.dart';
 import 'package:phase/features/browser/browser_driver.dart';
 import 'package:phase/features/browser/workbench/workbench_models.dart';
 import 'package:phase/features/browser/workbench/workbench_panel.dart';
+import 'package:phase/features/browser/workbench/workbench_virtual_display_app_picker.dart';
 import 'package:phase/features/browser/workbench/workbench_virtual_display_view.dart';
 import 'package:phase/features/execution/execution_api.g.dart';
+import 'package:phase/features/execution/execution_setup_controller.dart';
 import 'package:phase/features/execution/virtual_display_api.g.dart';
 import 'package:phase/features/execution/virtual_display_driver.dart';
 import 'package:phase/features/execution/virtual_display_preview_controller.dart';
@@ -662,5 +664,72 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(floatedVirtualDisplay, isTrue);
     });
+
+    testWidgets('虚拟屏应用选择底板正常渲染不报高度异常且支持长列表滚动选择', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakeAppsSetupApi([
+        for (var i = 0; i < 20; i++)
+          InstalledApplication(
+            packageName: 'com.example.app$i',
+            label: '测试应用 ${i.toString().padLeft(2, '0')}',
+            launchable: true,
+            isSystem: false,
+            installedAtMs: 0,
+          ),
+      ]);
+      InstalledApplication? picked;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [executionSetupApiProvider.overrideWithValue(fakeApi)],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: FilledButton(
+                  onPressed: () async {
+                    picked = await showVirtualDisplayAppPickerSheet(context);
+                  },
+                  child: const Text('选择应用'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('选择应用'));
+      await tester.pumpAndSettle();
+      expect(find.text('在虚拟屏中打开应用'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final lastApp = find.byKey(const ValueKey('vdisp-app-com.example.app19'));
+      await tester.scrollUntilVisible(
+        lastApp,
+        240,
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('virtual-display-app-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(lastApp);
+      await tester.pumpAndSettle();
+
+      expect(picked?.packageName, 'com.example.app19');
+      expect(tester.takeException(), isNull);
+    });
   });
+}
+
+class _FakeAppsSetupApi extends ExecutionSetupApi {
+  _FakeAppsSetupApi(this.apps);
+
+  final List<InstalledApplication> apps;
+
+  @override
+  Future<List<InstalledApplication>> installedApplications() async => apps;
 }

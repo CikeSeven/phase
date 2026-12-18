@@ -176,6 +176,7 @@ class _UiFrozenSnapshotBadge extends StatelessWidget {
       builder: (_) => AppSheet(
         title: '发送时冻结的界面状态',
         subtitle: part.title.isEmpty ? null : part.title,
+        scrollableChild: false,
         fitContent: true,
         child: Column(
           mainAxisSize: MainAxisSize.min,

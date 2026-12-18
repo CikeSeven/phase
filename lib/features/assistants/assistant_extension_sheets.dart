@@ -104,7 +104,7 @@ class _AssistantSkillsSheetState extends ConsumerState<_AssistantSkillsSheet> {
     return AppSheet(
       title: 'Skills',
       fitContent: true,
-      scrollableChild: true,
+      scrollableChild: false,
       titleTrailing: TextButton(
         key: const ValueKey('manage-skills-from-sheet'),
         onPressed: () {
@@ -220,7 +220,7 @@ class _AssistantMcpSheetState extends ConsumerState<_AssistantMcpSheet> {
     return AppSheet(
       title: 'MCP 服务',
       fitContent: true,
-      scrollableChild: true,
+      scrollableChild: false,
       titleTrailing: TextButton(
         key: const ValueKey('manage-mcp-from-sheet'),
         onPressed: () {

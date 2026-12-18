@@ -39,6 +39,7 @@ Future<void> showCitationProvenanceSheet(
       final url = entry?.url;
       return AppSheet(
         title: '引用溯源 · [$refId]',
+        scrollableChild: false,
         fitContent: true,
         child: Padding(
           padding: const EdgeInsets.only(bottom: 16),

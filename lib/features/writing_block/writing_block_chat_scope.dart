@@ -304,6 +304,7 @@ class WritingBlockPerceptionChip extends StatelessWidget {
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) => AppSheet(
         title: '选择关联草稿',
+        scrollableChild: false,
         fitContent: true,
         child: Column(
           mainAxisSize: MainAxisSize.min,

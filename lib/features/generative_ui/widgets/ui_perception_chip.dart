@@ -292,6 +292,7 @@ class _UiPerceptionInspectorSheetState
     final qy = context.qy;
     return AppSheet(
       title: '随本次发送的界面状态',
+      scrollableChild: false,
       fitContent: true,
       titleTrailing: TextButton(
         style: TextButton.styleFrom(

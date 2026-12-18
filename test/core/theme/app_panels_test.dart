@@ -278,6 +278,17 @@ void main() {
     expect(find.byType(AppSheet), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  test('AppSheet 禁止将 fitContent: true 与 scrollableChild: true 混用', () {
+    expect(
+      () => AppSheet(
+        title: '非法组合',
+        fitContent: true,
+        child: const SizedBox.shrink(),
+      ),
+      throwsAssertionError,
+    );
+  });
 }
 
 Future<void> _pumpHost(

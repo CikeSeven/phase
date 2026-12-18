@@ -26,7 +26,11 @@ class AppSheet extends StatefulWidget {
     this.fitContent = false,
     this.contentPadding = const EdgeInsets.symmetric(horizontal: AppSpacing.l),
     this.footerMaxHeightFactor = 0.32,
-  }) : assert(footerMaxHeightFactor > 0 && footerMaxHeightFactor <= 0.5);
+  }) : assert(footerMaxHeightFactor > 0 && footerMaxHeightFactor <= 0.5),
+       assert(
+         !fitContent || !scrollableChild,
+         'AppSheet: fitContent 仅适用于非自滚动子内容，请同时设置 scrollableChild: false',
+       );
 
   final String title;
   final Widget? titleWidget;
@@ -35,6 +39,10 @@ class AppSheet extends StatefulWidget {
   final Widget child;
   final Widget? footer;
   final bool showClose;
+
+  /// 子组件是否已自行处理纵向滚动（如 `ListView`、`SingleChildScrollView` 或含
+  /// `Expanded` 滚动体的 `Column`）；为 false 时由 [AppSheet] 自动包裹滚动容器，
+  /// 此时可搭配 [fitContent] 按内容自然包裹高度。
   final bool scrollableChild;
 
   /// 为 true 时按内容自然包裹高度（上限仍为可用高度的 85%），适合引导卡与短选项面板。

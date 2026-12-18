@@ -34,7 +34,7 @@ Future<InstalledApplication?> showVirtualDisplayAppPickerSheet(
   builder: (sheetContext) => AppSheet(
     title: '在虚拟屏中打开应用',
     subtitle: '应用将运行在独立焦点虚拟屏内，不抢占主屏操作',
-    scrollableChild: false,
+    scrollableChild: true,
     contentPadding: EdgeInsets.zero,
     child: VirtualDisplayAppPickerBody(
       currentPackageName: currentPackageName,

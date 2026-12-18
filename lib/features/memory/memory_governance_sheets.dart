@@ -38,7 +38,7 @@ Future<void> showMemoryGovernanceMenuSheet(
   builder: (sheetContext) => AppSheet(
     title: '记忆治理',
     fitContent: true,
-    scrollableChild: true,
+    scrollableChild: false,
     child: Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: QiaoyueGroupedCard(

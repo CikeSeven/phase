@@ -529,7 +529,7 @@ class _ProjectSshBindingRow extends ConsumerWidget {
         return AppSheet(
           title: '选择项目工作区环境',
           fitContent: true,
-          scrollableChild: true,
+          scrollableChild: false,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: Column(

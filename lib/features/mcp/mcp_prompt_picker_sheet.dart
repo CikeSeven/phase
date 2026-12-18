@@ -186,7 +186,7 @@ class _McpPromptPickerSheetState extends ConsumerState<_McpPromptPickerSheet> {
     return AppSheet(
       title: 'MCP 提示词模板',
       fitContent: true,
-      scrollableChild: true,
+      scrollableChild: false,
       titleTrailing: _fetching
           ? const SizedBox(
               width: 16,
