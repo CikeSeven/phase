@@ -28,6 +28,7 @@ class ContextSummary {
     this.afterTokens,
     this.targetTokens,
     this.reason,
+    this.taskStateCheckpoint,
   });
   final String id;
   final String conversationId;
@@ -56,6 +57,9 @@ class ContextSummary {
   final int? afterTokens;
   final int? targetTokens;
   final String? reason;
+
+  /// 轻量分支内任务状态检查点（当前生效目标、对象/版本、已取消项与不明状态外部操作）。
+  final Map<String, dynamic>? taskStateCheckpoint;
 
   ContextSummary finish(
     SummaryStatus status,
@@ -88,6 +92,7 @@ class ContextSummary {
     afterTokens: afterTokens ?? this.afterTokens,
     targetTokens: targetTokens,
     reason: reason ?? this.reason,
+    taskStateCheckpoint: taskStateCheckpoint,
   );
 
   Map<String, dynamic> get checkpoint => {
@@ -101,5 +106,7 @@ class ContextSummary {
     'afterTokens': afterTokens,
     'targetTokens': targetTokens,
     'reason': reason,
+    if (taskStateCheckpoint != null && taskStateCheckpoint!.isNotEmpty)
+      'taskState': taskStateCheckpoint,
   };
 }

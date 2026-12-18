@@ -1494,9 +1494,15 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
           messages: messages,
           isGeneratingThisConversation: isRunningThisConv,
         );
+        final activeBranchId = value.activeBranchId;
         final uiStateRecords =
             ref
-                .watch(conversationUiStatesProvider(widget.conversationId))
+                .watch(
+                  conversationUiStatesProvider(
+                    widget.conversationId,
+                    branchScopeKey: activeBranchId,
+                  ),
+                )
                 .value ??
             const <String, GeneratedUiStateRecord>{};
         _toolCallsTracker.sync(
@@ -1513,7 +1519,7 @@ class _ConversationMessagesState extends ConsumerState<_ConversationMessages> {
         );
         return GenerativeUiChatScope(
           conversationId: widget.conversationId,
-          branchScopeKey: '',
+          branchScopeKey: activeBranchId,
           topology: uiTopology,
           stateRecords: uiStateRecords,
           branchToolCalls: branchToolCalls,

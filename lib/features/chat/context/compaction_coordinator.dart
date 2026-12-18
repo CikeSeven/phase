@@ -58,7 +58,11 @@ class CompactionCoordinator {
   final ModelRequestRepository requests;
   static const summarySystem =
       '将历史对话材料整理为结构化累计摘要，供后续继续任务。'
-      '固定段落：目标、约束与偏好、已完成、进行中、阻塞、关键决策、下一步。'
+      '固定段落：当前目标、当前对象与版本、已确认约束与最近修正、已完成与待办、已取消事项、状态不明的外部操作、阻塞与关键决策、下一步。'
+      '要求：若目标从旧目标替换为新目标，仅保留新目标为生效目标，旧目标归入已取消事项；'
+      '保留关键文件路径、草稿/文案块标识与版本引用；'
+      '已取消事项明确标注不因“继续”自动重启；'
+      '对中断、超时或结果未确认的外部操作归入“状态不明的外部操作”，标注继续前先查证，防重复提交；'
       '合并已有摘要与新增材料，保持内容精炼准确。';
 
   Future<ContextBuild> build({
@@ -578,6 +582,7 @@ class CompactionCoordinator {
                   {
                     'result': part.recordId ?? part.callId,
                     'status': part.status,
+                    'terminalCategory': toolResultTerminalCategory(part),
                     'isError': part.isError,
                     'contentPreview': String.fromCharCodes(
                       part.content.runes.take(1024),

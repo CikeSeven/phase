@@ -85,7 +85,10 @@ class DatabaseUiPerceptionContextProvider
     if (!hasGeneratedUi) return const [];
 
     final uiRepo = await loadUiStates();
-    final stateRecords = await uiRepo.listByConversation(conversationId);
+    final stateRecords = await uiRepo.listByConversation(
+      conversationId,
+      branchScopeKey: thread.activeBranchId,
+    );
     final toolCallIds = <String>{
       for (final m in thread.branch)
         for (final p in m.parts)

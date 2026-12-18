@@ -126,6 +126,23 @@ class ContextBuild {
   );
 }
 
+/// 统一归类工具回执终态，供摘要证据与 `facts` 投影区分已完成、已取消、失败与结果不明的外部操作。
+String toolResultTerminalCategory(ResolvedToolResult result) {
+  final status = result.status;
+  if (!result.closed ||
+      status == 'executing' ||
+      status == 'prepared' ||
+      status == 'unknown' ||
+      status == 'uncertain') {
+    return 'unknownOutcome';
+  }
+  if (status == 'cancelled') return 'cancelled';
+  if (status == 'failed' || status == 'rejected' || result.isError) {
+    return 'failed';
+  }
+  return 'completed';
+}
+
 Map<String, dynamic> messageEvidence(
   ResolvedMessage m, {
   bool includeState = true,
@@ -174,6 +191,7 @@ Map<String, dynamic> messageEvidence(
             'result': callId,
             'sourceId': p.recordId,
             'status': p.status,
+            'terminalCategory': toolResultTerminalCategory(p),
             'closed': p.closed,
             'content': content,
             'isError': isError,
@@ -484,6 +502,7 @@ class ContextBuilder {
               'tool': call.toolName,
               'arguments': call.arguments,
               'status': result.status ?? 'succeeded',
+              'terminalCategory': toolResultTerminalCategory(result),
               'artifacts': result.artifactIds,
             });
           }

@@ -999,7 +999,14 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     }
 
     final uiStates =
-        ref.watch(conversationUiStatesProvider(conversationId)).value ??
+        ref
+            .watch(
+              conversationUiStatesProvider(
+                conversationId,
+                branchScopeKey: thread.activeBranchId,
+              ),
+            )
+            .value ??
         const {};
     // 监听草稿手动覆盖态触发芯片与相关性重算
     ref.watch(uiPerceptionControllerProvider(conversationId));
@@ -1033,7 +1040,14 @@ class _ChatInputBarState extends ConsumerState<ChatInputBar>
     if (!hasAnyUi) return const [];
     if (!_isUiPerceptionEnabled(thread, watch: false)) return const [];
     final uiStates =
-        ref.read(conversationUiStatesProvider(conversationId)).value ??
+        ref
+            .read(
+              conversationUiStatesProvider(
+                conversationId,
+                branchScopeKey: thread.activeBranchId,
+              ),
+            )
+            .value ??
         const {};
     final topology = UiBranchTopology.build(
       branchMessages: thread.branch,

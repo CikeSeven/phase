@@ -5,9 +5,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/utils/logger.dart';
+import '../../features/chat/branch_lineage.dart';
 import '../../features/generative_ui/models/ui_action.dart';
 import '../../features/generative_ui/models/ui_state_record.dart';
 import '../datasources/local/app_database.dart';
+import '../models/conversation_branch.dart';
 
 part 'generated_ui_repository.g.dart';
 
@@ -29,65 +31,108 @@ class GeneratedUiRepository {
     required String blockId,
   }) => '$conversationId::$branchScopeKey::$blockId';
 
-  /// 监听当前会话指定分支下的所有生成式 UI 交互状态（key 为 `blockId`）。
+  /// 解析指定分支回溯到根分支 `''` 的有序祖先链（近到远）。
+  Future<List<String>> _resolveAncestorChain(
+    String conversationId,
+    String branchScopeKey,
+  ) async {
+    if (branchScopeKey.isEmpty) return const [kRootBranchId];
+    final rows = await (_db.select(
+      _db.conversationBranches,
+    )..where((t) => t.conversationId.equals(conversationId))).get();
+    final lineage = BranchLineage([
+      for (final row in rows)
+        ConversationBranch(
+          id: row.id,
+          conversationId: row.conversationId,
+          parentBranchId: row.parentBranchId,
+          forkAfterMessageId: row.forkAfterMessageId,
+          rootMessageId: row.rootMessageId,
+          createdAt: row.createdAt,
+        ),
+    ]);
+    return lineage.ancestorChain(branchScopeKey);
+  }
+
+  /// 监听当前会话指定分支下的所有生成式 UI 交互状态（按持久化分支祖先链继承并就近覆写，key 为 `blockId`）。
   Stream<Map<String, GeneratedUiStateRecord>> watchByConversation(
     String conversationId, {
     String branchScopeKey = '',
-  }) {
+  }) async* {
+    final chain = await _resolveAncestorChain(conversationId, branchScopeKey);
     final query = _db.select(_db.generatedUiStates)
       ..where(
         (t) =>
             t.conversationId.equals(conversationId) &
-            t.branchScopeKey.equals(branchScopeKey),
+            t.branchScopeKey.isIn(chain),
       )
       ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
 
-    return query.watch().map((rows) {
-      final map = <String, GeneratedUiStateRecord>{};
-      for (final row in rows) {
-        final record = _fromRow(row);
-        map[record.blockId] = record;
-      }
-      return Map.unmodifiable(map);
-    });
+    yield* query.watch().map((rows) => _mergeRowsByChain(rows, chain));
   }
 
-  /// 查询当前会话指定分支下的所有生成式 UI 交互状态。
+  /// 查询当前会话指定分支下的所有生成式 UI 交互状态（沿持久化祖先链合并）。
   Future<Map<String, GeneratedUiStateRecord>> listByConversation(
     String conversationId, {
     String branchScopeKey = '',
   }) {
     return _guard('读取界面状态失败', () async {
+      final chain = await _resolveAncestorChain(conversationId, branchScopeKey);
       final rows =
           await (_db.select(_db.generatedUiStates)
                 ..where(
                   (t) =>
                       t.conversationId.equals(conversationId) &
-                      t.branchScopeKey.equals(branchScopeKey),
+                      t.branchScopeKey.isIn(chain),
                 )
                 ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]))
               .get();
-      return {for (final row in rows) row.blockId: _fromRow(row)};
+      return _mergeRowsByChain(rows, chain);
     });
   }
 
-  /// 查询单个块在当前分支下的交互状态。
+  /// 查询单个块在当前分支下的交互状态（沿祖先链从近到远查找首个命中）。
   Future<GeneratedUiStateRecord?> getByBlock({
     required String conversationId,
     required String blockId,
     String branchScopeKey = '',
   }) {
     return _guard('读取界面块状态失败', () async {
-      final id = recordId(
-        conversationId: conversationId,
-        branchScopeKey: branchScopeKey,
-        blockId: blockId,
-      );
-      final row = await (_db.select(
-        _db.generatedUiStates,
-      )..where((t) => t.id.equals(id))).getSingleOrNull();
-      return row == null ? null : _fromRow(row);
+      final chain = await _resolveAncestorChain(conversationId, branchScopeKey);
+      for (final scope in chain) {
+        final id = recordId(
+          conversationId: conversationId,
+          branchScopeKey: scope,
+          blockId: blockId,
+        );
+        final row = await (_db.select(
+          _db.generatedUiStates,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
+        if (row != null) return _fromRow(row);
+      }
+      return null;
     });
+  }
+
+  Map<String, GeneratedUiStateRecord> _mergeRowsByChain(
+    List<GeneratedUiStateRow> rows,
+    List<String> chain,
+  ) {
+    final depthByBranch = <String, int>{
+      for (var i = 0; i < chain.length; i++) chain[i]: i,
+    };
+    final bestDepth = <String, int>{};
+    final map = <String, GeneratedUiStateRecord>{};
+    for (final row in rows) {
+      final depth = depthByBranch[row.branchScopeKey];
+      if (depth == null) continue;
+      final current = bestDepth[row.blockId];
+      if (current == null || depth < current) {
+        bestDepth[row.blockId] = depth;
+        map[row.blockId] = _fromRow(row);
+      }
+    }
+    return Map.unmodifiable(map);
   }
 
   /// 写入或更新单个 UI 块的交互状态。
