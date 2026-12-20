@@ -13,6 +13,7 @@ import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/features/providers_config/provider_model_dialog.dart';
 import 'package:phase/features/providers_config/provider_model_editor.dart';
+import 'package:phase/features/providers_config/provider_ui.dart';
 
 import 'provider_test_harness.dart';
 
@@ -622,5 +623,126 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('添加模型弹窗在${dark ? '深色' : '浅色'}主题下按目录实时匹配图片/音频/视频/推理并尊重手动切换', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 760);
+      addTearDown(tester.view.reset);
+
+      const modalitiesCatalog = ModelCatalog(
+        providers: {
+          'google': {
+            'gemini-2.5-pro': ModelCatalogEntry(
+              reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.high],
+              inputModalities: ModelInputModalities(
+                image: true,
+                audio: true,
+                video: true,
+              ),
+            ),
+          },
+          'deepseek': {
+            'deepseek-v4-pro': ModelCatalogEntry(
+              reasoningEfforts: [],
+              inputModalities: ModelInputModalities(
+                image: false,
+                audio: false,
+                video: false,
+              ),
+            ),
+          },
+          'openai': {
+            'gpt-6.3-astra': ModelCatalogEntry(
+              reasoningEfforts: [ReasoningEffort.medium, ReasoningEffort.high],
+              inputModalities: ModelInputModalities(
+                image: true,
+                audio: true,
+                video: false,
+              ),
+            ),
+          },
+        },
+      );
+
+      ProfileModel? created;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            modelCatalogProvider.overrideWith((_) async => modalitiesCatalog),
+          ],
+          child: MaterialApp(
+            theme: dark ? AppTheme.dark() : AppTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () async {
+                      created = await showAppDialog<ProfileModel>(
+                        context: context,
+                        builder: (_) => ProviderModelDialog(
+                          presetId: 'custom',
+                          containsId: (_) => false,
+                        ),
+                      );
+                    },
+                    child: const Text('open-modalities'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open-modalities'));
+      await tester.pumpAndSettle();
+
+      bool chipSelected(String key) =>
+          tester.widget<CapabilityChip>(keyed(key)).selected;
+
+      // 输入 gemini-2.5-pro：图片/音频/视频/推理全部自动亮起。
+      await tester.enterText(keyed('new-model-id'), 'gemini-2.5-pro');
+      await tester.pump();
+      expect(chipSelected('new-model-reasoning'), isTrue);
+      expect(chipSelected('new-model-images'), isTrue);
+      expect(chipSelected('new-model-audio'), isTrue);
+      expect(chipSelected('new-model-video'), isTrue);
+
+      // 改为纯文本非推理模型 deepseek-v4-pro：四项未触碰开关全部自动同步关闭。
+      await tester.enterText(keyed('new-model-id'), 'deepseek-v4-pro');
+      await tester.pump();
+      expect(chipSelected('new-model-reasoning'), isFalse);
+      expect(chipSelected('new-model-images'), isFalse);
+      expect(chipSelected('new-model-audio'), isFalse);
+      expect(chipSelected('new-model-video'), isFalse);
+
+      // 手动打开「视频」后，再改为 gpt-6.3-astra：
+      // 图片/音频/推理跟随目录开启，但手动改过的「视频」保持开启不被覆盖。
+      final videoChip = keyed('new-model-video');
+      await tester.ensureVisible(videoChip);
+      await tester.tap(videoChip);
+      await tester.pump();
+      expect(chipSelected('new-model-video'), isTrue);
+
+      await tester.enterText(keyed('new-model-id'), 'gpt-6.3-astra');
+      await tester.pump();
+      expect(chipSelected('new-model-reasoning'), isTrue);
+      expect(chipSelected('new-model-images'), isTrue);
+      expect(chipSelected('new-model-audio'), isTrue);
+      expect(chipSelected('new-model-video'), isTrue);
+
+      final confirm = keyed('confirm-add-model');
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(created?.id, 'gpt-6.3-astra');
+      expect(created?.supportsReasoning, isTrue);
+      expect(created?.supportsImages, isTrue);
+      expect(created?.supportsAudio, isTrue);
+      expect(created?.supportsVideo, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

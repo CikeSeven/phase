@@ -115,7 +115,12 @@ int _estimatedDecodedBytes(String? data) {
 
 /// 复用适配器编码器；此负载也是随后真正发送的负载，计量不另写协议规则。
 class RequestPlan {
-  RequestPlan(this.request, this.payload, this.profile) {
+  RequestPlan(
+    this.request,
+    this.payload,
+    this.profile, {
+    ModelCatalog? catalog,
+  }) {
     final input = <String, dynamic>{};
     for (final key in const [
       'system',
@@ -148,13 +153,28 @@ class RequestPlan {
         }
       }
     }
+    final supportsImages = modelSupportsImages(
+      profile,
+      request.modelId,
+      catalog: catalog,
+    );
+    final supportsAudio = modelSupportsAudio(
+      profile,
+      request.modelId,
+      catalog: catalog,
+    );
+    final supportsVideo = modelSupportsVideo(
+      profile,
+      request.modelId,
+      catalog: catalog,
+    );
     configurationFingerprint = contextHash({
       'profile': profile.id,
       'protocol': profile.protocol.name,
       'endpoint': profile.baseUrl,
-      'images': modelSupportsImages(profile, request.modelId),
-      if (modelSupportsAudio(profile, request.modelId)) 'audio': true,
-      if (modelSupportsVideo(profile, request.modelId)) 'video': true,
+      'images': supportsImages,
+      if (supportsAudio) 'audio': true,
+      if (supportsVideo) 'video': true,
       'reasoning': modelSupportsReasoning(profile, request.modelId),
       'parameters': params,
       'system': request.systemPrompt,
@@ -192,9 +212,9 @@ class RequestPlan {
     configurationSnapshot = freezeJson({
       'protocol': profile.protocol.name,
       'parameters': params,
-      'supportsImages': modelSupportsImages(profile, request.modelId),
-      if (modelSupportsAudio(profile, request.modelId)) 'supportsAudio': true,
-      if (modelSupportsVideo(profile, request.modelId)) 'supportsVideo': true,
+      'supportsImages': supportsImages,
+      if (supportsAudio) 'supportsAudio': true,
+      if (supportsVideo) 'supportsVideo': true,
       'supportsReasoning': modelSupportsReasoning(profile, request.modelId),
       'endpointFingerprint': contextHash(profile.baseUrl),
       'systemFingerprint': contextHash(systemItems),
@@ -302,9 +322,21 @@ Future<RequestPlan> planRequest(
     request,
     catalog: catalog,
   );
-  final images = modelSupportsImages(profile, normalizedRequest.modelId);
-  final audio = modelSupportsAudio(profile, normalizedRequest.modelId);
-  final video = modelSupportsVideo(profile, normalizedRequest.modelId);
+  final images = modelSupportsImages(
+    profile,
+    normalizedRequest.modelId,
+    catalog: catalog,
+  );
+  final audio = modelSupportsAudio(
+    profile,
+    normalizedRequest.modelId,
+    catalog: catalog,
+  );
+  final video = modelSupportsVideo(
+    profile,
+    normalizedRequest.modelId,
+    catalog: catalog,
+  );
   final reasoning = modelSupportsReasoning(profile, normalizedRequest.modelId);
   final payload = await switch (profile.protocol) {
     ApiProtocol.openaiCompletions => buildCompletionsPayload(
@@ -338,7 +370,12 @@ Future<RequestPlan> planRequest(
       supportsReasoning: reasoning,
     ),
   };
-  return RequestPlan(normalizedRequest, freezeJson(payload), profile);
+  return RequestPlan(
+    normalizedRequest,
+    freezeJson(payload),
+    profile,
+    catalog: catalog,
+  );
 }
 
 /// Zero-copy streaming canonical SHA-256 hash: walks the JSON tree in sorted key order

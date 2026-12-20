@@ -134,6 +134,9 @@ void main() {
     harness.provider.listModelsHandler = () async => const [
       ProfileModel(id: 'gpt-5'),
       ProfileModel(id: 'gpt-4.1'),
+      ProfileModel(id: 'gpt-6.3-astra'),
+      ProfileModel(id: 'gemini-2.5-pro'),
+      ProfileModel(id: 'deepseek-v4-pro'),
       ProfileModel(id: 'remote-r1'),
       ProfileModel(id: 'remote-r1'),
     ];
@@ -176,6 +179,9 @@ void main() {
         'manual-model',
         'gpt-5',
         'gpt-4.1',
+        'gpt-6.3-astra',
+        'gemini-2.5-pro',
+        'deepseek-v4-pro',
         'legacy/reasoner',
         'remote-r1',
       ]),
@@ -200,6 +206,34 @@ void main() {
           .supportsReasoning,
       isTrue,
     );
+    // 拉取模型按 models.dev modalities.input 自动匹配图片 / 音频 / 视频能力；未编目保持默认。
+    final astra = saved.models.singleWhere(
+      (model) => model.id == 'gpt-6.3-astra',
+    );
+    expect(astra.supportsImages, isTrue);
+    expect(astra.supportsAudio, isTrue);
+    expect(astra.supportsVideo, isFalse);
+
+    final gemini = saved.models.singleWhere(
+      (model) => model.id == 'gemini-2.5-pro',
+    );
+    expect(gemini.supportsImages, isTrue);
+    expect(gemini.supportsAudio, isTrue);
+    expect(gemini.supportsVideo, isTrue);
+
+    final deepseek = saved.models.singleWhere(
+      (model) => model.id == 'deepseek-v4-pro',
+    );
+    expect(deepseek.supportsImages, isFalse);
+    expect(deepseek.supportsAudio, isFalse);
+    expect(deepseek.supportsVideo, isFalse);
+
+    final remoteR1 = saved.models.singleWhere(
+      (model) => model.id == 'remote-r1',
+    );
+    expect(remoteR1.supportsImages, isTrue);
+    expect(remoteR1.supportsAudio, isFalse);
+    expect(remoteR1.supportsVideo, isFalse);
     expect(await harness.repository.readApiKey('p1'), 'fake-old-key');
   });
 

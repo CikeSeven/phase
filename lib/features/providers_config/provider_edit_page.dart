@@ -147,7 +147,26 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         if (fallback != null &&
             fallback.isNotEmpty &&
             models.every((model) => model.id != fallback)) {
-          models.insert(0, ProfileModel(id: fallback));
+          final catalog = ref.read(modelCatalogProvider).value;
+          final modalities = catalog?.lookupInputModalities(
+            profile.presetId,
+            fallback,
+          );
+          models.insert(
+            0,
+            ProfileModel(
+              id: fallback,
+              supportsReasoning:
+                  catalog?.lookupSupportsReasoning(
+                    profile.presetId,
+                    fallback,
+                  ) ??
+                  false,
+              supportsImages: modalities?.image ?? true,
+              supportsAudio: modalities?.audio ?? false,
+              supportsVideo: modalities?.video ?? false,
+            ),
+          );
         }
         _modelList.value = models;
         _defaultModel = profile.defaultModel;
@@ -679,6 +698,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       setState(() {
         final merged = {for (final model in _models) model.id: model};
         for (final id in ids) {
+          final modalities = catalog?.lookupInputModalities(_presetId, id);
           merged.putIfAbsent(
             id,
             () => ProfileModel(
@@ -687,7 +707,9 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
               supportsReasoning:
                   catalog?.lookupSupportsReasoning(_presetId, id) ?? true,
               supportsTools: true,
-              supportsImages: true,
+              supportsImages: modalities?.image ?? true,
+              supportsAudio: modalities?.audio ?? false,
+              supportsVideo: modalities?.video ?? false,
             ),
           );
         }

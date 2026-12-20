@@ -405,34 +405,49 @@ Future<String?> _readText(String path) async {
   }
 }
 
-/// 模型是否标记支持图片输入；未登记的模型默认支持（与配置页默认值一致）。
-bool modelSupportsImages(ProviderProfile profile, String modelId) {
+/// 模型是否标记支持图片输入；未登记的模型按目录匹配，未收录时默认支持（与配置页默认值一致）。
+bool modelSupportsImages(
+  ProviderProfile profile,
+  String modelId, {
+  ModelCatalog? catalog,
+}) {
   for (final model in profile.models) {
     if (model.id == modelId) {
       return model.supportsImages;
     }
   }
-  return true;
+  return catalog?.lookupInputModalities(profile.presetId, modelId)?.image ??
+      true;
 }
 
-/// 模型是否标记支持原生音频输入；未登记的模型默认关闭（对齐 Codex default_input_modalities）。
-bool modelSupportsAudio(ProviderProfile profile, String modelId) {
+/// 模型是否标记支持原生音频输入；未登记的模型按目录匹配，未收录时默认关闭。
+bool modelSupportsAudio(
+  ProviderProfile profile,
+  String modelId, {
+  ModelCatalog? catalog,
+}) {
   for (final model in profile.models) {
     if (model.id == modelId) {
       return model.supportsAudio;
     }
   }
-  return false;
+  return catalog?.lookupInputModalities(profile.presetId, modelId)?.audio ??
+      false;
 }
 
-/// 模型是否标记支持原生视频输入；未登记的模型默认关闭。
-bool modelSupportsVideo(ProviderProfile profile, String modelId) {
+/// 模型是否标记支持原生视频输入；未登记的模型按目录匹配，未收录时默认关闭。
+bool modelSupportsVideo(
+  ProviderProfile profile,
+  String modelId, {
+  ModelCatalog? catalog,
+}) {
   for (final model in profile.models) {
     if (model.id == modelId) {
       return model.supportsVideo;
     }
   }
-  return false;
+  return catalog?.lookupInputModalities(profile.presetId, modelId)?.video ??
+      false;
 }
 
 /// 模型是否标记支持推理；未登记的模型默认支持，

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/model_catalog.dart';
@@ -226,6 +227,12 @@ void main() {
         ),
         isNull,
       );
+      expect(
+        ModelCatalog.tryParse(
+          '{"v":4,"providers":{"openai":{"gpt-5":{"c":400000}}}}',
+        ),
+        isNull,
+      );
       expect(ModelCatalog.tryParse('{"v":1}'), isNull);
       expect(ModelCatalog.tryParse('[1,2]'), isNull);
       expect(
@@ -305,6 +312,99 @@ void main() {
       expect(resolved.contextWindow, ModelCatalog.localDefaultWindow);
       expect(resolved.source, ContextWindowSource.localDefault);
       expect(resolved.catalogMaxOutputTokens, 16384);
+    });
+  });
+
+  group('modalities.input 输入多模态解析与查找', () {
+    test('解析 image/audio/video/纯文本 并通过 v5 位掩码无损往返', () {
+      final catalog = ModelCatalog.slimFromModelsDevJson({
+        'google': {
+          'models': {
+            'gemini-2.5-pro': {
+              'modalities': {
+                'input': ['text', 'image', 'audio', 'video', 'pdf'],
+              },
+            },
+          },
+        },
+        'openai': {
+          'models': {
+            'gpt-6.3-astra': {
+              'modalities': {
+                'input': ['text', 'image', 'audio'],
+              },
+            },
+          },
+        },
+        'deepseek': {
+          'models': {
+            'deepseek-v4-pro': {
+              'modalities': {
+                'input': ['text'],
+              },
+            },
+            'no-modalities': {
+              'limit': {'context': 64000},
+            },
+          },
+        },
+      });
+
+      final roundTripped = ModelCatalog.tryParse(jsonEncode(catalog.toJson()));
+      expect(roundTripped, isNotNull);
+
+      expect(
+        roundTripped!.lookupInputModalities('google', 'gemini-2.5-pro'),
+        const ModelInputModalities(image: true, audio: true, video: true),
+      );
+      expect(
+        roundTripped.lookupInputModalities('openai', 'gpt-6.3-astra'),
+        const ModelInputModalities(image: true, audio: true, video: false),
+      );
+      expect(
+        roundTripped.lookupInputModalities('deepseek', 'deepseek-v4-pro'),
+        const ModelInputModalities(image: false, audio: false, video: false),
+      );
+      expect(
+        roundTripped.lookupInputModalities('deepseek', 'no-modalities'),
+        isNull,
+      );
+      // 跨预设回退（custom / openrouter 可匹配同名模型）
+      expect(
+        roundTripped.lookupInputModalities('custom', 'gemini-2.5-pro'),
+        const ModelInputModalities(image: true, audio: true, video: true),
+      );
+    });
+
+    test('内置 assets/models_catalog.json 符合 v5 格式并包含常见模型多模态定义', () {
+      final raw = File('assets/models_catalog.json').readAsStringSync();
+      final catalog = ModelCatalog.tryParse(raw);
+      expect(catalog, isNotNull);
+      expect(
+        catalog!.lookupInputModalities('google', 'gemini-2.5-pro'),
+        const ModelInputModalities(image: true, audio: true, video: true),
+      );
+      expect(
+        catalog.lookupInputModalities('openai', 'gpt-6.3-astra'),
+        const ModelInputModalities(image: true, audio: true, video: false),
+      );
+      expect(
+        catalog.lookupInputModalities('deepseek', 'deepseek-v4-pro'),
+        const ModelInputModalities(image: false, audio: false, video: false),
+      );
+      // 跨预设回退（custom）优先原厂目录而非按字母序落入 302ai / abacus 等聚合商
+      expect(
+        catalog.lookupInputModalities('custom', 'gemini-2.5-pro'),
+        const ModelInputModalities(image: true, audio: true, video: true),
+      );
+      expect(
+        catalog.lookupInputModalities('custom', 'gpt-6.3-astra'),
+        const ModelInputModalities(image: true, audio: true, video: false),
+      );
+      expect(
+        catalog.lookupSupportsReasoning('custom', 'gemini-2.5-pro'),
+        isTrue,
+      );
     });
   });
 }

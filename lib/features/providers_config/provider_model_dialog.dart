@@ -40,6 +40,10 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
   bool _supportsImages = true;
   bool _supportsAudio = false;
   bool _supportsVideo = false;
+  bool _touchedReasoning = false;
+  bool _touchedImages = false;
+  bool _touchedAudio = false;
+  bool _touchedVideo = false;
   bool _submitted = false;
 
   List<ReasoningEffort> _defaultsFor(ModelCatalog? catalog, String modelId) {
@@ -47,6 +51,34 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
     if (trimmed.isEmpty) return ReasoningEffort.values;
     return catalog?.lookupReasoningEfforts(widget.presetId, trimmed) ??
         ReasoningEffort.values;
+  }
+
+  /// 未手动切换的能力按 models.dev 目录实时匹配；用户手动改过某项后锁定该项。
+  ({bool reasoning, bool images, bool audio, bool video}) _resolvedCapabilities(
+    ModelCatalog? catalog,
+    String modelId,
+  ) {
+    final trimmed = modelId.trim();
+    final catalogReasoning = trimmed.isEmpty
+        ? null
+        : catalog?.lookupSupportsReasoning(widget.presetId, trimmed);
+    final modalities = trimmed.isEmpty
+        ? null
+        : catalog?.lookupInputModalities(widget.presetId, trimmed);
+    return (
+      reasoning: _touchedReasoning
+          ? _supportsReasoning
+          : (catalogReasoning ?? _supportsReasoning),
+      images: _touchedImages
+          ? _supportsImages
+          : (modalities?.image ?? _supportsImages),
+      audio: _touchedAudio
+          ? _supportsAudio
+          : (modalities?.audio ?? _supportsAudio),
+      video: _touchedVideo
+          ? _supportsVideo
+          : (modalities?.video ?? _supportsVideo),
+    );
   }
 
   @override
@@ -63,7 +95,11 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
   }
 
   void _onModelIdChanged() {
-    if (_customReasoningEfforts == null) {
+    if (_customReasoningEfforts == null ||
+        !_touchedReasoning ||
+        !_touchedImages ||
+        !_touchedAudio ||
+        !_touchedVideo) {
       setState(() {});
     }
   }
@@ -105,27 +141,29 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
   void _submit() {
     if (_submitted || !_formKey.currentState!.validate()) return;
     final id = _idController.text.trim();
-    final defaults = _defaultsFor(ref.read(modelCatalogProvider).value, id);
+    final catalog = ref.read(modelCatalogProvider).value;
+    final caps = _resolvedCapabilities(catalog, id);
+    final defaults = _defaultsFor(catalog, id);
     final selected = _customReasoningEfforts ?? defaults.toSet();
     final normalizedEfforts = normalizeReasoningEfforts(selected);
-    if (_supportsReasoning && normalizedEfforts.isEmpty) {
+    if (caps.reasoning && normalizedEfforts.isEmpty) {
       setState(() => _reasoningError = '至少保留一个推理等级');
       return;
     }
     final customEfforts =
-        !_supportsReasoning || sameReasoningEfforts(normalizedEfforts, defaults)
+        !caps.reasoning || sameReasoningEfforts(normalizedEfforts, defaults)
         ? null
         : normalizedEfforts;
     _submitted = true;
     Navigator.of(context).pop(
       ProfileModel(
         id: id,
-        supportsReasoning: _supportsReasoning,
+        supportsReasoning: caps.reasoning,
         reasoningEfforts: customEfforts,
         supportsTools: _supportsTools,
-        supportsImages: _supportsImages,
-        supportsAudio: _supportsAudio,
-        supportsVideo: _supportsVideo,
+        supportsImages: caps.images,
+        supportsAudio: caps.audio,
+        supportsVideo: caps.video,
       ),
     );
   }
@@ -133,10 +171,9 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    final defaults = _defaultsFor(
-      ref.watch(modelCatalogProvider).value,
-      _idController.text,
-    );
+    final catalog = ref.watch(modelCatalogProvider).value;
+    final caps = _resolvedCapabilities(catalog, _idController.text);
+    final defaults = _defaultsFor(catalog, _idController.text);
     final selectedEfforts = _customReasoningEfforts ?? defaults.toSet();
     final canResetEfforts = !sameReasoningEfforts(
       normalizeReasoningEfforts(selectedEfforts),
@@ -186,8 +223,9 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
                   icon: QiaoyueIcons.reasoning,
                   label: '推理',
                   tooltip: '该模型是否支持推理（思考）',
-                  selected: _supportsReasoning,
+                  selected: caps.reasoning,
                   onSelected: (value) => setState(() {
+                    _touchedReasoning = true;
                     _supportsReasoning = value;
                     if (!value) _reasoningError = null;
                   }),
@@ -207,8 +245,9 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
                   icon: QiaoyueIcons.image,
                   label: '图片',
                   tooltip: '该模型是否支持图片输入',
-                  selected: _supportsImages,
+                  selected: caps.images,
                   onSelected: (value) => setState(() {
+                    _touchedImages = true;
                     _supportsImages = value;
                   }),
                 ),
@@ -217,8 +256,9 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
                   icon: QiaoyueIcons.fileAudio,
                   label: '音频',
                   tooltip: '该模型是否支持原生音频输入',
-                  selected: _supportsAudio,
+                  selected: caps.audio,
                   onSelected: (value) => setState(() {
+                    _touchedAudio = true;
                     _supportsAudio = value;
                   }),
                 ),
@@ -227,14 +267,15 @@ class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
                   icon: QiaoyueIcons.video,
                   label: '视频',
                   tooltip: '该模型是否支持原生视频输入',
-                  selected: _supportsVideo,
+                  selected: caps.video,
                   onSelected: (value) => setState(() {
+                    _touchedVideo = true;
                     _supportsVideo = value;
                   }),
                 ),
               ],
             ),
-            if (_supportsReasoning) ...[
+            if (caps.reasoning) ...[
               const SizedBox(height: AppSpacing.l),
               ReasoningEffortsSelector(
                 selected: selectedEfforts,

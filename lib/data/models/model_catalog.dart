@@ -5,8 +5,8 @@ import 'model_cost.dart';
 import 'reasoning_effort.dart';
 
 /// models.dev 目录的本地瘦身表示：承载 `limit.context` / `limit.output`、
-/// `cost` 单价与 `reasoning_options` 推理等级范围元数据，用于上下文窗口、
-/// 输出预留、参考费用估算与推理等级范围解析。
+/// `cost` 单价、`reasoning_options` 推理等级范围与 `modalities.input` 输入多模态元数据，
+/// 用于上下文窗口、输出预留、参考费用估算、推理等级范围与音视频/图片能力自动匹配。
 /// 数据来自社区维护的 models.dev，准确性以服务商实际行为为准；用户手填值始终优先。
 int? _positiveInt(Object? value) {
   if (value is! num || !value.isFinite || value <= 0) return null;
@@ -14,7 +14,69 @@ int? _positiveInt(Object? value) {
   return parsed > 0 ? parsed : null;
 }
 
-/// 单个模型的目录上限、单价与推理范围；字段为空表示 models.dev 未提供该项。
+/// models.dev 目录声明的输入多模态支持（图片 / 音频 / 视频）。
+class ModelInputModalities {
+  const ModelInputModalities({
+    required this.image,
+    required this.audio,
+    required this.video,
+  });
+
+  final bool image;
+  final bool audio;
+  final bool video;
+
+  int toBitmask() => (image ? 1 : 0) | (audio ? 2 : 0) | (video ? 4 : 0);
+
+  static ModelInputModalities? tryFromBitmask(Object? raw) {
+    if (raw is! int || raw < 0 || raw > 7) return null;
+    return ModelInputModalities(
+      image: (raw & 1) != 0,
+      audio: (raw & 2) != 0,
+      video: (raw & 4) != 0,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ModelInputModalities &&
+      other.image == image &&
+      other.audio == audio &&
+      other.video == video;
+
+  @override
+  int get hashCode => Object.hash(image, audio, video);
+}
+
+/// 解析 models.dev 单个模型对象的 `modalities.input`（缺失或无有效字符串时返回 null）。
+ModelInputModalities? parseModelsDevInputModalities(Map<Object?, Object?> raw) {
+  final modalities = raw['modalities'];
+  if (modalities is! Map) return null;
+  final input = modalities['input'];
+  if (input is! List || input.isEmpty) return null;
+  var image = false;
+  var audio = false;
+  var video = false;
+  var hasValidItem = false;
+  for (final item in input) {
+    if (item is! String) continue;
+    final normalized = item.trim().toLowerCase();
+    if (normalized.isEmpty) continue;
+    hasValidItem = true;
+    switch (normalized) {
+      case 'image':
+        image = true;
+      case 'audio':
+        audio = true;
+      case 'video':
+        video = true;
+    }
+  }
+  if (!hasValidItem) return null;
+  return ModelInputModalities(image: image, audio: audio, video: video);
+}
+
+/// 单个模型的目录上限、单价、推理范围与输入多模态；字段为空表示 models.dev 未提供该项。
 ///
 /// [reasoningEfforts] 语义：
 /// - `null`：目录未声明具体推理范围（如未提供 `reasoning_options`）；
@@ -26,18 +88,21 @@ class ModelCatalogEntry {
     this.maxOutputTokens,
     this.cost,
     this.reasoningEfforts,
+    this.inputModalities,
   });
 
   final int? contextWindow;
   final int? maxOutputTokens;
   final ModelCostSpec? cost;
   final List<ReasoningEffort>? reasoningEfforts;
+  final ModelInputModalities? inputModalities;
 
   bool get isEmpty =>
       contextWindow == null &&
       maxOutputTokens == null &&
       cost == null &&
-      reasoningEfforts == null;
+      reasoningEfforts == null &&
+      inputModalities == null;
 
   Map<String, dynamic> toJson() => {
     if (contextWindow != null) 'c': contextWindow,
@@ -45,6 +110,7 @@ class ModelCatalogEntry {
     if (cost != null) 'p': cost!.toJson(),
     if (reasoningEfforts != null)
       'r': encodeReasoningEffortsMask(reasoningEfforts!),
+    if (inputModalities != null) 'm': inputModalities!.toBitmask(),
   };
 
   factory ModelCatalogEntry.fromJson(Map<String, dynamic> json) =>
@@ -53,6 +119,7 @@ class ModelCatalogEntry {
         maxOutputTokens: _positiveInt(json['o']),
         cost: ModelCostSpec.tryFromJson(json['p']),
         reasoningEfforts: decodeReasoningEffortsMask(json['r']),
+        inputModalities: ModelInputModalities.tryFromBitmask(json['m']),
       );
 }
 
@@ -237,8 +304,28 @@ class ModelCatalog {
     'vercel-ai-gateway': 'vercel',
   };
 
-  // 版本 4 新增 reasoningEfforts（r 位掩码）元数据，不复用旧版缓存与 ETag。
-  static const _envelopeVersion = 4;
+  /// 一方模型原厂目录标识：跨服务商回退（如 custom 或代理）时优先于第三方聚合商，
+  /// 避免按字母序落入 302ai / abacus 等缺失多模态或推理元数据的转售条目。
+  static const _authoritativeProviders = <String>{
+    'openai',
+    'anthropic',
+    'google',
+    'deepseek',
+    'xai',
+    'mistral',
+    'alibaba',
+    'moonshotai',
+    'zhipuai',
+    'zai',
+    'minimax',
+    'minimax-cn',
+    'cohere',
+    'nvidia',
+    'xiaomi',
+  };
+
+  // 版本 5 新增 inputModalities（m 位掩码）元数据，不复用旧版缓存与 ETag。
+  static const _envelopeVersion = 5;
 
   int get modelCount =>
       providers.values.fold(0, (sum, models) => sum + models.length);
@@ -273,6 +360,15 @@ class ModelCatalog {
     return efforts.isNotEmpty;
   }
 
+  /// 查找目录声明的输入多模态能力（图片 / 音频 / 视频）；预设服务商未声明时跨目录按同名回退。
+  ModelInputModalities? lookupInputModalities(String presetId, String modelId) {
+    return _match(
+      presetId,
+      modelId,
+      requireInputModalities: true,
+    )?.entry.inputModalities;
+  }
+
   /// 查找可用于费用估算的目录单价：优先 `responseModelId`，其次 `requestedModelId`。
   /// 仅在包含有效 `cost` 的条目里按与 [lookup] 一致的确定性顺序排序。
   ModelCatalogCostMatch? lookupCostMatch({
@@ -305,6 +401,7 @@ class ModelCatalog {
     bool requireCost = false,
     bool requireReasoningEfforts = false,
     bool requireReasoningFlag = false,
+    bool requireInputModalities = false,
   }) {
     final id = modelId.trim();
     final segment = _lastSegment(id);
@@ -314,10 +411,11 @@ class ModelCatalog {
     final candidates = index[segment];
     if (candidates == null) return null;
 
-    // 完整 ID 命中也必定在同一末段中。按需过滤缺项后再按原确定性规则择优。
+    // 完整 ID 命中也必定在同一末段中。按需过滤缺项后再按原确定性规则择优：
+    // 精确 ID 优先于末段匹配；同级按「已选预设 > 原厂目录 > 第三方聚合商」择优。
     final preferredProvider = presetToModelsDev[presetId];
     _Candidate? best;
-    var bestRank = 4;
+    var bestRank = 6;
     for (final candidate in candidates) {
       if (requireCost && candidate.entry.cost == null) continue;
       if (requireReasoningEfforts &&
@@ -328,9 +426,13 @@ class ModelCatalog {
       if (requireReasoningFlag && candidate.entry.reasoningEfforts == null) {
         continue;
       }
-      final rank =
-          (candidate.modelId == id ? 0 : 2) +
-          (candidate.providerId == preferredProvider ? 0 : 1);
+      if (requireInputModalities && candidate.entry.inputModalities == null) {
+        continue;
+      }
+      final providerTier = candidate.providerId == preferredProvider
+          ? 0
+          : (_authoritativeProviders.contains(candidate.providerId) ? 1 : 2);
+      final rank = (candidate.modelId == id ? 0 : 3) + providerTier;
       if (rank == 0) return candidate;
       if (rank > bestRank) continue;
       if (rank == bestRank && best != null) {
@@ -367,6 +469,7 @@ class ModelCatalog {
           maxOutputTokens: limit is Map ? _positiveInt(limit['output']) : null,
           cost: ModelCostSpec.fromModelsDevJson(value['cost']),
           reasoningEfforts: parseModelsDevReasoningEfforts(value),
+          inputModalities: parseModelsDevInputModalities(value),
         );
         if (!entry.isEmpty) slimmed[key] = entry;
       }

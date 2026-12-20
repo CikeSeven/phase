@@ -63,7 +63,13 @@ ChatModelSelection describeChatModelSelection({
   final configured = profile.models
       .where((candidate) => candidate.id == model)
       .firstOrNull;
-  final supportsReasoning = configured?.supportsReasoning ?? true;
+  final catalogModalities = configured == null
+      ? catalog?.lookupInputModalities(profile.presetId, model)
+      : null;
+  final supportsReasoning =
+      configured?.supportsReasoning ??
+      catalog?.lookupSupportsReasoning(profile.presetId, model) ??
+      true;
   final supportedEfforts = resolveCatalogReasoningEfforts(
     presetId: profile.presetId,
     modelId: model,
@@ -80,9 +86,12 @@ ChatModelSelection describeChatModelSelection({
     effort: effectiveEffort,
     supportsReasoning: supportsReasoning,
     supportedReasoningEfforts: supportedEfforts,
-    supportsImages: configured?.supportsImages ?? true,
-    supportsAudio: configured?.supportsAudio ?? false,
-    supportsVideo: configured?.supportsVideo ?? false,
+    supportsImages:
+        configured?.supportsImages ?? catalogModalities?.image ?? true,
+    supportsAudio:
+        configured?.supportsAudio ?? catalogModalities?.audio ?? false,
+    supportsVideo:
+        configured?.supportsVideo ?? catalogModalities?.video ?? false,
     supportsTools: configured?.supportsTools ?? true,
   );
 }
