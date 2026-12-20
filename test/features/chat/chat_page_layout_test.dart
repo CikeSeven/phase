@@ -212,6 +212,11 @@ class _MemoryRuns implements AgentRunRepository {
     return updated;
   }
 
+  @override
+  Future<List<AgentRun>> listByConversation(String conversationId) async =>
+      runs.values.where((r) => r.conversationId == conversationId).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
   /// 布局测试不涉及恢复、等待确认与结果核验。
   @override
   dynamic noSuchMethod(Invocation invocation) =>

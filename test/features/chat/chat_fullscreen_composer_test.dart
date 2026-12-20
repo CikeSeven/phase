@@ -185,6 +185,11 @@ class _MemoryRuns implements AgentRunRepository {
   Future<AgentRun?> getById(String runId) async => runs[runId];
 
   @override
+  Future<List<AgentRun>> listByConversation(String conversationId) async =>
+      runs.values.where((r) => r.conversationId == conversationId).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('测试不涉及该运行仓储方法');
 }

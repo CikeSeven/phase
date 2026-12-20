@@ -10,6 +10,8 @@ import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_discovery_strategy.dart';
 import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/features/chat/context/context_configuration.dart';
+import 'package:phase/features/chat/runtime/chat_run_factory.dart';
+import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/http_tool.dart';
 import 'package:phase/features/tools/tool_discovery_layers.dart';
 import 'package:phase/features/tools/tool_registry.dart';
@@ -413,5 +415,77 @@ void main() {
           .join('\n');
       expect(runtimeText, isNot(contains('root_display')));
     });
+
+    test(
+      '跨用户轮次保持 T2 记忆晋升与 T4 已激活工具单调粘性，不收缩工具前缀；纯中文 tool_search 精准激活目标内置工具',
+      () async {
+        expect(detectMemoryManagementCue('请你彻底忘记并删除关于我之前所有咖啡口味偏好的记忆'), isTrue);
+        expect(detectMemoryManagementCue('帮我遗忘之前的习惯'), isTrue);
+        expect(detectMemoryManagementCue('今天天气怎么样'), isFalse);
+
+        final driver = FakeChannelDriver();
+        addTearDown(driver.dispose);
+        final registry = buildBuiltInRegistry(
+          platform: () => driver,
+          httpFetch: (_) async => const HttpFetchResult(
+            statusCode: 200,
+            body: [],
+            truncated: false,
+          ),
+        );
+        final h = await ToolLoopHarness.create(
+          registry: registry,
+          models: const [
+            ProfileModel(
+              id: 'model-a',
+              enabled: true,
+              supportsImages: false,
+              contextWindow: 128000,
+            ),
+          ],
+        );
+        await h.container
+            .read(settingsStorageProvider)
+            .writeToolDiscoveryStrategy(ToolDiscoveryStrategy.hybrid);
+        await h.controller().setConversationMode(ConversationMode.chat);
+
+        h.provider.turns.addAll([
+          // 第 1 轮用户消息触发记忆线索 + 纯中文搜索读取工作区文件（仅激活 read_file，不误拉入其他工作区工具）
+          toolTurn(
+            callId: 'cn_discover',
+            toolName: ToolSearchTool.toolName,
+            arguments: jsonEncode({'query': '读取工作区文件'}),
+          ),
+          textTurn('已记住你的偏好并定位到 read_file。'),
+          // 第 2 轮普通追问（本身不含记忆线索词）
+          textTurn('你刚才说的新代号是星云。'),
+        ]);
+
+        await h.controller().send('记住：我的新代号叫星云，另外帮我找读取工作区文件的工具');
+        await h.controller().send('请问我刚才说的新代号是什么？');
+
+        expect(h.provider.requests, hasLength(3));
+        final records = await h.recordsByCall();
+        final discoverPayload =
+            jsonDecode(records['cn_discover']!.result!) as Map<String, dynamic>;
+        expect(discoverPayload['activatedBuiltInTools'], [
+          const ReadFileTool().name,
+        ]);
+
+        // 第 1 轮步 2 与第 2 轮步 1 的工具列表必须字节级一致（均包含 T2 记忆工具与尾部 T4 read_file）
+        final turn1Step2Tools = h.provider.requests[1].tools
+            .map((t) => t.name)
+            .toList();
+        final turn2Step1Tools = h.provider.requests[2].tools
+            .map((t) => t.name)
+            .toList();
+        expect(
+          turn1Step2Tools,
+          containsAll(['update_memory', 'delete_memory']),
+        );
+        expect(turn1Step2Tools.last, 'read_file');
+        expect(turn2Step1Tools, turn1Step2Tools);
+      },
+    );
   });
 }

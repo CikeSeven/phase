@@ -279,5 +279,86 @@ void main() {
       expect(uiDocQuery.totalMatches, 0);
       expect(uiDocQuery.items, isEmpty);
     });
+
+    test('纯中文无空格自然语言查询按双字词片高精准召回且不误召回无关工具', () {
+      ToolCatalogEntry builtIn(String name, String domain, String desc) =>
+          ToolCatalogEntry(
+            sourceKind: 'builtIn',
+            sourceId: 'builtIn',
+            sourceName: '内置工具',
+            domain: domain,
+            toolName: name,
+            description: desc,
+            inputSchema: const {'type': 'object', 'properties': {}},
+            definitionRevision: 'r1',
+            activationMode: 'native',
+            keywords: [
+              ...ToolDiscoveryLayers.keywordsForBuiltIn(name),
+              ToolDiscoveryLayers.domainLabel(domain),
+            ],
+          );
+
+      final catalog = [
+        builtIn('read_file', 'workspace', '读取文件内容，支持文本与媒体'),
+        builtIn('write_file', 'workspace', '写入 UTF-8 文件，不存在则创建'),
+        builtIn('edit_file', 'workspace', '用精确文本替换编辑文件，支持多处修改一次提交'),
+        builtIn('grep', 'workspace', '按正则或字面文本搜索当前环境中的文件内容'),
+        builtIn('delete_memory', 'memory', '删除指定的长期记忆条目，可选记录遗忘抑制'),
+        builtIn('update_memory', 'memory', '修改既有长期记忆的内容、分类或有效期'),
+        ToolCatalogEntry(
+          sourceKind: 'mcp',
+          sourceId: 'erp',
+          sourceName: 'ERP',
+          domain: 'mcp',
+          toolName: 'lookup_invoice',
+          description: '按发票号查询金额、币种、状态与到期日',
+          inputSchema: const {'type': 'object', 'properties': {}},
+          definitionRevision: 'm1',
+        ),
+        ToolCatalogEntry(
+          sourceKind: 'mcp',
+          sourceId: 'mail',
+          sourceName: 'Mail',
+          domain: 'mcp',
+          toolName: 'send_email',
+          description: '发送 HTML 或纯文本邮件并支持抄送与附件',
+          inputSchema: const {'type': 'object', 'properties': {}},
+          definitionRevision: 'm2',
+        ),
+      ];
+
+      final cases = <(String, String)>[
+        ('读取工作区文件', 'read_file'),
+        ('修改代码文件 替换文本', 'edit_file'),
+        ('在项目里全文正则搜索关键词', 'grep'),
+        ('彻底删除遗忘长期记忆', 'delete_memory'),
+        ('查询发票金额与逾期状态', 'lookup_invoice'),
+        ('发送邮件通知客户', 'send_email'),
+      ];
+      for (final (query, expectedTop) in cases) {
+        final res = ToolCatalogSearchEngine.search(
+          entries: catalog,
+          query: query,
+        );
+        expect(
+          res.items,
+          isNotEmpty,
+          reason: 'query="$query" should recall $expectedTop',
+        );
+        expect(
+          res.items.first['toolName'],
+          expectedTop,
+          reason: 'query="$query" top-1 should be $expectedTop',
+        );
+      }
+
+      // 与目录完全无关的纯中文闲聊查询不得误召回
+      final unrelated = ToolCatalogSearchEngine.search(
+        entries: catalog,
+        query: '今天上海天气怎么样',
+      );
+      expect(unrelated.totalMatches, 0);
+      expect(unrelated.items, isEmpty);
+    });
   });
 }

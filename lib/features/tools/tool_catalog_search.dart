@@ -329,6 +329,30 @@ abstract final class ToolCatalogSearchEngine {
     );
   }
 
+  /// 从文本中提取连续汉字片段的双字词片（2-gram），用于无空格中文自然语言查询的召回与排序。
+  static Set<String> extractCjkBigrams(String text) {
+    final bigrams = <String>{};
+    var runStart = -1;
+    for (var i = 0; i <= text.length; i++) {
+      final isCjk = i < text.length && _isCjkCodeUnit(text.codeUnitAt(i));
+      if (isCjk) {
+        if (runStart < 0) runStart = i;
+      } else if (runStart >= 0) {
+        final runEnd = i;
+        if (runEnd - runStart >= 2) {
+          for (var j = runStart; j + 1 < runEnd; j++) {
+            bigrams.add(text.substring(j, j + 2));
+          }
+        }
+        runStart = -1;
+      }
+    }
+    return bigrams;
+  }
+
+  static bool _isCjkCodeUnit(int cu) =>
+      (cu >= 0x4E00 && cu <= 0x9FFF) || (cu >= 0x3400 && cu <= 0x4DBF);
+
   static int? _matchTier(
     ToolCatalogEntry entry,
     String normalizedQuery,
@@ -370,6 +394,29 @@ abstract final class ToolCatalogSearchEngine {
       final minHits = uniqueTerms.length >= 3 ? 2 : 1;
       if (matched >= minHits || hasStrongHit) {
         return 4 + (uniqueTerms.length - matched);
+      }
+    }
+    final queryBigrams = extractCjkBigrams(normalizedQuery);
+    if (queryBigrams.isNotEmpty) {
+      var matchedBigrams = 0;
+      for (final bg in queryBigrams) {
+        if (haystack.contains(bg)) {
+          matchedBigrams++;
+        }
+      }
+      var matchedAscii = 0;
+      for (final term in terms) {
+        if (term.length >= 3 &&
+            extractCjkBigrams(term).isEmpty &&
+            haystack.contains(term)) {
+          matchedAscii++;
+        }
+      }
+      // 纯中文无空格查询按双字词片召回，要求至少命中 2 个双字词片（或中英混查命中 1 个词片 + 1 个长度≥3的英文词），
+      // 防止单泛字误召回无关工具。
+      if (matchedBigrams >= 2 || (matchedBigrams >= 1 && matchedAscii >= 1)) {
+        final missCount = queryBigrams.length - matchedBigrams;
+        return 100 + missCount * 4 - math.min(3, matchedAscii);
       }
     }
     return null;

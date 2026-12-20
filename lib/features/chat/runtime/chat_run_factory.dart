@@ -27,10 +27,11 @@ import '../context/prompt_assembly.dart';
 import 'chat_tool_runtime.dart';
 
 final _memoryManagementCuePattern = RegExp(
-  r'(记住|记一下|重新记|恢复记|再记(?:住|一下|下|录)|忘掉|忘记|别再记|不要再记|不要记|不再记'
-  r'|更新记忆|修改记忆|更正记忆|改一下记忆|删除记忆|删掉记忆|清除记忆|清理记忆|删掉.{0,6}记忆'
+  r'(记住|记一下|重新记|恢复记|再记(?:住|一下|下|录)|遗忘|忘掉|忘记|别再记|不要再记|不要记|不再记'
+  r'|更新记忆|修改记忆|更正记忆|改一下记忆|删除记忆|删掉记忆|清除记忆|清理记忆'
+  r'|(?:删除|删掉|清除|清理|忘掉|忘记|移除|取消|撤销)[^\n。！？?!]{0,20}记忆'
   r'|以后(?:请|都)?叫我|改叫我|改(?:一下|个|成)?称呼|换(?:个|一下)?称呼|称呼改(?:成|为)'
-  r'|(?:更新|修改|更正|改一下).{0,6}(?:称呼|偏好|习惯|记忆|个人资料|时区|职业|所在地)'
+  r'|(?:更新|修改|更正|改一下)[^\n。！？?!]{0,20}(?:称呼|偏好|习惯|记忆|个人资料|时区|职业|所在地)'
   r'|\b(?:re-?remember|unforget|remember\s+(?:that|this|my|to\s+call\s+me)'
   r'|forget\s+(?:that|this|about|my)'
   r'|(?:update|edit|modify|change|delete|remove|clear)\s+(?:my\s+|the\s+|that\s+)?memor(?:y|ies)'
@@ -38,7 +39,7 @@ final _memoryManagementCuePattern = RegExp(
   caseSensitive: false,
 );
 
-/// 本地确定性检测用户最新发言是否带有记忆管理意图，用于 hybrid 模式下首轮晋升 `update_memory` / `delete_memory`。
+/// 本地确定性检测用户发言是否带有记忆管理意图，用于 hybrid 模式下晋升 `update_memory` / `delete_memory`。
 bool detectMemoryManagementCue(String? userText) {
   if (userText == null) return false;
   final trimmed = userText.trim();
@@ -46,23 +47,24 @@ bool detectMemoryManagementCue(String? userText) {
   return _memoryManagementCuePattern.hasMatch(trimmed);
 }
 
-String? _latestUserMessageText(
+/// 沿当前分支检查是否已有用户消息触发过记忆管理线索，使 T2 工具晋升在会话内单调粘性保持，
+/// 避免后续普通轮次收缩 `request.tools` 击穿服务端 KV 前缀缓存。
+bool _hasBranchMemoryManagementCue(
   ConversationThread thread, {
   String? inputMessageId,
 }) {
-  if (inputMessageId != null) {
-    for (final msg in thread.branch.reversed) {
-      if (msg.id == inputMessageId && msg.role == ChatRole.user) {
-        return msg.text;
-      }
+  final branch = thread.branch;
+  final endIndex = inputMessageId == null
+      ? branch.length - 1
+      : branch.indexWhere((m) => m.id == inputMessageId);
+  final limit = endIndex >= 0 ? endIndex : branch.length - 1;
+  for (var i = 0; i <= limit; i++) {
+    final msg = branch[i];
+    if (msg.role == ChatRole.user && detectMemoryManagementCue(msg.text)) {
+      return true;
     }
   }
-  for (final msg in thread.branch.reversed) {
-    if (msg.role == ChatRole.user) {
-      return msg.text;
-    }
-  }
-  return null;
+  return false;
 }
 
 /// 创建成功后租约交给调用者，覆盖整个驱动及其完整收尾。
@@ -115,7 +117,8 @@ class ChatRunFactory {
     String? projectId,
     bool isTemporarySession = false,
     SessionContextPolicy? sessionContextPolicy,
-    String? latestUserMessageText,
+    bool hasMemoryManagementCue = false,
+    Set<String> priorActivatedDeferredTools = const {},
     bool allowTaskRecovery = true,
   }) async {
     final config = selection.profile.models
@@ -185,8 +188,9 @@ class ChatRunFactory {
       generativeUiEnabled: generativeUiEnabled,
       contextWindow: limits.contextWindow,
       promotion: ToolPromotionContext(
-        memoryManagementCue: detectMemoryManagementCue(latestUserMessageText),
+        memoryManagementCue: hasMemoryManagementCue,
       ),
+      activatedDeferredTools: priorActivatedDeferredTools,
       allowTaskRecovery: allowTaskRecovery,
       providerProfile: selection.profile,
       modelId: selection.model,
@@ -240,6 +244,7 @@ class ChatRunFactory {
         promptAssemblyMetadata: assembledPrompt.toMetadataJson(),
         toolDiscoveryStrategy: catalog.effectiveStrategy,
         deferredTools: catalog.deferredTools,
+        activatedDeferredTools: catalog.activatedDeferredTools,
         capabilityIndexPrompt: catalog.capabilityIndexPrompt,
         compatOverrides: selection.profile.compatOverrides,
       ),
@@ -292,9 +297,12 @@ class ChatRunFactory {
         projectId: thread.conversation.projectId,
         isTemporarySession: thread.conversation.isTemporary,
         sessionContextPolicy: thread.conversation.sessionContextPolicy,
-        latestUserMessageText: _latestUserMessageText(
+        hasMemoryManagementCue: _hasBranchMemoryManagementCue(
           thread,
           inputMessageId: inputMessageId,
+        ),
+        priorActivatedDeferredTools: await _loadPriorActivatedDeferredTools(
+          thread,
         ),
       );
       checkCurrent?.call();
@@ -349,12 +357,31 @@ class ChatRunFactory {
       projectId: thread.conversation.projectId,
       isTemporarySession: thread.conversation.isTemporary,
       sessionContextPolicy: thread.conversation.sessionContextPolicy,
-      latestUserMessageText: _latestUserMessageText(
+      hasMemoryManagementCue: _hasBranchMemoryManagementCue(
         thread,
         inputMessageId: thread.currentMessageId,
       ),
+      priorActivatedDeferredTools: await _loadPriorActivatedDeferredTools(
+        thread,
+      ),
       allowTaskRecovery: false,
     );
+  }
+
+  /// 继承同会话最近一次顶层运行已激活的 T4 延迟工具，保持跨用户轮次工具列表严格单调不收缩。
+  Future<Set<String>> _loadPriorActivatedDeferredTools(
+    ConversationThread thread,
+  ) async {
+    // 首轮尚无历史助手回复时跳过查库。
+    if (!thread.branch.any((m) => m.role == ChatRole.assistant)) {
+      return const {};
+    }
+    final priorRuns = await runs.listByConversation(thread.conversation.id);
+    for (final prior in priorRuns) {
+      if (prior.parentRunId != null) continue;
+      return prior.configuration.activatedDeferredTools;
+    }
+    return const {};
   }
 }
 

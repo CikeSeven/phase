@@ -205,6 +205,7 @@ class ChatToolCatalog {
     this.permissionRules = const [],
     this.effectiveStrategy = ToolDiscoveryStrategy.direct,
     this.deferredTools = const {},
+    this.activatedDeferredTools = const {},
     this.capabilityIndexPrompt,
   });
 
@@ -217,22 +218,56 @@ class ChatToolCatalog {
   final List<ToolPermissionRule> permissionRules;
   final ToolDiscoveryStrategy effectiveStrategy;
   final Set<String> deferredTools;
+  final Set<String> activatedDeferredTools;
   final String? capabilityIndexPrompt;
 
   /// 当前轮应直接写入 `ChatRequest.tools` 的工具名称集合。
-  Set<String> get exposedTools => deferredTools.isEmpty
-      ? enabledTools
-      : enabledTools.difference(deferredTools);
+  Set<String> get exposedTools {
+    if (deferredTools.isEmpty) return enabledTools;
+    final stillDeferred = deferredTools.difference(activatedDeferredTools);
+    return stillDeferred.isEmpty
+        ? enabledTools
+        : enabledTools.difference(stillDeferred);
+  }
 
   List<ToolDefinition> get definitions {
     final exposed = exposedTools;
-    return [
+    final defs = [
       ...registry.definitionsFor(exposed, policies, includeDenied: true),
       for (final snapshot in snapshots)
         if (snapshot.source.kind == ToolSourceKind.mcp &&
             exposed.contains(snapshot.name))
           SnapshotToolDefinition(snapshot),
-    ]..sort((a, b) => a.name.compareTo(b.name));
+    ];
+    if (activatedDeferredTools.isEmpty || deferredTools.isEmpty) {
+      defs.sort((a, b) => a.name.compareTo(b.name));
+      return defs;
+    }
+    final activationOrder = <String, int>{};
+    var order = 0;
+    for (final name in activatedDeferredTools) {
+      if (deferredTools.contains(name)) {
+        activationOrder[name] = order++;
+      }
+    }
+    if (activationOrder.isEmpty) {
+      defs.sort((a, b) => a.name.compareTo(b.name));
+      return defs;
+    }
+    final baseline = <ToolDefinition>[];
+    final activated = <ToolDefinition>[];
+    for (final def in defs) {
+      if (activationOrder.containsKey(def.name)) {
+        activated.add(def);
+      } else {
+        baseline.add(def);
+      }
+    }
+    baseline.sort((a, b) => a.name.compareTo(b.name));
+    activated.sort(
+      (a, b) => activationOrder[a.name]!.compareTo(activationOrder[b.name]!),
+    );
+    return [...baseline, ...activated];
   }
 }
 
@@ -560,6 +595,7 @@ class ChatToolRuntimeFactory {
     int? contextWindow,
     ToolDiscoveryStrategy? discoveryStrategyOverride,
     ToolPromotionContext promotion = const ToolPromotionContext(),
+    Set<String> activatedDeferredTools = const {},
     bool allowTaskRecovery = true,
     ProviderProfile? providerProfile,
     String? modelId,
@@ -748,9 +784,15 @@ class ChatToolRuntimeFactory {
       conversationMode: conversationMode,
       effectiveStrategy: effectiveStrategy,
       promotion: effectivePromotion,
+      activatedDeferredTools: activatedDeferredTools,
     );
+    final inheritedActivated = Set<String>.unmodifiable([
+      for (final name in activatedDeferredTools)
+        if (partition.allDeferredEligibleNames.contains(name)) name,
+    ]);
     final needsUnifiedSearch =
-        useHybrid && (partition.deferredNames.isNotEmpty || useMcpProxy);
+        useHybrid &&
+        (partition.allDeferredEligibleNames.isNotEmpty || useMcpProxy);
 
     final proxyPreviewRuntime = useMcpProxy
         ? McpRunRuntime(
@@ -839,7 +881,8 @@ class ChatToolRuntimeFactory {
           : const {},
       mcpServers: [for (final entry in activeMcpEntries) entry.profile],
       effectiveStrategy: effectiveStrategy,
-      deferredTools: partition.deferredNames,
+      deferredTools: partition.allDeferredEligibleNames,
+      activatedDeferredTools: inheritedActivated,
       capabilityIndexPrompt: capabilityIndexPrompt,
     );
   }

@@ -279,11 +279,29 @@ class ToolSearchTool extends Tool {
       final keywords = ToolDiscoveryLayers.keywordsForBuiltIn(toolName)
           .map((k) => k.toLowerCase())
           .toList();
-      return queryTerms.every(
+      if (queryTerms.every(
         (term) =>
             lowerName.contains(term) ||
             keywords.any((keyword) => keyword.contains(term)),
+      )) {
+        return true;
+      }
+      // 纯中文无空格查询：若工具自身关键词（不含共享域标签）命中 ≥2 个中文双字词片，视为高置信命中，
+      // 防止同域兄弟工具共同命中域标签把候选列表撑破上限导致无法自动激活。
+      final queryBigrams = ToolCatalogSearchEngine.extractCjkBigrams(
+        lowerQuery,
       );
+      if (queryBigrams.length >= 2 && keywords.isNotEmpty) {
+        final ownKeywordsText = keywords.join(' ');
+        var hits = 0;
+        for (final bg in queryBigrams) {
+          if (ownKeywordsText.contains(bg)) {
+            hits++;
+            if (hits >= 2) return true;
+          }
+        }
+      }
+      return false;
     }
 
     final highConfidenceDeferred = [
