@@ -1227,4 +1227,123 @@ void main() {
     expect(tester.takeException(), isNull);
     await closeHost(tester, host.container);
   });
+
+  testWidgets('助手独立对话隐私：新建与详情页可开关落库、恢复继承不清除、浅/深双主题与窄屏大字号无溢出', (tester) async {
+    final themeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+    addTearDown(themeMode.dispose);
+    final host = await pumpHost(
+      tester,
+      size: const Size(320, 760),
+      scale: 1.4,
+      themeModeListenable: themeMode,
+    );
+
+    // 1. 新建助手时直接开启「对话隐私」。
+    await tester.tap(find.byKey(const ValueKey('add-assistant')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('assistant-name')),
+      '私密研究助手',
+    );
+    final createPrivacyRow = find.byKey(
+      const ValueKey('assistant-create-conversation-privacy-row'),
+    );
+    await scrollContainerTo(
+      tester,
+      const ValueKey('assistant-create-scroll'),
+      createPrivacyRow,
+    );
+    await tester.tap(createPrivacyRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('save-assistant')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AssistantDetailPage), findsOneWidget);
+    final created = (await AssistantRepository(
+      db,
+    ).getAssistants()).firstWhere((item) => item.name == '私密研究助手');
+    expect(created.conversationPrivacyEnabled, isTrue);
+    expect(
+      find.byKey(const ValueKey('assistant-detail-privacy-badge')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    // 2. 进入「记忆策略」子页可见对话隐私生效摘要；覆写并点击「恢复继承」后，对话隐私仍保持开启。
+    await openMemoryPolicySubpage(tester);
+    expect(find.text('对话隐私：已开启（仅此助手会话互通）'), findsOneWidget);
+    await pickPolicyOption(
+      tester,
+      const ValueKey('assistant-memory-access-scope'),
+      '仅当前助手',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('reset-assistant-context-policy')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('save-memory-policy')));
+    await tester.pumpAndSettle();
+
+    final afterReset = (await AssistantRepository(db).getById(created.id))!;
+    expect(afterReset.conversationPrivacyEnabled, isTrue);
+    expect(afterReset.contextPolicy, const AssistantContextPolicy());
+
+    // 3. 切深色墨纸并在详情页关闭、再开启「对话隐私」即时持久化。
+    themeMode.value = ThemeMode.dark;
+    await tester.pumpAndSettle();
+    final detailPrivacyRow = find.byKey(
+      const ValueKey('assistant-conversation-privacy-row'),
+    );
+    await scrollContainerTo(
+      tester,
+      const ValueKey('assistant-detail-scroll'),
+      detailPrivacyRow,
+    );
+    await tester.tap(detailPrivacyRow);
+    await tester.pumpAndSettle();
+    expect(
+      (await AssistantRepository(db).getById(created.id))!
+          .conversationPrivacyEnabled,
+      isFalse,
+    );
+    expect(
+      find.byKey(const ValueKey('assistant-detail-privacy-badge')),
+      findsNothing,
+    );
+
+    await tester.tap(detailPrivacyRow);
+    await tester.pumpAndSettle();
+    expect(
+      (await AssistantRepository(db).getById(created.id))!
+          .conversationPrivacyEnabled,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+
+    // 3b. 异常路径：持久化失败时保留原状态并给出错误提示，恢复后可正常切换。
+    await db.customStatement(
+      "CREATE TRIGGER reject_privacy BEFORE UPDATE ON assistants BEGIN SELECT RAISE(ABORT, 'privacy failure'); END",
+    );
+    await tester.tap(detailPrivacyRow);
+    await tester.pumpAndSettle();
+    expect(
+      (await AssistantRepository(db).getById(created.id))!
+          .conversationPrivacyEnabled,
+      isTrue,
+    );
+    expect(find.byType(SnackBar), findsOneWidget);
+    await db.customStatement('DROP TRIGGER reject_privacy');
+
+    // 4. 返回助手列表页，可见「对话隐私」副标题摘要且无溢出。
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final row = find.byKey(ValueKey('assistant-${created.id}'));
+    expect(
+      find.descendant(of: row, matching: find.textContaining('对话隐私')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    await closeHost(tester, host.container);
+  });
 }

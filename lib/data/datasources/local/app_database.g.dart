@@ -1778,6 +1778,21 @@ class $AssistantsTable extends Assistants
     ),
     defaultValue: const Constant(true),
   );
+  static const VerificationMeta _conversationPrivacyEnabledMeta =
+      const VerificationMeta('conversationPrivacyEnabled');
+  @override
+  late final GeneratedColumn<bool> conversationPrivacyEnabled =
+      GeneratedColumn<bool>(
+        'conversation_privacy_enabled',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("conversation_privacy_enabled" IN (0, 1))',
+        ),
+        defaultValue: const Constant(false),
+      );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1807,6 +1822,7 @@ class $AssistantsTable extends Assistants
     generativeUiEnabled,
     behaviorTemplateConfigJson,
     writingBlockEnabled,
+    conversationPrivacyEnabled,
     createdAt,
   ];
   @override
@@ -1948,6 +1964,15 @@ class $AssistantsTable extends Assistants
         ),
       );
     }
+    if (data.containsKey('conversation_privacy_enabled')) {
+      context.handle(
+        _conversationPrivacyEnabledMeta,
+        conversationPrivacyEnabled.isAcceptableOrUnknown(
+          data['conversation_privacy_enabled']!,
+          _conversationPrivacyEnabledMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -2029,6 +2054,10 @@ class $AssistantsTable extends Assistants
         DriftSqlType.bool,
         data['${effectivePrefix}writing_block_enabled'],
       )!,
+      conversationPrivacyEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}conversation_privacy_enabled'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -2069,6 +2098,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
 
   /// 助手级可编辑文案块开关；默认开启，Chat / Agent 均支持。
   final bool writingBlockEnabled;
+
+  /// 助手级对话隐私开关；开启后仅读写此助手会话，不与其他助手互通。
+  final bool conversationPrivacyEnabled;
   final DateTime createdAt;
   const AssistantRow({
     required this.id,
@@ -2087,6 +2119,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     required this.generativeUiEnabled,
     this.behaviorTemplateConfigJson,
     required this.writingBlockEnabled,
+    required this.conversationPrivacyEnabled,
     required this.createdAt,
   });
   @override
@@ -2120,6 +2153,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       );
     }
     map['writing_block_enabled'] = Variable<bool>(writingBlockEnabled);
+    map['conversation_privacy_enabled'] = Variable<bool>(
+      conversationPrivacyEnabled,
+    );
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -2153,6 +2189,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           ? const Value.absent()
           : Value(behaviorTemplateConfigJson),
       writingBlockEnabled: Value(writingBlockEnabled),
+      conversationPrivacyEnabled: Value(conversationPrivacyEnabled),
       createdAt: Value(createdAt),
     );
   }
@@ -2189,6 +2226,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       writingBlockEnabled: serializer.fromJson<bool>(
         json['writingBlockEnabled'],
       ),
+      conversationPrivacyEnabled: serializer.fromJson<bool>(
+        json['conversationPrivacyEnabled'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -2214,6 +2254,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
         behaviorTemplateConfigJson,
       ),
       'writingBlockEnabled': serializer.toJson<bool>(writingBlockEnabled),
+      'conversationPrivacyEnabled': serializer.toJson<bool>(
+        conversationPrivacyEnabled,
+      ),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -2235,6 +2278,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     bool? generativeUiEnabled,
     Value<String?> behaviorTemplateConfigJson = const Value.absent(),
     bool? writingBlockEnabled,
+    bool? conversationPrivacyEnabled,
     DateTime? createdAt,
   }) => AssistantRow(
     id: id ?? this.id,
@@ -2261,6 +2305,8 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
         ? behaviorTemplateConfigJson.value
         : this.behaviorTemplateConfigJson,
     writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
+    conversationPrivacyEnabled:
+        conversationPrivacyEnabled ?? this.conversationPrivacyEnabled,
     createdAt: createdAt ?? this.createdAt,
   );
   AssistantRow copyWithCompanion(AssistantsCompanion data) {
@@ -2301,6 +2347,9 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
       writingBlockEnabled: data.writingBlockEnabled.present
           ? data.writingBlockEnabled.value
           : this.writingBlockEnabled,
+      conversationPrivacyEnabled: data.conversationPrivacyEnabled.present
+          ? data.conversationPrivacyEnabled.value
+          : this.conversationPrivacyEnabled,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -2324,6 +2373,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           ..write('generativeUiEnabled: $generativeUiEnabled, ')
           ..write('behaviorTemplateConfigJson: $behaviorTemplateConfigJson, ')
           ..write('writingBlockEnabled: $writingBlockEnabled, ')
+          ..write('conversationPrivacyEnabled: $conversationPrivacyEnabled, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -2347,6 +2397,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
     generativeUiEnabled,
     behaviorTemplateConfigJson,
     writingBlockEnabled,
+    conversationPrivacyEnabled,
     createdAt,
   );
   @override
@@ -2369,6 +2420,7 @@ class AssistantRow extends DataClass implements Insertable<AssistantRow> {
           other.generativeUiEnabled == this.generativeUiEnabled &&
           other.behaviorTemplateConfigJson == this.behaviorTemplateConfigJson &&
           other.writingBlockEnabled == this.writingBlockEnabled &&
+          other.conversationPrivacyEnabled == this.conversationPrivacyEnabled &&
           other.createdAt == this.createdAt);
 }
 
@@ -2389,6 +2441,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
   final Value<bool> generativeUiEnabled;
   final Value<String?> behaviorTemplateConfigJson;
   final Value<bool> writingBlockEnabled;
+  final Value<bool> conversationPrivacyEnabled;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const AssistantsCompanion({
@@ -2408,6 +2461,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.generativeUiEnabled = const Value.absent(),
     this.behaviorTemplateConfigJson = const Value.absent(),
     this.writingBlockEnabled = const Value.absent(),
+    this.conversationPrivacyEnabled = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -2428,6 +2482,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     this.generativeUiEnabled = const Value.absent(),
     this.behaviorTemplateConfigJson = const Value.absent(),
     this.writingBlockEnabled = const Value.absent(),
+    this.conversationPrivacyEnabled = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -2450,6 +2505,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Expression<bool>? generativeUiEnabled,
     Expression<String>? behaviorTemplateConfigJson,
     Expression<bool>? writingBlockEnabled,
+    Expression<bool>? conversationPrivacyEnabled,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -2474,6 +2530,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
         'behavior_template_config_json': behaviorTemplateConfigJson,
       if (writingBlockEnabled != null)
         'writing_block_enabled': writingBlockEnabled,
+      if (conversationPrivacyEnabled != null)
+        'conversation_privacy_enabled': conversationPrivacyEnabled,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -2496,6 +2554,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     Value<bool>? generativeUiEnabled,
     Value<String?>? behaviorTemplateConfigJson,
     Value<bool>? writingBlockEnabled,
+    Value<bool>? conversationPrivacyEnabled,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -2517,6 +2576,8 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
       behaviorTemplateConfigJson:
           behaviorTemplateConfigJson ?? this.behaviorTemplateConfigJson,
       writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
+      conversationPrivacyEnabled:
+          conversationPrivacyEnabled ?? this.conversationPrivacyEnabled,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -2577,6 +2638,11 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
     if (writingBlockEnabled.present) {
       map['writing_block_enabled'] = Variable<bool>(writingBlockEnabled.value);
     }
+    if (conversationPrivacyEnabled.present) {
+      map['conversation_privacy_enabled'] = Variable<bool>(
+        conversationPrivacyEnabled.value,
+      );
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2605,6 +2671,7 @@ class AssistantsCompanion extends UpdateCompanion<AssistantRow> {
           ..write('generativeUiEnabled: $generativeUiEnabled, ')
           ..write('behaviorTemplateConfigJson: $behaviorTemplateConfigJson, ')
           ..write('writingBlockEnabled: $writingBlockEnabled, ')
+          ..write('conversationPrivacyEnabled: $conversationPrivacyEnabled, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -26083,6 +26150,7 @@ typedef $$AssistantsTableCreateCompanionBuilder = AssistantsCompanion Function({
   Value<bool> generativeUiEnabled,
   Value<String?> behaviorTemplateConfigJson,
   Value<bool> writingBlockEnabled,
+  Value<bool> conversationPrivacyEnabled,
   required DateTime createdAt,
   Value<int> rowid,
 });
@@ -26103,6 +26171,7 @@ typedef $$AssistantsTableUpdateCompanionBuilder = AssistantsCompanion Function({
   Value<bool> generativeUiEnabled,
   Value<String?> behaviorTemplateConfigJson,
   Value<bool> writingBlockEnabled,
+  Value<bool> conversationPrivacyEnabled,
   Value<DateTime> createdAt,
   Value<int> rowid,
 });
@@ -26193,6 +26262,11 @@ class $$AssistantsTableFilterComposer
 
   ColumnFilters<bool> get writingBlockEnabled => $composableBuilder(
     column: $table.writingBlockEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get conversationPrivacyEnabled => $composableBuilder(
+    column: $table.conversationPrivacyEnabled,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -26291,6 +26365,11 @@ class $$AssistantsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get conversationPrivacyEnabled => $composableBuilder(
+    column: $table.conversationPrivacyEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -26374,6 +26453,11 @@ class $$AssistantsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<bool> get conversationPrivacyEnabled => $composableBuilder(
+    column: $table.conversationPrivacyEnabled,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -26426,6 +26510,7 @@ class $$AssistantsTableTableManager
                 Value<String?> behaviorTemplateConfigJson =
                     const Value.absent(),
                 Value<bool> writingBlockEnabled = const Value.absent(),
+                Value<bool> conversationPrivacyEnabled = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion(
@@ -26445,6 +26530,7 @@ class $$AssistantsTableTableManager
                 generativeUiEnabled: generativeUiEnabled,
                 behaviorTemplateConfigJson: behaviorTemplateConfigJson,
                 writingBlockEnabled: writingBlockEnabled,
+                conversationPrivacyEnabled: conversationPrivacyEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -26467,6 +26553,7 @@ class $$AssistantsTableTableManager
                 Value<String?> behaviorTemplateConfigJson =
                     const Value.absent(),
                 Value<bool> writingBlockEnabled = const Value.absent(),
+                Value<bool> conversationPrivacyEnabled = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => AssistantsCompanion.insert(
@@ -26486,6 +26573,7 @@ class $$AssistantsTableTableManager
                 generativeUiEnabled: generativeUiEnabled,
                 behaviorTemplateConfigJson: behaviorTemplateConfigJson,
                 writingBlockEnabled: writingBlockEnabled,
+                conversationPrivacyEnabled: conversationPrivacyEnabled,
                 createdAt: createdAt,
                 rowid: rowid,
               ),

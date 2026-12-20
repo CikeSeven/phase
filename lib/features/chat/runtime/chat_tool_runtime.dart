@@ -356,6 +356,8 @@ class ChatToolRuntimeFactory {
           allowCrossAssistant:
               effectivePolicy.memoryReadScope !=
               MemoryAccessScope.assistantOnly,
+          currentConversationPrivacyEnabled:
+              effectivePolicy.conversationPrivacyEnabled,
           lookbackDays: effectivePolicy.lookbackDays,
         );
     return [

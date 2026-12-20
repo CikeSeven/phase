@@ -97,6 +97,7 @@ Future<_SettingsSearchHost> _openSettings(
         '/settings/workspaces',
         '/settings/extensions',
         '/settings/execution',
+        '/assistants',
         '/assistants/:id',
         '/assistants/:id/memories',
       ])
@@ -296,6 +297,7 @@ void main() {
         (query: '设备环境', title: '设备环境感知', route: '/settings/workspaces'),
         (query: '界面感知', title: '界面状态感知', route: '/settings/extensions'),
         (query: '任务通知', title: '执行与权限', route: '/settings/execution'),
+        (query: '对话隐私', title: '助手', route: '/assistants'),
       ];
 
       for (final item in routeCases) {

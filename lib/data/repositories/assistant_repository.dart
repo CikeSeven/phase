@@ -120,6 +120,7 @@ class AssistantRepository {
   }
 
   static bool _isVisibilityRestrictedAssistant(Assistant assistant) {
+    if (assistant.conversationPrivacyEnabled) return true;
     final resolved = assistant.resolvedContextPolicy;
     if (resolved.personalizationEnabled == false) return true;
     if (resolved.recentConversationsEnabled == false) return true;

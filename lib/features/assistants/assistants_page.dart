@@ -144,9 +144,11 @@ class _AssistantRow extends StatelessWidget {
         : deriveAssistantBioFromPersona(mergedPersona);
     final parts = <String>[
       if (summaryBio.isNotEmpty) summaryBio,
+      if (assistant.conversationPrivacyEnabled) '对话隐私',
       if (selection != null)
         '默认模型：${selection.modelId}'
       else if (summaryBio.isEmpty &&
+          !assistant.conversationPrivacyEnabled &&
           prompt.isNotEmpty &&
           memoryCount == 0 &&
           assistant.mcpServerIds.isEmpty &&

@@ -129,6 +129,10 @@ class Assistants extends Table {
   /// 助手级可编辑文案块开关；默认开启，Chat / Agent 均支持。
   BoolColumn get writingBlockEnabled =>
       boolean().withDefault(const Constant(true))();
+
+  /// 助手级对话隐私开关；开启后仅读写此助手会话，不与其他助手互通。
+  BoolColumn get conversationPrivacyEnabled =>
+      boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
 
   @override
@@ -870,14 +874,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   /// schema 变更记录：
-  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列；25 Chat/Agent 会话模式、助手三槽位行为模板与文案块开关、持久化分支血缘表与消息分支列、可编辑文案块状态表及运行中插话持久化队列表；26 聊天输入栏跨会话持久化草稿表及旧会话模型选择回填；27 模型请求生成计时与速度口径列（model_requests.timing_json）；28 记忆锁定/主题/小端 Float32 向量与指纹、操作级撤销快照日志、唯一作用域结构化摘要、临时消息持久隔离、私有助手可见性边界及近期会话概览缓存表；29 记忆整理检查点持久化待整理水位、到期时间与失败重试冷却列及旧版近期会话条数兼容保留；30 模型原生音频与视频支持列；31 模型自定义推理等级范围列（models.reasoning_efforts_json）。
+  /// 1 初版契约；2 附件抽取错误；3 模型温度；4 MCP 配置与工具来源；5 Skills；6 Linux 环境与工作区；7 上下文、计划与记忆；8 请求用量与上下文检查点；9 会话权限模式与独立扩展启用集合；10 会话工作区与文件来源；11 MCP 按服务整体启用；12 Ubuntu 会话工作区结构；13 调用级权限判定与授权审计；14 后台命令任务与有界日志；15 项目与共享资料；16 会话工作目录覆盖；17 移除计划模式与历史计划表；18 侧问线程与消息表；19 网关扩展配置与模型 top_p/extra_body；20 子代理父子运行关联列；21 会话消息 FTS5 全文搜索索引；22 SSH 远程主机配置与工作区绑定、MCP Resources/Prompts/Capabilities 目录列；23 生成式 UI 状态表与助手级开关列；24 个性化配置、助手身份/策略、临时会话、项目指令、扩展记忆与 FTS5 索引、派生摘要、遗忘抑制、变更日志与自动记忆整理队列；25 Chat/Agent 会话模式、助手三槽位行为模板与文案块开关、持久化分支血缘表与消息分支列、可编辑文案块状态表及运行中插话持久化队列表；26 聊天输入栏跨会话持久化草稿表及旧会话模型选择回填；27 模型请求生成计时与速度口径列（model_requests.timing_json）；28 记忆锁定/主题/小端 Float32 向量与指纹、操作级撤销快照日志、唯一作用域结构化摘要、临时消息持久隔离、私有助手可见性边界及近期会话概览缓存表；29 记忆整理检查点持久化待整理水位、到期时间与失败重试冷却列及旧版近期会话条数兼容保留；30 模型原生音频与视频支持列；31 模型自定义推理等级范围列（models.reasoning_efforts_json）；32 助手级独立对话隐私开关列（assistants.conversation_privacy_enabled）。
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 32;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 10 || from > 30 || to != 31) {
+      if (from < 10 || from > 31 || to != 32) {
         throw const OperationFailure('此安装的数据结构不支持直接升级，请保留原数据');
       }
       // 重建被引用的表前关闭外键，事务内校验引用，提交后恢复约束。
@@ -1115,11 +1119,25 @@ class AppDatabase extends _$AppDatabase {
               await migrator.addColumn(models, models.reasoningEffortsJson);
             }
           }
+          if (from < 32) {
+            final assistantCols = {
+              for (final row in await customSelect(
+                'PRAGMA table_info("assistants")',
+              ).get())
+                row.read<String>('name'),
+            };
+            if (!assistantCols.contains('conversation_privacy_enabled')) {
+              await migrator.addColumn(
+                assistants,
+                assistants.conversationPrivacyEnabled,
+              );
+            }
+          }
         });
       } finally {
         await customStatement('PRAGMA foreign_keys = ON');
       }
-      AppLogger.info('数据库 $from → 31 保数据升级已提交');
+      AppLogger.info('数据库 $from → 32 保数据升级已提交');
     },
     beforeOpen: _prepareDatabase,
   );

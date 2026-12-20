@@ -33,6 +33,7 @@ Future<bool> hasOtherRecallableConversation(
   String? currentProjectId,
   MemoryAccessScope accessScope = MemoryAccessScope.assistantProjectAndGlobal,
   bool allowCrossAssistant = true,
+  bool currentConversationPrivacyEnabled = false,
   bool requireCrossConversationSearch = true,
   int? lookbackDays,
   DateTime? now,
@@ -41,8 +42,16 @@ Future<bool> hasOtherRecallableConversation(
       ? (now ?? DateTime.now()).subtract(Duration(days: lookbackDays))
       : null;
   final assistantCache = <String, Assistant>{};
+  final strictSameAssistantOnly = await _resolveCallerConversationPrivacy(
+    db,
+    currentAssistantId: currentAssistantId,
+    frozenConversationPrivacyEnabled: currentConversationPrivacyEnabled,
+    assistantCache: assistantCache,
+  );
   final effectiveAllowCrossAssistant =
-      allowCrossAssistant && accessScope != MemoryAccessScope.assistantOnly;
+      !strictSameAssistantOnly &&
+      allowCrossAssistant &&
+      accessScope != MemoryAccessScope.assistantOnly;
 
   SimpleSelectStatement<$ConversationsTable, ConversationRow> buildQuery() =>
       _buildAuthorizedCandidateQuery(
@@ -51,6 +60,7 @@ Future<bool> hasOtherRecallableConversation(
         currentAssistantId: currentAssistantId,
         currentProjectId: currentProjectId,
         effectiveAllowCrossAssistant: effectiveAllowCrossAssistant,
+        strictSameAssistantOnly: strictSameAssistantOnly,
         cutoff: cutoff,
         requireNonEmptyBranch: true,
       );
@@ -70,6 +80,7 @@ Future<bool> hasOtherRecallableConversation(
         currentProjectId: currentProjectId,
         accessScope: accessScope,
         allowCrossAssistant: allowCrossAssistant,
+        currentConversationPrivacyEnabled: strictSameAssistantOnly,
         requireCrossConversationSearch: requireCrossConversationSearch,
         assistantCache: assistantCache,
       );
@@ -153,6 +164,7 @@ Future<bool> isConversationAuthorizedForRecall(
   required String? currentProjectId,
   required MemoryAccessScope accessScope,
   bool allowCrossAssistant = true,
+  bool currentConversationPrivacyEnabled = false,
   bool requireCrossConversationSearch = false,
   int? lookbackDays,
   DateTime? now,
@@ -185,6 +197,19 @@ Future<bool> isConversationAuthorizedForRecall(
     return false;
   }
 
+  // 助手级独立对话隐私（出站隔离）：开启后仅允许读取同一助手的会话，排除其他助手与未绑定助手会话。
+  final callerPrivacyIsolated = await _resolveCallerConversationPrivacy(
+    db,
+    currentAssistantId: currentAssistantId,
+    frozenConversationPrivacyEnabled: currentConversationPrivacyEnabled,
+    assistantCache: assistantCache,
+  );
+  if (callerPrivacyIsolated &&
+      (currentAssistantId == null ||
+          target.assistantId != currentAssistantId)) {
+    return false;
+  }
+
   // 助手边界（D6 解耦）：
   // 当 allowCrossAssistant == true 时，不再因调用方关闭长期记忆（accessScope == none）
   // 而连带把跨助手历史回忆锁死为仅同助手；但仍严格执行调用方 assistantOnly 与目标助手隔离策略。
@@ -213,6 +238,8 @@ Future<bool> isConversationAuthorizedForRecall(
       assistantCache,
     );
     if (targetAssistant != null) {
+      // 助手级独立对话隐私（入站隔离）：禁止其他助手或未绑定助手会话读取该助手的会话记录。
+      if (targetAssistant.conversationPrivacyEnabled) return false;
       final policy = targetAssistant.resolvedContextPolicy;
       if (policy.personalizationEnabled == false) return false;
       if (requireCrossConversationSearch &&
@@ -248,6 +275,7 @@ Future<List<CrossConversationSearchHit>> searchAuthorizedConversations(
   required String? currentProjectId,
   required MemoryAccessScope accessScope,
   bool allowCrossAssistant = true,
+  bool currentConversationPrivacyEnabled = false,
   int lookbackDays = 30,
   int limit = 10,
   bool useRelaxedFallback = true,
@@ -274,6 +302,7 @@ Future<List<CrossConversationSearchHit>> searchAuthorizedConversations(
     currentProjectId: currentProjectId,
     accessScope: accessScope,
     allowCrossAssistant: allowCrossAssistant,
+    currentConversationPrivacyEnabled: currentConversationPrivacyEnabled,
     requireCrossConversationSearch: true,
     cutoff: cutoff,
     assistantCache: assistantCache,
@@ -459,6 +488,7 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
   DateTime? now,
   DateTime? deadline,
   bool allowCrossAssistant = true,
+  bool currentConversationPrivacyEnabled = false,
   bool allowWriteCache = true,
   bool includeLowLexicalRecency = true,
   int maxTokenBudget = 3200,
@@ -486,6 +516,7 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
     currentProjectId: currentProjectId,
     accessScope: accessScope,
     allowCrossAssistant: allowCrossAssistant,
+    currentConversationPrivacyEnabled: currentConversationPrivacyEnabled,
     requireCrossConversationSearch: false,
     cutoff: cutoff,
     assistantCache: assistantCache,
@@ -540,6 +571,8 @@ Future<List<RecentConversationDigest>> listRecentAuthorizedDigests(
               currentProjectId: currentProjectId,
               accessScope: accessScope,
               allowCrossAssistant: allowCrossAssistant,
+              currentConversationPrivacyEnabled:
+                  currentConversationPrivacyEnabled,
               requireCrossConversationSearch: requireCrossConversationSearch,
               lookbackDays: lookbackDays > 0 ? lookbackDays : null,
               now: current,
@@ -650,6 +683,22 @@ Future<Assistant?> _loadAssistant(
   return assistant;
 }
 
+Future<bool> _resolveCallerConversationPrivacy(
+  AppDatabase db, {
+  required String? currentAssistantId,
+  required bool frozenConversationPrivacyEnabled,
+  required Map<String, Assistant>? assistantCache,
+}) async {
+  if (frozenConversationPrivacyEnabled) return true;
+  if (currentAssistantId == null) return false;
+  final currentAssistant = await _loadAssistant(
+    db,
+    currentAssistantId,
+    assistantCache,
+  );
+  return currentAssistant?.conversationPrivacyEnabled ?? false;
+}
+
 SimpleSelectStatement<$ConversationsTable, ConversationRow>
 _buildAuthorizedCandidateQuery(
   AppDatabase db, {
@@ -657,6 +706,7 @@ _buildAuthorizedCandidateQuery(
   required String? currentAssistantId,
   required String? currentProjectId,
   required bool effectiveAllowCrossAssistant,
+  bool strictSameAssistantOnly = false,
   required DateTime? cutoff,
   required bool requireNonEmptyBranch,
 }) {
@@ -686,7 +736,13 @@ _buildAuthorizedCandidateQuery(
             expr &
             (t.projectId.equals(currentProjectId) | t.projectId.isNull());
       }
-      if (!effectiveAllowCrossAssistant) {
+      if (strictSameAssistantOnly) {
+        expr =
+            expr &
+            (currentAssistantId == null
+                ? const Constant(false)
+                : t.assistantId.equals(currentAssistantId));
+      } else if (!effectiveAllowCrossAssistant) {
         expr =
             expr &
             (currentAssistantId == null
@@ -709,14 +765,23 @@ Future<List<Conversation>> _loadAuthorizedConversations(
   required String? currentProjectId,
   required MemoryAccessScope accessScope,
   required bool allowCrossAssistant,
+  bool currentConversationPrivacyEnabled = false,
   required bool requireCrossConversationSearch,
   required DateTime? cutoff,
   required Map<String, Assistant> assistantCache,
   int? maxAuthorized = 24,
   bool requireNonEmptyBranch = false,
 }) async {
+  final strictSameAssistantOnly = await _resolveCallerConversationPrivacy(
+    db,
+    currentAssistantId: currentAssistantId,
+    frozenConversationPrivacyEnabled: currentConversationPrivacyEnabled,
+    assistantCache: assistantCache,
+  );
   final effectiveAllowCrossAssistant =
-      allowCrossAssistant && accessScope != MemoryAccessScope.assistantOnly;
+      !strictSameAssistantOnly &&
+      allowCrossAssistant &&
+      accessScope != MemoryAccessScope.assistantOnly;
 
   SimpleSelectStatement<$ConversationsTable, ConversationRow> buildQuery() =>
       _buildAuthorizedCandidateQuery(
@@ -725,6 +790,7 @@ Future<List<Conversation>> _loadAuthorizedConversations(
         currentAssistantId: currentAssistantId,
         currentProjectId: currentProjectId,
         effectiveAllowCrossAssistant: effectiveAllowCrossAssistant,
+        strictSameAssistantOnly: strictSameAssistantOnly,
         cutoff: cutoff,
         requireNonEmptyBranch: requireNonEmptyBranch,
       );
@@ -742,6 +808,7 @@ Future<List<Conversation>> _loadAuthorizedConversations(
         currentProjectId: currentProjectId,
         accessScope: accessScope,
         allowCrossAssistant: allowCrossAssistant,
+        currentConversationPrivacyEnabled: strictSameAssistantOnly,
         requireCrossConversationSearch: requireCrossConversationSearch,
         assistantCache: assistantCache,
       );
@@ -766,6 +833,7 @@ Future<List<Conversation>> _loadAuthorizedConversations(
         currentProjectId: currentProjectId,
         accessScope: accessScope,
         allowCrossAssistant: allowCrossAssistant,
+        currentConversationPrivacyEnabled: strictSameAssistantOnly,
         requireCrossConversationSearch: requireCrossConversationSearch,
         assistantCache: assistantCache,
       );

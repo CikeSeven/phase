@@ -200,6 +200,8 @@ class ChatContextCoordinator {
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope:
           assistant?.memoryScope ?? configuration.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: conv?.isTemporary ?? false,
       sessionPolicy: conv?.sessionContextPolicy,
       hasProject: projectId != null,
@@ -468,6 +470,8 @@ class ChatContextCoordinator {
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope:
           assistant?.memoryScope ?? configuration.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: conv?.isTemporary ?? false,
       sessionPolicy: conv?.sessionContextPolicy,
       hasProject: projectId != null,

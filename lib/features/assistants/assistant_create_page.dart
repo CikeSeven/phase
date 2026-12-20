@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/error/failure.dart';
+import '../../core/widgets/app_elastic_switch.dart';
 import '../../core/widgets/app_loading_indicator.dart';
 import '../../core/widgets/app_scaffold.dart';
 import '../../core/widgets/app_snack_bar.dart';
@@ -21,7 +22,7 @@ import 'assistant_persona_polish_service.dart';
 import 'assistant_profile_edit_page.dart';
 
 /// 极简新建助手页（路由 `/assistants/new`）：
-/// 仅收敛名称、单字标识、简介、身份与人格及默认模型；
+/// 仅收敛名称、单字标识、简介、身份与人格、默认模型与对话隐私开关；
 /// 默认落库空覆盖 [AssistantContextPolicy] 继承全局策略，创建后直接进入助手详情中心页。
 class AssistantCreatePage extends ConsumerStatefulWidget {
   const AssistantCreatePage({super.key});
@@ -39,6 +40,7 @@ class _AssistantCreatePageState extends ConsumerState<AssistantCreatePage> {
 
   String _avatar = '';
   ModelSelection? _defaultModel;
+  bool _conversationPrivacyEnabled = false;
   bool _bioManuallyEdited = false;
 
   bool _polishing = false;
@@ -55,6 +57,7 @@ class _AssistantCreatePageState extends ConsumerState<AssistantCreatePage> {
     if (_bioController.text.isNotEmpty) count++;
     if (_personaController.text.isNotEmpty) count++;
     if (_defaultModel != null) count++;
+    if (_conversationPrivacyEnabled) count++;
     return count;
   }
 
@@ -204,6 +207,7 @@ class _AssistantCreatePageState extends ConsumerState<AssistantCreatePage> {
             persona: _personaController.text,
             defaultModelSelection: _defaultModel,
             contextPolicy: const AssistantContextPolicy(),
+            conversationPrivacyEnabled: _conversationPrivacyEnabled,
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -307,6 +311,32 @@ class _AssistantCreatePageState extends ConsumerState<AssistantCreatePage> {
                       title: '默认模型',
                       subtitle: _modelSubtitle(),
                       onTap: _saving ? null : _pickDefaultModel,
+                    ),
+                    QiaoyueSettingsRow(
+                      key: const ValueKey(
+                        'assistant-create-conversation-privacy-row',
+                      ),
+                      icon: QiaoyueIcons.lock,
+                      title: '对话隐私',
+                      subtitle: '仅读取此助手会话，不与其他助手互通',
+                      showChevron: false,
+                      trailing: AppElasticSwitch(
+                        key: const ValueKey(
+                          'assistant-create-conversation-privacy-switch',
+                        ),
+                        value: _conversationPrivacyEnabled,
+                        onChanged: _saving
+                            ? null
+                            : (v) => setState(
+                                () => _conversationPrivacyEnabled = v,
+                              ),
+                      ),
+                      onTap: _saving
+                          ? null
+                          : () => setState(
+                              () => _conversationPrivacyEnabled =
+                                  !_conversationPrivacyEnabled,
+                            ),
                     ),
                   ],
                 ),

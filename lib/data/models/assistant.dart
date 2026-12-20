@@ -27,6 +27,7 @@ class Assistant {
     this.generativeUiEnabled = true,
     this.behaviorTemplateConfig,
     this.writingBlockEnabled = true,
+    this.conversationPrivacyEnabled = false,
     required this.createdAt,
   });
 
@@ -66,6 +67,9 @@ class Assistant {
 
   /// 助手级原生可编辑文案块开关；默认开启，Chat / Agent 均支持。
   final bool writingBlockEnabled;
+
+  /// 助手级独立对话隐私开关；开启后仅读写该助手会话，不与其他助手或未绑定助手会话互通。
+  final bool conversationPrivacyEnabled;
   final DateTime createdAt;
 
   /// 解析当前助手的策略覆盖（兼容老数据仅设置 [memoryScope] 的场景）。
@@ -93,6 +97,7 @@ class Assistant {
     AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
     bool clearBehaviorTemplateConfig = false,
     bool? writingBlockEnabled,
+    bool? conversationPrivacyEnabled,
   }) {
     final nextScope =
         memoryScope ??
@@ -137,6 +142,8 @@ class Assistant {
           ? null
           : (behaviorTemplateConfig ?? this.behaviorTemplateConfig),
       writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
+      conversationPrivacyEnabled:
+          conversationPrivacyEnabled ?? this.conversationPrivacyEnabled,
       createdAt: createdAt,
     );
   }

@@ -2955,4 +2955,468 @@ void main() {
     );
     expect(disabledSnap.dynamicMessage, isNull);
   });
+
+  test('助手独立对话隐私双向隔离：不能读取其他助手与无助手会话、其他助手也不能读它，但可读写自身历史会话', () async {
+    await assistants.save(
+      Assistant(
+        id: 'a-privacy-1',
+        name: '独立隐私一号',
+        systemPrompt: '',
+        memoryScope: MemoryScope.assistantAndGlobal,
+        contextPolicy: const AssistantContextPolicy(),
+        conversationPrivacyEnabled: true,
+        createdAt: DateTime(2026),
+      ),
+    );
+    await assistants.save(
+      Assistant(
+        id: 'a-privacy-2',
+        name: '独立隐私二号',
+        systemPrompt: '',
+        memoryScope: MemoryScope.assistantAndGlobal,
+        contextPolicy: const AssistantContextPolicy(),
+        conversationPrivacyEnabled: true,
+        createdAt: DateTime(2026),
+      ),
+    );
+
+    // 准备各归属的历史会话。
+    final normalConv = await conversations.createConversation(
+      title: '普通助手历史',
+      assistantId: 'a1',
+    );
+    await seedMessage(normalConv.id, '普通助手线索 NORMAL-SIGNAL-01 架构方案');
+
+    final unboundConv = await conversations.createConversation(
+      title: '未绑定助手历史',
+      assistantId: null,
+    );
+    await seedMessage(unboundConv.id, '无助手线索 UNBOUND-SIGNAL-02 迁移备忘');
+
+    final priv2Conv = await conversations.createConversation(
+      title: '隐私二号历史',
+      assistantId: 'a-privacy-2',
+    );
+    await seedMessage(priv2Conv.id, '隐私二号线索 PRIV2-SIGNAL-03 机密报价');
+
+    // 1. 隐私一号只有当前 1 个会话时，即使外界有普通/无助手/隐私二号会话，也不具备可回忆历史会话。
+    final priv1Current = await conversations.createConversation(
+      title: '隐私一号当前会话',
+      assistantId: 'a-privacy-1',
+    );
+    await seedMessage(priv1Current.id, '检查隐私一号初始隔离');
+
+    expect(
+      await hasOtherRecallableConversation(
+        db,
+        excludeConversationId: priv1Current.id,
+        currentAssistantId: 'a-privacy-1',
+        accessScope: MemoryAccessScope.assistantProjectAndGlobal,
+        currentConversationPrivacyEnabled: true,
+      ),
+      isFalse,
+    );
+
+    // 2. 给隐私一号创建第二个自身历史会话后，它只看得见自己，绝看不到任何外部会话。
+    final priv1OwnOld = await conversations.createConversation(
+      title: '隐私一号旧会话',
+      assistantId: 'a-privacy-1',
+    );
+    final priv1OwnMsgId = await seedMessage(
+      priv1OwnOld.id,
+      '隐私一号专属线索 PRIV1-OWN-04 私密日记与计划',
+    );
+
+    expect(
+      await hasOtherRecallableConversation(
+        db,
+        excludeConversationId: priv1Current.id,
+        currentAssistantId: 'a-privacy-1',
+        accessScope: MemoryAccessScope.assistantProjectAndGlobal,
+        currentConversationPrivacyEnabled: true,
+      ),
+      isTrue,
+    );
+
+    final global = await personalization.load();
+    final priv1Policy = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+      assistantConversationPrivacyEnabled: true,
+    );
+    final priv1Auth = buildCrossConversationAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: priv1Current.id,
+      assistantId: 'a-privacy-1',
+      projectId: null,
+      effectivePolicy: priv1Policy,
+    );
+    final priv1Search = SearchHistoryTool(db: db, auth: priv1Auth);
+    final priv1Read = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: priv1Auth,
+    );
+    final priv1Ctx = ToolContext(
+      conversationId: priv1Current.id,
+      runId: 'run-priv1-iso',
+      toolCallId: 'tc-priv1-iso',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // 出站：近期会话概览只含自身历史。
+    final priv1Digests = await listRecentAuthorizedDigests(
+      db,
+      currentConversationId: priv1Current.id,
+      currentAssistantId: 'a-privacy-1',
+      currentProjectId: null,
+      accessScope: MemoryAccessScope.assistantProjectAndGlobal,
+      currentConversationPrivacyEnabled: true,
+    );
+    expect([for (final d in priv1Digests) d.conversation.id], [priv1OwnOld.id]);
+
+    // 出站：search_history 搜不到普通助手、无助手与隐私二号，但能搜到自己。
+    for (final foreignQuery in const [
+      'NORMAL-SIGNAL-01',
+      'UNBOUND-SIGNAL-02',
+      'PRIV2-SIGNAL-03',
+    ]) {
+      final res = await priv1Search.execute(
+        {'query': foreignQuery},
+        priv1Ctx,
+        RunCancellation(),
+      );
+      expect(res.ok, isTrue);
+      expect(
+        (jsonDecode(res.content) as Map)['hits'],
+        isEmpty,
+        reason: '开启对话隐私后不得搜到外部线索 $foreignQuery',
+      );
+    }
+    final ownSearch = await priv1Search.execute(
+      {'query': 'PRIV1-OWN-04'},
+      priv1Ctx,
+      RunCancellation(),
+    );
+    expect(ownSearch.ok, isTrue);
+    final ownHits = (jsonDecode(ownSearch.content) as Map)['hits'] as List;
+    expect(ownHits, hasLength(1));
+    expect((ownHits.single as Map)['conversationId'], priv1OwnOld.id);
+
+    // 出站：read_conversation 拒绝所有外部会话（含未绑定助手会话），允许读自身历史。
+    for (final foreignId in [normalConv.id, unboundConv.id, priv2Conv.id]) {
+      final blocked = await priv1Read.execute(
+        {'conversationId': foreignId},
+        priv1Ctx,
+        RunCancellation(),
+      );
+      expect(blocked.ok, isFalse);
+      expect(blocked.errorCode, 'historyScope');
+    }
+    final ownRead = await priv1Read.execute(
+      {'conversationId': priv1OwnOld.id, 'messageId': priv1OwnMsgId},
+      priv1Ctx,
+      RunCancellation(),
+    );
+    expect(ownRead.ok, isTrue);
+    expect(ownRead.content, contains('PRIV1-OWN-04'));
+
+    // 3. 入站隔离：普通助手 a1、隐私二号、未绑定助手会话（null）均不能读取隐私一号的任何会话。
+    final normalCurrent = await conversations.createConversation(
+      title: '普通助手当前会话',
+      assistantId: 'a1',
+    );
+    await seedMessage(normalCurrent.id, '普通助手探测隐私一号');
+
+    for (final callerId in <String?>['a1', 'a-privacy-2', null]) {
+      final callerDigests = await listRecentAuthorizedDigests(
+        db,
+        currentConversationId: normalCurrent.id,
+        currentAssistantId: callerId,
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantProjectAndGlobal,
+        query: 'PRIV1-OWN-04',
+      );
+      expect(
+        callerDigests.any(
+          (d) =>
+              d.conversation.id == priv1OwnOld.id ||
+              d.conversation.id == priv1Current.id,
+        ),
+        isFalse,
+        reason: 'caller=$callerId 不得在概览中看到隐私一号会话',
+      );
+
+      final callerPolicy = resolveEffectiveContextPolicy(
+        global: global,
+        assistantPolicy: const AssistantContextPolicy(),
+        assistantConversationPrivacyEnabled: callerId == 'a-privacy-2',
+      );
+      final callerAuth = buildCrossConversationAuth(
+        assistants: assistants,
+        personalization: personalization,
+        conversations: conversations,
+        conversationId: normalCurrent.id,
+        assistantId: callerId,
+        projectId: null,
+        effectivePolicy: callerPolicy,
+      );
+      final callerSearch = SearchHistoryTool(db: db, auth: callerAuth);
+      final callerRead = ReadConversationTool(
+        db: db,
+        conversations: conversations,
+        auth: callerAuth,
+      );
+      final callerCtx = ToolContext(
+        conversationId: normalCurrent.id,
+        runId: 'run-in-$callerId',
+        toolCallId: 'tc-in-$callerId',
+        storage: storage,
+        attachments: const [],
+        workspaceDirectory: dir.path,
+      );
+      final searchPriv1 = await callerSearch.execute(
+        {'query': 'PRIV1-OWN-04'},
+        callerCtx,
+        RunCancellation(),
+      );
+      expect(searchPriv1.ok, isTrue);
+      expect((jsonDecode(searchPriv1.content) as Map)['hits'], isEmpty);
+
+      final readPriv1 = await callerRead.execute(
+        {'conversationId': priv1OwnOld.id},
+        callerCtx,
+        RunCancellation(),
+      );
+      expect(readPriv1.ok, isFalse);
+      expect(readPriv1.errorCode, 'historyScope');
+    }
+
+    // 4. 删除开启对话隐私的助手后，其遗留会话标记 assistantVisibilityRestricted=true，仍不可被其他助手读取。
+    await assistants.delete('a-privacy-1');
+    final orphaned = await conversations.getThread(priv1OwnOld.id);
+    expect(orphaned, isNotNull);
+    expect(orphaned!.conversation.assistantId, isNull);
+    expect(orphaned.conversation.assistantVisibilityRestricted, isTrue);
+
+    for (final callerId in <String?>['a1', null]) {
+      final allowedAfterDelete = await isConversationAuthorizedForRecall(
+        db,
+        target: orphaned.conversation,
+        currentConversationId: normalCurrent.id,
+        currentAssistantId: callerId,
+        currentProjectId: null,
+        accessScope: MemoryAccessScope.assistantProjectAndGlobal,
+      );
+      expect(allowedAfterDelete, isFalse);
+    }
+  });
+
+  test('中途开启助手对话隐私立即拦截实时工具、脱敏历史跨会话工具回执并拒绝 read_history 回读', () async {
+    await assistants.save(
+      Assistant(
+        id: 'a-target-open',
+        name: '目标助手',
+        systemPrompt: '',
+        memoryScope: MemoryScope.assistantAndGlobal,
+        contextPolicy: const AssistantContextPolicy(),
+        conversationPrivacyEnabled: false,
+        createdAt: DateTime(2026),
+      ),
+    );
+    final targetConv = await conversations.createConversation(
+      title: '目标助手公开记录',
+      assistantId: 'a-target-open',
+    );
+    final targetMsgId = await seedMessage(
+      targetConv.id,
+      '关键口令 MID-PRIVACY-SECRET-99',
+    );
+
+    final callerConv = await conversations.createConversation(
+      title: '主力助手排查会话',
+      assistantId: 'a1',
+    );
+    final u1 = await seedMessage(callerConv.id, '帮我查一下关键口令');
+
+    final global = await personalization.load();
+    final frozenOpen = resolveEffectiveContextPolicy(
+      global: global,
+      assistantPolicy: const AssistantContextPolicy(),
+    );
+    final auth = buildCrossConversationAuth(
+      assistants: assistants,
+      personalization: personalization,
+      conversations: conversations,
+      conversationId: callerConv.id,
+      assistantId: 'a1',
+      projectId: null,
+      effectivePolicy: frozenOpen,
+    );
+    final searchTool = SearchHistoryTool(db: db, auth: auth);
+    final readTool = ReadConversationTool(
+      db: db,
+      conversations: conversations,
+      auth: auth,
+    );
+    final ctx = ToolContext(
+      conversationId: callerConv.id,
+      runId: 'run-mid-privacy',
+      toolCallId: 'tc-mid-read',
+      storage: storage,
+      attachments: const [],
+      workspaceDirectory: dir.path,
+    );
+
+    // 开启前：正常检索与回读。
+    final beforeRead = await readTool.execute(
+      {'conversationId': targetConv.id, 'messageId': targetMsgId},
+      ctx,
+      RunCancellation(),
+    );
+    expect(beforeRead.ok, isTrue);
+    expect(beforeRead.content, contains('MID-PRIVACY-SECRET-99'));
+
+    // 落盘一次历史 read_conversation 工具调用记录，用于验证后续重放脱敏与 read_history 拦截。
+    final runsRepo = AgentRunRepository(db);
+    final callsRepo = ToolCallRepository(db);
+    final run = await runsRepo.create(
+      AgentRun(
+        id: 'run-mid-privacy',
+        conversationId: callerConv.id,
+        assistantId: 'a1',
+        inputMessageId: u1,
+        configuration: RunConfiguration(
+          contextWindow: 128000,
+          connection: const RunConnection(
+            profileId: 'p1',
+            protocol: 'openai',
+            baseUrl: 'https://example.invalid',
+            requiresKey: false,
+          ),
+          modelSelection: const ModelSelection(profileId: 'p1', modelId: 'm1'),
+          systemPrompt: '',
+        ),
+        createdAt: DateTime.now(),
+      ),
+    );
+    final assistantCallMsg = await seedMessage(
+      callerConv.id,
+      '',
+      role: ChatRole.assistant,
+      parentId: u1,
+      parts: const [ToolCallPart(toolCallId: 'tc-mid-record')],
+    );
+    await callsRepo.create(
+      ToolCallRecord(
+        id: 'tc-mid-record',
+        runId: run.id,
+        assistantMessageId: assistantCallMsg,
+        providerCallId: 'call-mid-1',
+        toolName: 'read_conversation',
+        arguments: {'conversationId': targetConv.id},
+        target: targetConv.id,
+        channel: ExecutionChannel.app,
+        defaultPolicy: ToolPolicy.allow,
+        status: ToolCallStatus.succeeded,
+        result: beforeRead.content,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    // 中途给目标助手开启对话隐私。
+    final targetAssistant = (await assistants.getById('a-target-open'))!;
+    await assistants.save(
+      targetAssistant.copyWith(conversationPrivacyEnabled: true),
+    );
+
+    // 1. 实时工具调用立刻被拦截。
+    final afterSearch = await searchTool.execute(
+      {'query': 'MID-PRIVACY-SECRET-99'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterSearch.ok, isTrue);
+    expect((jsonDecode(afterSearch.content) as Map)['hits'], isEmpty);
+
+    final afterRead = await readTool.execute(
+      {'conversationId': targetConv.id, 'messageId': targetMsgId},
+      ctx,
+      RunCancellation(),
+    );
+    expect(afterRead.ok, isFalse);
+    expect(afterRead.errorCode, 'historyScope');
+
+    // 2. 历史消息重放投影自动脱敏已撤销授权的 read_conversation 回执。
+    final filtered = await filterRevokedToolHistory(
+      [
+        ResolvedMessage(
+          role: ChatRole.assistant,
+          parts: [
+            ResolvedToolCall(
+              recordId: 'tc-mid-record',
+              callId: 'call-mid-1',
+              toolName: 'read_conversation',
+              arguments: {'conversationId': targetConv.id},
+            ),
+          ],
+        ),
+        ResolvedMessage(
+          role: ChatRole.tool,
+          parts: [
+            ResolvedToolResult(
+              recordId: 'tc-mid-record',
+              callId: 'call-mid-1',
+              content: beforeRead.content,
+            ),
+          ],
+        ),
+      ],
+      policy: frozenOpen,
+      conversationId: callerConv.id,
+      assistantId: 'a1',
+      projectId: null,
+      db: db,
+    );
+    final filteredToolText = filtered.last.parts
+        .whereType<ResolvedToolResult>()
+        .single
+        .content;
+    expect(filteredToolText, isNot(contains('MID-PRIVACY-SECRET-99')));
+    expect(filteredToolText, contains('不再满足当前读取授权'));
+
+    // 3. read_history 回读该工具记录同样被拦截。
+    final readHistory = ReadHistoryTool(
+      conversations,
+      callsRepo,
+      auth: auth,
+      db: db,
+    );
+    final blockedReplay = await readHistory.execute(
+      {'sourceId': 'tc-mid-record'},
+      ctx,
+      RunCancellation(),
+    );
+    expect(blockedReplay.ok, isFalse);
+    expect(blockedReplay.errorCode, 'historyScope');
+
+    // 4. 关闭目标助手对话隐私，改为给调用方 a1 中途开启对话隐私，同样实时拦截。
+    await assistants.save(
+      targetAssistant.copyWith(conversationPrivacyEnabled: false),
+    );
+    final a1 = (await assistants.getById('a1'))!;
+    await assistants.save(a1.copyWith(conversationPrivacyEnabled: true));
+
+    final blockedByCallerPrivacy = await readTool.execute(
+      {'conversationId': targetConv.id, 'messageId': targetMsgId},
+      ctx,
+      RunCancellation(),
+    );
+    expect(blockedByCallerPrivacy.ok, isFalse);
+    expect(blockedByCallerPrivacy.errorCode, 'historyScope');
+  });
 }

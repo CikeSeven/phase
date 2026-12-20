@@ -1033,6 +1033,8 @@ class RecentConversationsSource implements DetailedContextSource {
       expandRecencyWhenNoTopicMatch: isBroadContinuation,
       lookbackDays: request.policy.lookbackDays,
       allowCrossAssistant: true,
+      currentConversationPrivacyEnabled:
+          request.policy.conversationPrivacyEnabled,
       allowWriteCache: allowWriteCache,
       includeLowLexicalRecency: true,
       maxTokenBudget: effectiveBudget,

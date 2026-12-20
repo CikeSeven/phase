@@ -497,6 +497,7 @@ class ChatController extends _$ChatController {
     bool generativeUiEnabled = true,
     AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
     bool writingBlockEnabled = true,
+    bool conversationPrivacyEnabled = false,
   }) {
     return _guardAssistant('创建助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -529,6 +530,7 @@ class ChatController extends _$ChatController {
             ? behaviorTemplateConfig
             : null,
         writingBlockEnabled: writingBlockEnabled,
+        conversationPrivacyEnabled: conversationPrivacyEnabled,
         createdAt: DateTime.now(),
       );
       await repository.save(assistant);
@@ -561,6 +563,7 @@ class ChatController extends _$ChatController {
     AssistantBehaviorTemplateConfig? behaviorTemplateConfig,
     bool clearBehaviorTemplateConfig = false,
     bool? writingBlockEnabled,
+    bool? conversationPrivacyEnabled,
   }) {
     return _guardAssistant('保存助手失败', () async {
       final repository = await ref.read(assistantRepositoryProvider.future);
@@ -603,6 +606,7 @@ class ChatController extends _$ChatController {
             (behaviorTemplateConfig != null &&
                 !behaviorTemplateConfig.hasAnyCustomization),
         writingBlockEnabled: writingBlockEnabled,
+        conversationPrivacyEnabled: conversationPrivacyEnabled,
       );
       await repository.save(updated);
       ref.invalidate(modelSelectionProvider);

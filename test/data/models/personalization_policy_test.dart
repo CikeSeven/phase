@@ -134,6 +134,57 @@ void main() {
         MemoryAccessScope.assistantOnly,
       );
     });
+
+    test('助手独立对话隐私进入生效策略、指纹变化且单调收紧，不连带关闭记忆读取', () {
+      const global = GlobalPersonalizationSettings(
+        memoryReadScope: MemoryAccessScope.assistantProjectAndGlobal,
+        memoryWriteScope: MemoryAccessScope.assistantProjectAndGlobal,
+      );
+      final openPolicy = resolveEffectiveContextPolicy(
+        global: global,
+        assistantConversationPrivacyEnabled: false,
+        hasProject: true,
+      );
+      final privatePolicy = resolveEffectiveContextPolicy(
+        global: global,
+        assistantConversationPrivacyEnabled: true,
+        hasProject: true,
+      );
+
+      expect(openPolicy.conversationPrivacyEnabled, isFalse);
+      expect(privatePolicy.conversationPrivacyEnabled, isTrue);
+      expect(
+        privatePolicy.memoryReadScope,
+        MemoryAccessScope.assistantProjectAndGlobal,
+      );
+      expect(privatePolicy.recentConversationsEnabled, isTrue);
+      expect(privatePolicy.crossConversationSearchEnabled, isTrue);
+      expect(
+        privatePolicy.authorizationFingerprint,
+        isNot(openPolicy.authorizationFingerprint),
+      );
+      expect(privatePolicy.isTightenedComparedTo(openPolicy), isTrue);
+      expect(openPolicy.isTightenedComparedTo(privatePolicy), isFalse);
+
+      // 运行中途收紧（false -> true）立即生效；放宽（true -> false）不影响冻结轮次。
+      expect(
+        openPolicy.intersect(privatePolicy).conversationPrivacyEnabled,
+        isTrue,
+      );
+      expect(
+        privatePolicy.intersect(openPolicy).conversationPrivacyEnabled,
+        isTrue,
+      );
+
+      // JSON 快照往返保持准确，旧快照缺省字段安全回退为 false。
+      final roundTrip = EffectiveContextPolicy.fromJson(privatePolicy.toJson());
+      expect(roundTrip.conversationPrivacyEnabled, isTrue);
+      expect(
+        EffectiveContextPolicy.fromJson(openPolicy.toJson())
+            .conversationPrivacyEnabled,
+        isFalse,
+      );
+    });
   });
 
   group('动态上下文预算解析', () {

@@ -119,6 +119,8 @@ class MemoryToolAuth {
       global: global,
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope: assistant?.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: conversation?.isTemporary ?? false,
       sessionPolicy: conversation?.sessionContextPolicy,
       hasProject: projectId != null,

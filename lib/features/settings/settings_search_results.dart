@@ -61,7 +61,7 @@ class SettingsSearchResults extends ConsumerWidget {
       'routing',
       'delegate',
     ],
-    ['助手', '提示词', '人设', 'assistant', 'prompt'],
+    ['助手', '提示词', '人设', '对话隐私', '隐私', '会话隔离', 'assistant', 'prompt'],
     ['搜索', '网页搜索', '联网', '引擎', 'tavily', 'duckduckgo', 'bing', 'search'],
     [
       '执行',
@@ -485,7 +485,7 @@ class SettingsSearchResults extends ConsumerWidget {
         icon: QiaoyueIcons.assistant,
         title: '助手',
         breadcrumb: '设置 › 模型与助手',
-        keywords: ['助手', '人设', '系统提示词'],
+        keywords: ['助手', '人设', '系统提示词', '对话隐私', '隐私', '会话隔离'],
         route: '/assistants',
       ),
       const _SearchEntry(

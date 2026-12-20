@@ -259,6 +259,7 @@ abstract final class ConsolidationContextSelector {
       'bu:${scopeSnapshot['backgroundUpdateMode']}',
       'ac:${scopeSnapshot['autoConsolidationEnabled']}',
       'up:${scopeSnapshot['userProfileEnabled']}',
+      'cp:${scopeSnapshot['conversationPrivacyEnabled'] == true}',
     ];
     return parts.join('|');
   }

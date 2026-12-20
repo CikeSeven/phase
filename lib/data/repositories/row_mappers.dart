@@ -100,6 +100,7 @@ Assistant assistantFromRow(AssistantRow row) => Assistant(
     row.behaviorTemplateConfigJson,
   ),
   writingBlockEnabled: row.writingBlockEnabled,
+  conversationPrivacyEnabled: row.conversationPrivacyEnabled,
   createdAt: row.createdAt,
 );
 
@@ -335,6 +336,7 @@ AssistantsCompanion assistantCompanion(Assistant assistant) =>
         ),
       ),
       writingBlockEnabled: Value(assistant.writingBlockEnabled),
+      conversationPrivacyEnabled: Value(assistant.conversationPrivacyEnabled),
       createdAt: Value(assistant.createdAt),
     );
 

@@ -190,6 +190,19 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
         errorFallback: '更新可编辑文案块失败。',
       );
 
+  Future<void> _toggleConversationPrivacy(Assistant assistant, bool value) =>
+      _runMutation(
+        () => ref
+            .read(chatControllerProvider.notifier)
+            .updateAssistant(
+              id: assistant.id,
+              name: assistant.name,
+              systemPrompt: assistant.systemPrompt,
+              conversationPrivacyEnabled: value,
+            ),
+        errorFallback: '更新对话隐私设置失败。',
+      );
+
   Future<void> _pickUiPerception(
     Assistant assistant,
     GlobalPersonalizationSettings global,
@@ -501,6 +514,7 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
       global: global,
       assistantPolicy: resolvedPolicy,
       legacyAssistantMemoryScope: assistant.memoryScope,
+      assistantConversationPrivacyEnabled: assistant.conversationPrivacyEnabled,
       hasProject: true,
     );
     final uiPerceptionOverride = resolvedPolicy.uiPerceptionEnabled;
@@ -603,6 +617,13 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
                             label: '当前',
                             tone: QiaoyuePillTone.progress,
                           ),
+                        if (assistant.conversationPrivacyEnabled)
+                          const QiaoyueStatusPill(
+                            key: ValueKey('assistant-detail-privacy-badge'),
+                            label: '对话隐私',
+                            tone: QiaoyuePillTone.neutral,
+                            showDot: false,
+                          ),
                         QiaoyueStatusPill(
                           label: '$activeMemoryCount 条专属记忆',
                           tone: QiaoyuePillTone.neutral,
@@ -662,7 +683,7 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
           ],
         ),
         const SizedBox(height: 20),
-        const QiaoyueSectionHeader(title: '记忆'),
+        const QiaoyueSectionHeader(title: '记忆与隐私'),
         const SizedBox(height: 8),
         QiaoyueGroupedCard(
           children: [
@@ -696,6 +717,26 @@ class _AssistantDetailPageState extends ConsumerState<AssistantDetailPage> {
                   : () => openAssistantMemoryPolicyPage(
                       context,
                       assistantId: assistant.id,
+                    ),
+            ),
+            QiaoyueSettingsRow(
+              key: const ValueKey('assistant-conversation-privacy-row'),
+              icon: QiaoyueIcons.lock,
+              title: '对话隐私',
+              subtitle: '仅读取此助手会话，不与其他助手互通',
+              showChevron: false,
+              trailing: AppElasticSwitch(
+                key: const ValueKey('assistant-conversation-privacy-switch'),
+                value: assistant.conversationPrivacyEnabled,
+                onChanged: _saving
+                    ? null
+                    : (v) => _toggleConversationPrivacy(assistant, v),
+              ),
+              onTap: _saving
+                  ? null
+                  : () => _toggleConversationPrivacy(
+                      assistant,
+                      !assistant.conversationPrivacyEnabled,
                     ),
             ),
           ],

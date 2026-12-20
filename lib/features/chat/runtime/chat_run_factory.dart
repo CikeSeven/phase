@@ -147,6 +147,8 @@ class ChatRunFactory {
       global: globalSettings,
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope: assistant?.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: isTemporarySession,
       sessionPolicy: sessionContextPolicy,
       hasProject: projectId != null,

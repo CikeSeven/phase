@@ -1661,6 +1661,7 @@ class EffectiveContextPolicy {
     required this.autoConsolidationEnabled,
     required this.recentConversationsEnabled,
     required this.crossConversationSearchEnabled,
+    this.conversationPrivacyEnabled = false,
     required this.projectContextEnabled,
     required this.environmentContextEnabled,
     required this.uiPerceptionEnabled,
@@ -1704,6 +1705,9 @@ class EffectiveContextPolicy {
   final List<String> restrictionReasons;
   final bool recentConversationsEnabled;
   final bool crossConversationSearchEnabled;
+
+  /// 当前助手是否开启独立对话隐私（仅允许读写归属该助手的其他会话，不与其他助手互通）。
+  final bool conversationPrivacyEnabled;
   final bool projectContextEnabled;
   final bool environmentContextEnabled;
   final bool uiPerceptionEnabled;
@@ -1774,6 +1778,9 @@ class EffectiveContextPolicy {
         !crossConversationSearchEnabled) {
       return true;
     }
+    if (!previous.conversationPrivacyEnabled && conversationPrivacyEnabled) {
+      return true;
+    }
     if (previous.projectContextEnabled && !projectContextEnabled) return true;
     if (previous.environmentContextEnabled && !environmentContextEnabled) {
       return true;
@@ -1834,6 +1841,8 @@ class EffectiveContextPolicy {
           recentConversationsEnabled && live.recentConversationsEnabled,
       crossConversationSearchEnabled:
           crossConversationSearchEnabled && live.crossConversationSearchEnabled,
+      conversationPrivacyEnabled:
+          conversationPrivacyEnabled || live.conversationPrivacyEnabled,
       projectContextEnabled:
           projectContextEnabled && live.projectContextEnabled,
       environmentContextEnabled:
@@ -1875,6 +1884,7 @@ class EffectiveContextPolicy {
     if (legacyProfileCompatOnly) 'legacyProfileCompatOnly': true,
     'recentConversationsEnabled': recentConversationsEnabled,
     'crossConversationSearchEnabled': crossConversationSearchEnabled,
+    if (conversationPrivacyEnabled) 'conversationPrivacyEnabled': true,
     'projectContextEnabled': projectContextEnabled,
     'environmentContextEnabled': environmentContextEnabled,
     'uiPerceptionEnabled': uiPerceptionEnabled,
@@ -1936,6 +1946,8 @@ class EffectiveContextPolicy {
           json['recentConversationsEnabled'] as bool? ?? false,
       crossConversationSearchEnabled:
           json['crossConversationSearchEnabled'] as bool? ?? false,
+      conversationPrivacyEnabled:
+          json['conversationPrivacyEnabled'] as bool? ?? false,
       projectContextEnabled: json['projectContextEnabled'] as bool? ?? true,
       environmentContextEnabled:
           json['environmentContextEnabled'] as bool? ?? true,
@@ -1969,6 +1981,7 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
   required GlobalPersonalizationSettings global,
   AssistantContextPolicy? assistantPolicy,
   MemoryScope? legacyAssistantMemoryScope,
+  bool assistantConversationPrivacyEnabled = false,
   bool isTemporarySession = false,
   SessionContextPolicy? sessionPolicy,
   bool hasProject = false,
@@ -2130,6 +2143,7 @@ EffectiveContextPolicy resolveEffectiveContextPolicy({
     restrictionReasons: List.unmodifiable(reasons),
     recentConversationsEnabled: recentOn,
     crossConversationSearchEnabled: crossSearchOn,
+    conversationPrivacyEnabled: assistantConversationPrivacyEnabled,
     projectContextEnabled: projectOn,
     environmentContextEnabled: envOn,
     uiPerceptionEnabled: uiOn,

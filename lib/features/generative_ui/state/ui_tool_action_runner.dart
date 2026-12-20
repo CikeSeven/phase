@@ -153,6 +153,8 @@ Future<UiToolInvocationResult> executeGenerativeUiToolAction({
       global: globalSettings,
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope: assistant?.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: thread.conversation.isTemporary,
       sessionPolicy: thread.conversation.sessionContextPolicy,
       hasProject: thread.conversation.projectId != null,

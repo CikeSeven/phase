@@ -496,6 +496,8 @@ class _AssistantMemoryPolicyPageState
       global: global,
       assistantPolicy: _policy,
       legacyAssistantMemoryScope: _memoryScope,
+      assistantConversationPrivacyEnabled:
+          _assistant?.conversationPrivacyEnabled ?? false,
       hasProject: true,
     );
     final moreCount = _countMoreOverrides(_policy);
@@ -877,6 +879,17 @@ class _EffectivePolicySummaryCard extends StatelessWidget {
             '后台更新：${effective.backgroundUpdateMode.label} · 主会话：${_approvalLabel(effective.memoryWriteApproval)}',
             style: TextStyle(fontSize: 12.5, height: 18 / 12.5, color: qy.ink3),
           ),
+          if (effective.conversationPrivacyEnabled) ...[
+            const SizedBox(height: 2),
+            Text(
+              '对话隐私：已开启（仅此助手会话互通）',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 18 / 12.5,
+                color: qy.ink3,
+              ),
+            ),
+          ],
           if (hasRestrictions) ...[
             const SizedBox(height: 8),
             Container(

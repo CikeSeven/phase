@@ -183,6 +183,8 @@ class MemoryConsolidator {
       global: global,
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope: assistant?.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: conv.isTemporary,
       sessionPolicy: conv.sessionContextPolicy,
       hasProject: conv.projectId != null,
@@ -1515,6 +1517,8 @@ class MemoryConsolidator {
       global: global,
       assistantPolicy: assistant?.contextPolicy,
       legacyAssistantMemoryScope: assistant?.memoryScope,
+      assistantConversationPrivacyEnabled:
+          assistant?.conversationPrivacyEnabled ?? false,
       isTemporarySession: thread.conversation.isTemporary,
       sessionPolicy: thread.conversation.sessionContextPolicy,
       hasProject: job.projectId != null,

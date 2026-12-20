@@ -133,6 +133,7 @@ class SearchHistoryTool extends Tool {
       currentProjectId: auth.projectId,
       accessScope: live.memoryReadScope,
       allowCrossAssistant: true,
+      currentConversationPrivacyEnabled: live.conversationPrivacyEnabled,
       lookbackDays: effectiveLookback,
       limit: limit,
     );
@@ -289,6 +290,7 @@ class ReadConversationTool extends Tool {
       currentProjectId: auth.projectId,
       accessScope: live.memoryReadScope,
       allowCrossAssistant: true,
+      currentConversationPrivacyEnabled: live.conversationPrivacyEnabled,
       requireCrossConversationSearch: true,
       lookbackDays: live.lookbackDays,
     );

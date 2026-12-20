@@ -127,6 +127,8 @@ Future<String?> revokedToolHistoryNotice({
             currentAssistantId: assistantId,
             currentProjectId: projectId,
             accessScope: policy.memoryReadScope,
+            currentConversationPrivacyEnabled:
+                policy.conversationPrivacyEnabled,
             requireCrossConversationSearch: true,
             lookbackDays: policy.lookbackDays,
             assistantCache: assistantCache,
