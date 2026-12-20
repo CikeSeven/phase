@@ -1874,19 +1874,18 @@ class MemoryConsolidator {
     );
   }
 
-  /// 记忆整理的输出 token 预算：关闭思考时沿用原紧凑上限（默认 2048，上限 4096）；
-  /// 开启思考时为内部推理预留预算，防止结构化 JSON 输出被思考截断。
+  /// 记忆整理的输出 token 预算：关闭思考时默认 4096（足以容纳多会话批处理 JSON）；
+  /// 开启思考时为内部推理预留更充裕的预算（low/medium 默认 8192），防止长噪声对话下 JSON 输出被思考截断。
   int _consolidationMaxOutputTokens(
     int? configuredMaxOutput,
     ReasoningEffort effort,
   ) {
     if (effort == ReasoningEffort.off) {
-      return (configuredMaxOutput ?? 2048).clamp(256, 4096);
+      return (configuredMaxOutput ?? 4096).clamp(256, 4096);
     }
     final defaultBudget = switch (effort) {
-      ReasoningEffort.off => 2048,
-      ReasoningEffort.low => 4096,
-      ReasoningEffort.medium => 8192,
+      ReasoningEffort.off => 4096,
+      ReasoningEffort.low || ReasoningEffort.medium => 8192,
       ReasoningEffort.high ||
       ReasoningEffort.xhigh ||
       ReasoningEffort.max => 16384,

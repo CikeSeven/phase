@@ -3571,7 +3571,7 @@ void main() {
       final r1 = (await c1.runJob(j1.id))!;
       expect(r1.status, ConsolidationJobStatus.completed);
       expect(captured.last.reasoningEffort, ReasoningEffort.low);
-      expect(captured.last.maxOutputTokens, 4096);
+      expect(captured.last.maxOutputTokens, 8192);
 
       // 2. 路由显式配置记忆整理思考强度为 medium：按 medium 下发并预留充足输出预算。
       await settings.writeModelRouting(
@@ -3594,7 +3594,7 @@ void main() {
       expect(captured.last.reasoningEffort, ReasoningEffort.medium);
       expect(captured.last.maxOutputTokens, 8192);
 
-      // 3. 路由绑定支持关闭思考的 claude-sonnet-4 且设为 off：保持 off 与紧凑预算 2048。
+      // 3. 路由绑定支持关闭思考的 claude-sonnet-4 且设为 off：保持 off 与 4096 输出预算。
       await settings.writeModelRouting(
         ModelRoutingConfig(
           memoryConsolidation: ModelSelection(
@@ -3613,7 +3613,7 @@ void main() {
       final r3 = (await c1.runJob(j3.id))!;
       expect(r3.status, ConsolidationJobStatus.completed);
       expect(captured.last.reasoningEffort, ReasoningEffort.off);
-      expect(captured.last.maxOutputTokens, 2048);
+      expect(captured.last.maxOutputTokens, 4096);
 
       // 4. 跟随模式（未单独绑定记忆整理模型）且会话模型为不支持 off 的 gpt-5：自动收敛为 low，绝不下发 off。
       await settings.writeModelRouting(
