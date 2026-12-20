@@ -23,13 +23,12 @@ enum ApiProtocol {
     ApiProtocol.googleGenerativeAi => 'Google Generative AI',
   };
 
-  /// 协议是否支持原生内联音频块（Anthropic Messages 暂不支持原生音频输入）。
+  /// 协议是否支持原生音频输入（Anthropic Messages 暂不支持原生音频块）。
   bool get supportsNativeAudio => this != ApiProtocol.anthropicMessages;
 
-  /// 协议是否支持原生内联视频块（OpenAI Responses 与 Anthropic Messages 不支持直接内联视频）。
-  bool get supportsNativeVideo =>
-      this == ApiProtocol.openaiCompletions ||
-      this == ApiProtocol.googleGenerativeAi;
+  /// 协议是否支持原生视频输入（OpenAI Responses 走 client-side video_read 闭环，
+  /// OpenAI Chat Completions 走 video_url，Google 走 inline_data；仅 Anthropic Messages 暂不支持）。
+  bool get supportsNativeVideo => this != ApiProtocol.anthropicMessages;
 }
 
 /// 从持久化的 name 还原协议，未知值回退到 OpenAI 兼容（老数据行为）。

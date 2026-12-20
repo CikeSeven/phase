@@ -82,6 +82,7 @@ import '../../tools/tool_executor.dart';
 import '../../tools/tool_permission_policy.dart';
 import '../../tools/tool_presentation.dart';
 import '../../tools/tool_search_tool.dart';
+import '../../tools/video_read_tools.dart';
 import '../../video_generation/video_generation_tool.dart';
 import '../../web_search/web_tools.dart';
 import '../../workspace/install_tool.dart';
@@ -679,6 +680,12 @@ class ChatToolRuntimeFactory {
         )
       else if (supportsTools && nativeSearch?.usesClientPassthroughTool == true)
         const MoonshotBuiltinWebSearchTool(),
+      if (supportsTools &&
+          supportsVideo &&
+          providerProfile?.protocol == ApiProtocol.openaiResponses) ...const [
+        VideoMetadataTool(),
+        VideoReadTool(),
+      ],
       for (final tool in builtIns.tools)
         if (tool is ShellTool)
           ShellTool(workspace: workspace)
@@ -1139,6 +1146,13 @@ class ChatToolRuntimeFactory {
       else if (config.supportsTools &&
           runNativeSearch?.usesClientPassthroughTool == true)
         const MoonshotBuiltinWebSearchTool(),
+      if (config.supportsTools &&
+          config.supportsVideo &&
+          apiProtocolFromName(config.connection.protocol) ==
+              ApiProtocol.openaiResponses) ...const [
+        VideoMetadataTool(),
+        VideoReadTool(),
+      ],
       for (final tool in builtIns.tools)
         if (!_environmentTools.contains(tool.name))
           if (tool is WaitForUserTool)

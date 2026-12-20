@@ -62,6 +62,7 @@ class HistoryResolver {
             (record.source?.kind != ToolSourceKind.mcp &&
                 const {
                   'read_file',
+                  'video_read',
                   'delegate_task',
                   'generate_video',
                 }.contains(record.toolName)) ||
@@ -86,6 +87,7 @@ class HistoryResolver {
               (record.source?.kind != ToolSourceKind.mcp &&
                       const {
                         'read_file',
+                        'video_read',
                         'generate_image',
                         'browser',
                         'delegate_task',
@@ -363,7 +365,11 @@ class HistoryResolver {
     if (attachment == null) return null;
     if (cache.containsKey(attachment.id)) return cache[attachment.id];
     if (attachment.isPathReference) {
-      final tag = attachment.isVideo ? 'attached_video' : 'attached_file';
+      final tag = attachment.isVideo
+          ? 'attached_video'
+          : attachment.isAudio
+          ? 'attached_audio'
+          : 'attached_file';
       final sizeLabel = _formatSize(attachment.size);
       final value =
           '<$tag name="${_xmlEscape(attachment.name)}" '

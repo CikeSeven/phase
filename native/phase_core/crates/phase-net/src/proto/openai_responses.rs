@@ -371,6 +371,9 @@ impl OpenAiResponsesDecoder {
             Some("function_call") => {
                 self.read_tool_call(uid, obj, true, out);
             }
+            Some("video_metadata_call" | "video_read_call") => {
+                self.read_native_video_call(uid, obj, out);
+            }
             Some("web_search_call") => {
                 self.read_web_search_call(uid, obj, "completed", out);
             }
@@ -555,6 +558,90 @@ impl OpenAiResponsesDecoder {
             self.parts
                 .tool_call(uid, call_id, tool_name, fragment, None, out);
         }
+    }
+
+    fn read_native_video_call(
+        &mut self,
+        uid: u64,
+        value: &Map<String, Value>,
+        out: &mut Vec<ProtoEvent>,
+    ) {
+        let item_type = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("video_read_call");
+        let is_meta = item_type == "video_metadata_call";
+        let call_id = value
+            .get("call_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                value
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(ToString::to_string);
+        let tool_name = if is_meta {
+            "video_metadata".to_string()
+        } else {
+            "video_read".to_string()
+        };
+
+        let mut replay_item = value.clone();
+        if !replay_item.contains_key("execution") || replay_item["execution"].is_null() {
+            replay_item.insert("execution".to_string(), Value::String("client".to_string()));
+        }
+        if !is_meta {
+            replay_item.insert("status".to_string(), Value::String("completed".to_string()));
+        }
+        let execution_val = replay_item
+            .get("execution")
+            .cloned()
+            .unwrap_or_else(|| Value::String("client".to_string()));
+
+        let mut args = Map::new();
+        if let Some(v) = value.get("video_id").filter(|v| v.is_string()) {
+            args.insert("video_id".to_string(), v.clone());
+        }
+        if let Some(v) = value.get("file_id").filter(|v| v.is_string()) {
+            args.insert("file_id".to_string(), v.clone());
+        }
+        args.insert("execution".to_string(), execution_val);
+        if !is_meta {
+            if let Some(v) = value.get("start_seconds").filter(|v| v.is_number()) {
+                args.insert("start_seconds".to_string(), v.clone());
+            }
+            if let Some(v) = value.get("end_seconds").filter(|v| v.is_number()) {
+                args.insert("end_seconds".to_string(), v.clone());
+            }
+            if let Some(v) = value.get("modalities").filter(|v| v.is_array()) {
+                args.insert("modalities".to_string(), v.clone());
+            }
+            if let Some(v) = value.get("frames").filter(|v| v.is_object()) {
+                args.insert("frames".to_string(), v.clone());
+            }
+            if let Some(v) = value.get("compression").filter(|v| v.is_number()) {
+                args.insert("compression".to_string(), v.clone());
+            }
+        }
+        let encoded_args = serde_json::to_string(&Value::Object(args)).unwrap_or_default();
+
+        let fragment = if let Some(item) = self.items.get_mut(&uid) {
+            if let Some(ref cid) = call_id {
+                item.tool_call.call_id = Some(cid.clone());
+            }
+            item.tool_call.name = Some(tool_name.clone());
+            item.tool_call.complete = true;
+            arguments_suffix(&mut item.tool_call, Some(&Value::String(encoded_args)), true)
+        } else {
+            None
+        };
+
+        let mut pd = Map::new();
+        pd.insert("item".to_string(), Value::Object(replay_item));
+        self.parts
+            .tool_call(uid, call_id, Some(tool_name), fragment, Some(pd), out);
     }
 
     fn read_tool_arguments(
@@ -1037,4 +1124,85 @@ fn extract_reasoning_item(value: &Map<String, Value>) -> Option<Map<String, Valu
 
 fn parse_index(value: Option<&Value>) -> Option<usize> {
     value.and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::{CompletedPart, ProtoEvent, ProtocolStreamDecoder};
+
+    #[test]
+    fn decodes_video_metadata_and_video_read_calls_idempotently() {
+        let mut decoder = OpenAiResponsesDecoder::new();
+        let ev1 = r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"vm_1","type":"video_metadata_call","call_id":"call_m1","execution":"client","video_id":"vid_1"}}"#;
+        let ev2 = r#"{"type":"response.output_item.done","output_index":1,"item":{"id":"vr_1","type":"video_read_call","call_id":"call_r1","status":"completed","video_id":"vid_1","start_seconds":0.0,"end_seconds":2.0,"modalities":["frames","audio"],"frames":{"fps":1.0}}}"#;
+        let ev3 = r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"id":"vm_1","type":"video_metadata_call","call_id":"call_m1","execution":"client","video_id":"vid_1"},{"id":"vr_1","type":"video_read_call","call_id":"call_r1","status":"completed","video_id":"vid_1","start_seconds":0.0,"end_seconds":2.0,"modalities":["frames","audio"],"frames":{"fps":1.0}}]}}"#;
+
+        let mut events = Vec::new();
+        events.extend(decoder.parse(ev1));
+        events.extend(decoder.parse(ev2));
+        events.extend(decoder.parse(ev3));
+
+        let deltas: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ProtoEvent::ToolCallDelta {
+                    call_id,
+                    tool_name,
+                    arguments_fragment,
+                    ..
+                } if arguments_fragment.is_some() => Some((call_id, tool_name, arguments_fragment)),
+                _ => None,
+            })
+            .collect();
+        // 幂等去重：response.completed 重复携带同一 item 时不二次追加参数片段。
+        assert_eq!(deltas.len(), 2);
+        assert_eq!(deltas[0].0.as_deref(), Some("call_m1"));
+        assert_eq!(deltas[0].1.as_deref(), Some("video_metadata"));
+        let meta_args: Value =
+            serde_json::from_str(deltas[0].2.as_deref().unwrap()).expect("valid json args");
+        assert_eq!(meta_args["video_id"], "vid_1");
+
+        assert_eq!(deltas[1].0.as_deref(), Some("call_r1"));
+        assert_eq!(deltas[1].1.as_deref(), Some("video_read"));
+        let read_args: Value =
+            serde_json::from_str(deltas[1].2.as_deref().unwrap()).expect("valid json args");
+        assert_eq!(read_args["end_seconds"], 2.0);
+
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ProtoEvent::PartEnd {
+                    part:
+                        CompletedPart::ToolCall {
+                            tool_call_id,
+                            provider_data,
+                        },
+                    ..
+                } => Some((tool_call_id, provider_data)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 2);
+        assert_eq!(ends[0].0, "call_m1");
+        assert_eq!(
+            ends[0]
+                .1
+                .as_ref()
+                .and_then(|m| m.get("item"))
+                .and_then(|v| v.get("type"))
+                .and_then(Value::as_str),
+            Some("video_metadata_call")
+        );
+        assert_eq!(ends[1].0, "call_r1");
+        assert_eq!(
+            ends[1]
+                .1
+                .as_ref()
+                .and_then(|m| m.get("item"))
+                .and_then(|v| v.get("execution"))
+                .and_then(Value::as_str),
+            Some("client")
+        );
+    }
 }

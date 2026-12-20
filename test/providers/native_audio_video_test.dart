@@ -7,8 +7,10 @@ import 'package:phase/core/media/media_input_spec.dart';
 import 'package:phase/core/utils/token_estimator.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
+import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
+import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/openai_compat.dart';
 import 'package:phase/data/models/profile_model.dart';
@@ -226,12 +228,18 @@ void main() {
           ],
         );
 
-    test('OpenAI Responses 按 Codex 格式下发 input_audio，视频安全降级为路径提示', () async {
+    test('OpenAI Responses 下发 input_audio 与 client-side input_video_reference + video_read 工具', () async {
       final payload = await buildResponsesPayload(
         buildRequest(modelId: 'gpt-6.3-astra'),
         supportsAudio: true,
         supportsVideo: true,
       );
+      final tools = payload['tools'] as List;
+      expect(
+        tools,
+        contains(equals({'type': 'video_read', 'execution': 'client'})),
+      );
+
       final input = payload['input'] as List;
       final userContent = (input.first as Map)['content'] as List;
       expect(
@@ -243,7 +251,17 @@ void main() {
           }),
         ),
       );
-      // 保留本地路径元数据标签，同时视频在 Responses 协议中不发非法块而降级为文本。
+      expect(
+        userContent,
+        contains(
+          equals({
+            'type': 'input_video_reference',
+            'execution': 'client',
+            'video_id': userVideo.id,
+          }),
+        ),
+      );
+      // 保留本地路径元数据标签。
       expect(
         userContent.whereType<Map>().any(
           (p) =>
@@ -256,12 +274,15 @@ void main() {
         userContent.whereType<Map>().any(
           (p) =>
               p['type'] == 'input_text' &&
-              (p['text'] as String).contains('OpenAI Responses 协议不支持原生视频输入'),
+              (p['text'] as String).contains('<attached_video '),
         ),
         isTrue,
       );
 
-      final toolOutput = (input.last as Map)['output'] as List;
+      // 工具结果音频归属 function_call_output，工具视频紧随其后作为 user 消息挂载 input_video_reference。
+      final toolOutputItem = input[input.length - 2] as Map;
+      expect(toolOutputItem['type'], 'function_call_output');
+      final toolOutput = toolOutputItem['output'] as List;
       expect(
         toolOutput,
         contains(
@@ -270,6 +291,258 @@ void main() {
             'audio_url': 'data:audio/wav;base64,$wavBase64',
           }),
         ),
+      );
+      final trailingUser = input.last as Map;
+      expect(trailingUser['role'], 'user');
+      expect(
+        trailingUser['content'] as List,
+        contains(
+          equals({
+            'type': 'input_video_reference',
+            'execution': 'client',
+            'video_id': toolVideo.id,
+          }),
+        ),
+      );
+    });
+
+    test('OpenAI Responses 正确解码并回放 video_metadata_call 与 video_read_call 闭环，且 FLAC 自动转 WAV', () async {
+      // 1. 验证 SSE 解码（含 output_item.done + response.completed 幂等去重）
+      final sseLines = [
+        jsonEncode({
+          'type': 'response.output_item.done',
+          'output_index': 0,
+          'item': {
+            'id': 'vm_1',
+            'type': 'video_metadata_call',
+            'call_id': 'call_meta_1',
+            'execution': 'client',
+            'video_id': 'att-video-user',
+          },
+        }),
+        jsonEncode({
+          'type': 'response.output_item.done',
+          'output_index': 1,
+          'item': {
+            'id': 'vr_1',
+            'type': 'video_read_call',
+            'call_id': 'call_read_1',
+            'status': 'completed',
+            'video_id': 'att-video-user',
+            'start_seconds': 0.0,
+            'end_seconds': 2.0,
+            'modalities': ['frames', 'audio'],
+            'frames': {'fps': 1.0},
+          },
+        }),
+        jsonEncode({
+          'type': 'response.completed',
+          'response': {
+            'id': 'resp_1',
+            'status': 'completed',
+            'output': [
+              {
+                'id': 'vm_1',
+                'type': 'video_metadata_call',
+                'call_id': 'call_meta_1',
+                'execution': 'client',
+                'video_id': 'att-video-user',
+              },
+              {
+                'id': 'vr_1',
+                'type': 'video_read_call',
+                'call_id': 'call_read_1',
+                'status': 'completed',
+                'video_id': 'att-video-user',
+                'start_seconds': 0.0,
+                'end_seconds': 2.0,
+                'modalities': ['frames', 'audio'],
+                'frames': {'fps': 1.0},
+              },
+            ],
+          },
+        }),
+      ];
+      final sseBytes = utf8.encode(
+        sseLines.map((line) => 'data: $line\n\n').join(),
+      );
+      final chunks = await ResponsesSseDecoder.decode(Stream.value(sseBytes))
+          .toList();
+      final deltas = chunks
+          .whereType<ToolCallDelta>()
+          .where((d) => d.argumentsFragment != null)
+          .toList();
+      // 幂等去重：response.completed 重复携带同一 item 时不二次追加参数片段。
+      expect(deltas, hasLength(2));
+      expect(deltas[0].toolName, 'video_metadata');
+      expect(deltas[0].callId, 'call_meta_1');
+      expect(deltas[1].toolName, 'video_read');
+      expect(deltas[1].callId, 'call_read_1');
+      final readArgs =
+          jsonDecode(deltas[1].argumentsFragment!) as Map<String, dynamic>;
+      expect(readArgs['start_seconds'], 0.0);
+
+      final ends = chunks
+          .whereType<PartEnd>()
+          .map((e) => e.part)
+          .whereType<ToolCallPart>()
+          .toList();
+      expect(ends, hasLength(2));
+      expect(ends[0].toolCallId, 'call_meta_1');
+      expect(
+        (ends[0].providerData?['item'] as Map)['type'],
+        'video_metadata_call',
+      );
+      expect(ends[1].toolCallId, 'call_read_1');
+      expect((ends[1].providerData?['item'] as Map)['execution'], 'client');
+
+      // 2. 验证回放 video_metadata_call_output 与 video_read_call_output 及 RequestPlan 投影
+      final frameFile = await File('${temp.path}/frame0.jpg')
+          .writeAsBytes(const [0xFF, 0xD8, 0xFF, 0xD9]);
+      final frameAtt = Attachment(
+        id: 'att-frame-0',
+        kind: AttachmentKind.artifact,
+        name: 'frame0.jpg',
+        mimeType: 'image/jpeg',
+        size: 4,
+        localPath: frameFile.path,
+        createdAt: DateTime(2026),
+      );
+      final replayRequest = ChatRequest(
+        modelId: 'gpt-6.3-astra',
+        messages: [
+          ResolvedMessage(
+            role: ChatRole.user,
+            parts: [const ResolvedText('看视频'), ResolvedVideo(userVideo)],
+          ),
+          ResolvedMessage(
+            role: ChatRole.assistant,
+            parts: [
+              ResolvedToolCall(
+                callId: 'call_meta_1',
+                toolName: 'video_metadata',
+                arguments: const {'video_id': 'att-video-user'},
+                providerData: ends[0].providerData,
+              ),
+              ResolvedToolCall(
+                callId: 'call_read_1',
+                toolName: 'video_read',
+                arguments: readArgs,
+                providerData: ends[1].providerData,
+              ),
+            ],
+          ),
+          ResolvedMessage(
+            role: ChatRole.tool,
+            parts: [
+              ResolvedToolResult(
+                callId: 'call_meta_1',
+                content: jsonEncode({
+                  'type': 'video_metadata_result',
+                  'duration_seconds': 2.0,
+                  'width': 320,
+                  'height': 240,
+                  'source_fps': 10.0,
+                  'has_audio': true,
+                }),
+              ),
+              ResolvedToolResult(
+                callId: 'call_read_1',
+                content: jsonEncode({
+                  'type': 'video_read_result',
+                  'frames': [
+                    {'timestamp_seconds': 0.5, 'artifactId': frameAtt.id},
+                  ],
+                  'audio': {'start_seconds': 0.0, 'artifactId': toolAudio.id},
+                }),
+                images: [frameAtt],
+                audios: [toolAudio],
+              ),
+            ],
+          ),
+        ],
+      );
+      final replayPayload = await buildResponsesPayload(
+        replayRequest,
+        supportsAudio: true,
+        supportsVideo: true,
+      );
+      final items = replayPayload['input'] as List;
+      expect(
+        items.whereType<Map>().any(
+          (i) =>
+              i['type'] == 'video_metadata_call_output' &&
+              i['call_id'] == 'call_meta_1' &&
+              (i['output'] as Map)['width'] == 320,
+        ),
+        isTrue,
+      );
+      final readOutputItem = items.whereType<Map>().firstWhere(
+        (i) =>
+            i['type'] == 'video_read_call_output' &&
+            i['call_id'] == 'call_read_1',
+      );
+      expect(readOutputItem['status'], 'completed');
+      expect(readOutputItem['execution'], 'client');
+      final readOutput = readOutputItem['output'] as Map;
+      expect((readOutput['frames'] as List).single['timestamp_seconds'], 0.5);
+      expect(
+        ((readOutput['frames'] as List).single['image_url'] as String)
+            .startsWith('data:image/jpeg;base64,'),
+        isTrue,
+      );
+      expect(
+        ((readOutput['audio'] as Map)['audio_url'] as String).startsWith(
+          'data:audio/wav;base64,',
+        ),
+        isTrue,
+      );
+
+      // 3. FLAC 音频自动转码为 24 kHz 单声道 WAV 内联发送，不发非法 audio/flac
+      final flacPath = '${temp.path}/tone.flac';
+      final flacGen = await Process.run('ffmpeg', [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=1',
+        '-c:a',
+        'flac',
+        flacPath,
+      ]);
+      expect(flacGen.exitCode, 0);
+      final flacAtt = Attachment(
+        id: 'att-audio-flac',
+        kind: AttachmentKind.audio,
+        name: 'tone.flac',
+        mimeType: 'audio/flac',
+        size: await File(flacPath).length(),
+        localPath: flacPath,
+        createdAt: DateTime(2026),
+      );
+      final flacPayload = await buildResponsesPayload(
+        ChatRequest(
+          modelId: 'gpt-6.3-astra',
+          messages: [
+            ResolvedMessage(
+              role: ChatRole.user,
+              parts: [const ResolvedText('听这段无损音频'), ResolvedAudio(flacAtt)],
+            ),
+          ],
+        ),
+        supportsAudio: true,
+      );
+      final flacContent =
+          ((flacPayload['input'] as List).first as Map)['content'] as List;
+      expect(
+        flacContent.whereType<Map>().any(
+          (b) =>
+              b['type'] == 'input_audio' &&
+              (b['audio_url'] as String).startsWith('data:audio/wav;base64,'),
+        ),
+        isTrue,
       );
     });
 

@@ -15,6 +15,7 @@ import 'subagent_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_diff.dart';
+import 'tool_media_panel.dart';
 import 'tool_memory_history_panel.dart';
 import 'tool_presentation.dart';
 import 'tool_ui_spec_panel.dart';
@@ -86,6 +87,8 @@ class ToolCallDisplay {
       'write_file' ||
       'edit_file' ||
       'read_file' => args['path'] is String ? args['path'] as String : null,
+      'video_metadata' => '探测视频元数据',
+      'video_read' => videoReadToolDetail(record),
       'list_files' => args['path'] is String ? args['path'] as String : '.',
       'grep' ||
       'find' => args['pattern'] is String ? args['pattern'] as String : null,
@@ -272,6 +275,8 @@ class ToolCallDisplay {
             output: output,
             showScreenshots: _isImageRead(record),
           );
+        case 'video_metadata' || 'video_read':
+          return ToolCallDisplay(output: output);
         case 'list_files':
           return ToolCallDisplay(output: output);
         case 'read_skill' ||

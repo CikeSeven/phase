@@ -1983,7 +1983,7 @@ InspectClusterItem _buildInspectItem({
 }
 
 InspectKind? _inspectKindFor(String toolName) => switch (toolName) {
-  'read_file' => InspectKind.read,
+  'read_file' || 'video_metadata' || 'video_read' => InspectKind.read,
   'list_files' => InspectKind.list,
   'grep' => InspectKind.grep,
   'find' => InspectKind.find,
@@ -2029,6 +2029,8 @@ String _inspectTarget(
   }
   return switch (toolName) {
     'read_file' => _inspectStringArg(args, 'path'),
+    'video_metadata' => '视频信息',
+    'video_read' => _inspectVideoReadTarget(args),
     'list_files' => args['path'] is String ? args['path'] as String : '.',
     'grep' || 'find' => _inspectStringArg(args, 'pattern'),
     'read_memory' || 'search_history' => _inspectStringArg(args, 'query'),
@@ -2042,6 +2044,22 @@ String _inspectTarget(
     'mcp_prompt' => _inspectFirstStringArg(args, 'name', 'server'),
     _ => '',
   };
+}
+
+String _inspectVideoReadTarget(Map<String, dynamic> args) {
+  final start = (args['start_seconds'] as num?)?.toDouble();
+  final end = (args['end_seconds'] as num?)?.toDouble();
+  if (start != null && end != null) {
+    String fmt(double s) {
+      final total = s.round().clamp(0, 86400);
+      final m = total ~/ 60;
+      final sec = total % 60;
+      return '${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+    }
+
+    return '${fmt(start)}–${fmt(end)}';
+  }
+  return '视频片段';
 }
 
 String _shortInspectTarget(InspectKind kind, String target) {
@@ -2417,7 +2435,7 @@ String buildClusterSummary(List<InspectClusterItem> items) {
     switch (rec.toolName) {
       case 'list_files':
         dirsListed++;
-      case 'read_file':
+      case 'read_file' || 'video_metadata' || 'video_read':
         filesRead++;
       case 'grep' ||
           'find' ||

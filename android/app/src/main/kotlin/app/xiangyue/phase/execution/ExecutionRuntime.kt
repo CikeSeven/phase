@@ -10,6 +10,7 @@ import app.xiangyue.phase.bridge.commands.CommandChannelFlutterApi
 import app.xiangyue.phase.bridge.commands.CommandChannelHostApi
 import app.xiangyue.phase.bridge.display.VirtualDisplayFlutterApi
 import app.xiangyue.phase.bridge.display.VirtualDisplayHostApi
+import app.xiangyue.phase.bridge.media.MediaExtractHostApi
 import app.xiangyue.phase.bridge.media.MediaPlayerFlutterApi
 import app.xiangyue.phase.bridge.media.MediaPlayerHostApi
 import app.xiangyue.phase.bridge.process.LinuxProcessFlutterApi
@@ -18,6 +19,7 @@ import app.xiangyue.phase.browser.BrowserPlatformViewFactory
 import app.xiangyue.phase.browser.BrowserSessionHost
 import app.xiangyue.phase.commands.CommandChannelHost
 import app.xiangyue.phase.display.VirtualDisplayPreviewController
+import app.xiangyue.phase.media.LocalMediaExtractorHost
 import app.xiangyue.phase.media.LocalVideoPlayerHost
 import app.xiangyue.phase.workspace.LinuxProcessHost
 import io.flutter.embedding.engine.FlutterEngine
@@ -62,6 +64,9 @@ class ExecutionRuntime(context: Context) {
         textures = engine.renderer,
         flutter = MediaPlayerFlutterApi(engine.dartExecutor.binaryMessenger),
     )
+    val mediaExtractor: LocalMediaExtractorHost = LocalMediaExtractorHost(
+        context = context.applicationContext,
+    )
 
     init {
         CommandChannelHostApi.setUp(engine.dartExecutor.binaryMessenger, commands)
@@ -69,6 +74,7 @@ class ExecutionRuntime(context: Context) {
         BrowserHostApi.setUp(engine.dartExecutor.binaryMessenger, browser)
         VirtualDisplayHostApi.setUp(engine.dartExecutor.binaryMessenger, virtualDisplay)
         MediaPlayerHostApi.setUp(engine.dartExecutor.binaryMessenger, mediaPlayer)
+        MediaExtractHostApi.setUp(engine.dartExecutor.binaryMessenger, mediaExtractor)
         engine.platformViewsController.registry.registerViewFactory(
             BrowserPlatformViewFactory.VIEW_TYPE,
             BrowserPlatformViewFactory(browser),

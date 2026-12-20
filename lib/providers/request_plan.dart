@@ -254,15 +254,21 @@ class RequestPlan {
     }
     if (value is Map) {
       final inlineMime = _inlineMediaMimeType(value);
+      final rawAudioUrl = value['audio_url'];
       final isAudio =
           value['type'] == 'input_audio' ||
+          (rawAudioUrl is String && rawAudioUrl.startsWith('data:')) ||
           (inlineMime != null && inlineMime.startsWith('audio/'));
       if (isAudio) {
         final decodedBytes = _estimatedDecodedBytes(
           _extractLargeImageDataString(value),
         );
         imageTokens += estimateAudioTokens(byteLength: decodedBytes);
-        return {'audioFingerprint': _cachedImageFingerprint(value)};
+        return {
+          'audioFingerprint': _cachedImageFingerprint(value),
+          if (value['start_seconds'] != null)
+            'start_seconds': value['start_seconds'],
+        };
       }
       final isVideo =
           value['type'] == 'video_url' ||
@@ -274,10 +280,12 @@ class RequestPlan {
         imageTokens += estimateVideoTokens(byteLength: decodedBytes);
         return {'videoFingerprint': _cachedImageFingerprint(value)};
       }
+      final rawImageUrl = value['image_url'];
       final isImage =
           value['type'] == 'image_url' ||
           value['type'] == 'input_image' ||
           value['type'] == 'image' ||
+          (rawImageUrl is String && rawImageUrl.startsWith('data:')) ||
           value.containsKey('inline_data') ||
           value.containsKey('inlineData');
       if (isImage) {
@@ -289,7 +297,11 @@ class RequestPlan {
           height: dims?.height,
           byteLength: decodedBytes > 0 ? decodedBytes : null,
         );
-        return {'imageFingerprint': _cachedImageFingerprint(value)};
+        return {
+          'imageFingerprint': _cachedImageFingerprint(value),
+          if (value['timestamp_seconds'] != null)
+            'timestamp_seconds': value['timestamp_seconds'],
+        };
       }
       Map<String, Object?>? copy;
       for (final e in value.entries) {

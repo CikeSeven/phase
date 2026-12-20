@@ -66,10 +66,17 @@ Future<ToolOutcome?> readMediaFileOnDisk(
     if (protocol != null && !protocol.supportsNativeVideo) {
       throw FileToolException(
         'videoProtocolNotSupported',
-        '当前 ${protocol.displayLabel} 协议不支持通过 read_file 直接内联返回视频内容，请改用命令行工具（如 ffmpeg 抽帧）或切换到支持原生视频的协议处理',
+        '当前 ${protocol.displayLabel} 协议不支持通过 read_file 直接返回视频内容，请改用命令行工具（如 ffmpeg 抽帧）或切换到支持原生视频的协议处理',
       );
     }
-    return _readVideoFile(file, name, videoMime, context, cancellation);
+    return _readVideoFile(
+      file,
+      name,
+      videoMime,
+      context,
+      cancellation,
+      protocol: protocol,
+    );
   }
   return null;
 }
@@ -133,12 +140,43 @@ Future<ToolOutcome> _readVideoFile(
   String name,
   String mimeType,
   ToolContext context,
-  RunCancellation cancellation,
-) async {
+  RunCancellation cancellation, {
+  ApiProtocol? protocol,
+}) async {
   cancellation.throwIfCancelled();
   final size = await file.length();
   if (size <= 0) {
     throw const FileToolException('invalidVideo', '视频文件为空，无法读取');
+  }
+  // OpenAI Responses 走 client-side `video_read`（`input_video_reference`），
+  // 原始视频无需整包内联或复制进内存，复用已有附件或零拷贝登记路径即可。
+  if (protocol == ApiProtocol.openaiResponses) {
+    final normalizedPath = p.normalize(file.path);
+    final existing = context.attachments
+        .where(
+          (att) => att.isVideo && p.normalize(att.localPath) == normalizedPath,
+        )
+        .firstOrNull;
+    final extension = extensionForMediaMime(mimeType);
+    final stem = p.basenameWithoutExtension(name);
+    final outputName = '${stem.isEmpty ? 'video' : stem}$extension';
+    final attachment =
+        existing ??
+        await context.storage.registerArtifact(
+          conversationId: context.conversationId,
+          path: file.path,
+          name: outputName,
+        );
+    return ToolOutcome.success(
+      jsonEncode({
+        'type': 'video',
+        'name': name,
+        'mimeType': mimeType,
+        'size': size,
+        'videoId': responsesVideoIdForAttachment(attachment.id),
+      }),
+      artifacts: [attachment.id],
+    );
   }
   if (size > maxPromptVideoInputBytes) {
     throw FileToolException(

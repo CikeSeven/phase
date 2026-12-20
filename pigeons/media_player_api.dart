@@ -71,3 +71,113 @@ abstract class MediaPlayerHostApi {
 abstract class MediaPlayerFlutterApi {
   void onStateChanged(VideoPlayerState state);
 }
+
+/// 本地视频元数据探测结果（对应 OpenAI Responses `video_metadata_call_output`）。
+class NativeVideoMetadata {
+  NativeVideoMetadata({
+    required this.durationSeconds,
+    required this.width,
+    required this.height,
+    required this.sourceFps,
+    required this.hasAudio,
+  });
+
+  double durationSeconds;
+  int width;
+  int height;
+  double sourceFps;
+  bool hasAudio;
+}
+
+/// 本地视频区间读取请求（对应 OpenAI Responses `video_read_call`）。
+class NativeVideoReadRequest {
+  NativeVideoReadRequest({
+    required this.path,
+    required this.outputDir,
+    required this.startSeconds,
+    required this.endSeconds,
+    required this.includeFrames,
+    this.fps,
+    this.cropX,
+    this.cropY,
+    this.cropWidth,
+    this.cropHeight,
+    this.targetWidth,
+    this.targetHeight,
+    required this.includeAudio,
+    this.maxFrames = 128,
+  });
+
+  String path;
+  String outputDir;
+  double startSeconds;
+  double endSeconds;
+  bool includeFrames;
+  double? fps;
+  int? cropX;
+  int? cropY;
+  int? cropWidth;
+  int? cropHeight;
+  int? targetWidth;
+  int? targetHeight;
+  bool includeAudio;
+  int maxFrames;
+}
+
+/// 单帧抽帧产物（已落盘为 JPEG 文件）。
+class NativeExtractedFrame {
+  NativeExtractedFrame({
+    required this.timestampSeconds,
+    required this.filePath,
+    required this.byteLength,
+  });
+
+  double timestampSeconds;
+  String filePath;
+  int byteLength;
+}
+
+/// 本地视频区间提取结果。
+class NativeVideoReadResponse {
+  NativeVideoReadResponse({
+    required this.frames,
+    this.audioPath,
+    this.audioStartSeconds,
+    this.audioByteLength,
+    this.errorMessage,
+  });
+
+  List<NativeExtractedFrame?> frames;
+  String? audioPath;
+  double? audioStartSeconds;
+  int? audioByteLength;
+  String? errorMessage;
+}
+
+/// 音频转码输出（24 kHz 单声道 PCM16 WAV）。
+class NativeTranscodedAudio {
+  NativeTranscodedAudio({
+    required this.filePath,
+    required this.byteLength,
+    this.durationSeconds,
+    this.errorMessage,
+  });
+
+  String filePath;
+  int byteLength;
+  double? durationSeconds;
+  String? errorMessage;
+}
+
+/// Android 原生媒体解析与抽取桥接（免 PRoot，直接走 MediaMetadataRetriever / MediaExtractor + MediaCodec）。
+@HostApi()
+abstract class MediaExtractHostApi {
+  @async
+  NativeVideoMetadata probeVideoMetadata(String path);
+
+  @async
+  NativeVideoReadResponse extractVideoSegment(NativeVideoReadRequest request);
+
+  @async
+  NativeTranscodedAudio transcodeAudioToWav(String path, String outputPath);
+}

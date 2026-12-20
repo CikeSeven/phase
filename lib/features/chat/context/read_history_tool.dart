@@ -12,6 +12,7 @@ import '../../../providers/request_plan.dart';
 import '../../tools/tool.dart';
 import '../../tools/file_tools.dart';
 import '../../tools/search_tools.dart';
+import '../../tools/video_read_tools.dart';
 import '../../generative_ui/engine/ui_prompt_spec.dart';
 import '../../mcp/mcp_proxy_tools.dart';
 import '../../skills/read_skill_tool.dart';
@@ -24,6 +25,8 @@ import 'tool_history_authorization.dart';
 bool historyReadOnlyTool(Tool? tool) =>
     tool is SystemInfoTool ||
     tool is ReadFileTool ||
+    tool is VideoMetadataTool ||
+    tool is VideoReadTool ||
     tool is ListFilesTool ||
     tool is WorkspaceSearchTool ||
     tool is WebSearchTool ||

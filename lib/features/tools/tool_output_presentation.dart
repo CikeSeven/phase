@@ -181,6 +181,42 @@ String presentToolOutput(ToolCallRecord record, String result) {
             'sha256',
           });
         }
+      case 'video_metadata':
+        if (decoded['type'] == 'video_metadata_result') {
+          final dur = (decoded['duration_seconds'] as num?)?.toDouble();
+          final w = (decoded['width'] as num?)?.toInt();
+          final h = (decoded['height'] as num?)?.toInt();
+          final fps = (decoded['source_fps'] as num?)?.toDouble();
+          final hasAudio = decoded['has_audio'] == true;
+          final parts = <String>[
+            if (decoded['name'] case final String name
+                when name.trim().isNotEmpty)
+              name.trim(),
+            if (dur != null && dur > 0) formatMediaDuration(dur),
+            if (w != null && h != null && w > 0 && h > 0) '$w×$h',
+            if (fps != null && fps > 0)
+              '${fps.toStringAsFixed(fps % 1 == 0 ? 0 : 1)} fps',
+            hasAudio ? '含音轨' : '无音轨',
+          ];
+          return parts.isEmpty ? '已读取视频元数据' : '视频信息 · ${parts.join(' · ')}';
+        }
+      case 'video_read':
+        if (decoded['type'] == 'video_read_result') {
+          final start = (decoded['start_seconds'] as num?)?.toDouble();
+          final end = (decoded['end_seconds'] as num?)?.toDouble();
+          final count = (decoded['frameCount'] as num?)?.toInt() ?? 0;
+          final hasAudio = decoded['hasAudio'] == true;
+          final parts = <String>[
+            if (decoded['name'] case final String name
+                when name.trim().isNotEmpty)
+              name.trim(),
+            if (start != null && end != null)
+              '${formatMediaDuration(start)}–${formatMediaDuration(end)}',
+            if (count > 0) '$count 帧画面',
+            if (hasAudio) '含音频切片',
+          ];
+          return parts.isEmpty ? '已读取视频片段' : '已读取视频 · ${parts.join(' · ')}';
+        }
       case 'list_files':
         final listing = _fileList(decoded);
         if (listing != null) return listing;

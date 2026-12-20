@@ -27,6 +27,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_mcp_resource_prompt_panel.dart';
+import '../tools/tool_media_panel.dart';
 import '../tools/tool_memory_history_panel.dart';
 import '../tools/tool_presentation.dart';
 import '../tools/tool_question_panel.dart';
@@ -333,6 +334,7 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         timeout: record.arguments['timeout'] as num?,
       ),
       'write_file' || 'edit_file' => _FileOperationCard(record: record),
+      'video_metadata' || 'video_read' => ToolVideoReadPanel(record: record),
       'http_request' => _HttpRequestCard(record: record),
       'install_packages' => ToolInstallPackagesPanel(
         record: record,

@@ -229,6 +229,382 @@ class VideoPlayerState {
   }
 }
 
+/// 本地视频元数据探测结果（对应 OpenAI Responses `video_metadata_call_output`）。
+class NativeVideoMetadata {
+  NativeVideoMetadata({
+    required this.durationSeconds,
+    required this.width,
+    required this.height,
+    required this.sourceFps,
+    required this.hasAudio,
+  });
+
+  double durationSeconds;
+
+  int width;
+
+  int height;
+
+  double sourceFps;
+
+  bool hasAudio;
+
+  List<Object?> _toList() {
+    return <Object?>[durationSeconds, width, height, sourceFps, hasAudio];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static NativeVideoMetadata decode(Object result) {
+    result as List<Object?>;
+    return NativeVideoMetadata(
+      durationSeconds: result[0]! as double,
+      width: result[1]! as int,
+      height: result[2]! as int,
+      sourceFps: result[3]! as double,
+      hasAudio: result[4]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! NativeVideoMetadata || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(durationSeconds, other.durationSeconds) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(sourceFps, other.sourceFps) &&
+        _deepEquals(hasAudio, other.hasAudio);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'NativeVideoMetadata(durationSeconds: $durationSeconds, width: $width, height: $height, sourceFps: $sourceFps, hasAudio: $hasAudio)';
+  }
+}
+
+/// 本地视频区间读取请求（对应 OpenAI Responses `video_read_call`）。
+class NativeVideoReadRequest {
+  NativeVideoReadRequest({
+    required this.path,
+    required this.outputDir,
+    required this.startSeconds,
+    required this.endSeconds,
+    required this.includeFrames,
+    this.fps,
+    this.cropX,
+    this.cropY,
+    this.cropWidth,
+    this.cropHeight,
+    this.targetWidth,
+    this.targetHeight,
+    required this.includeAudio,
+    this.maxFrames = 128,
+  });
+
+  String path;
+
+  String outputDir;
+
+  double startSeconds;
+
+  double endSeconds;
+
+  bool includeFrames;
+
+  double? fps;
+
+  int? cropX;
+
+  int? cropY;
+
+  int? cropWidth;
+
+  int? cropHeight;
+
+  int? targetWidth;
+
+  int? targetHeight;
+
+  bool includeAudio;
+
+  int maxFrames;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      path,
+      outputDir,
+      startSeconds,
+      endSeconds,
+      includeFrames,
+      fps,
+      cropX,
+      cropY,
+      cropWidth,
+      cropHeight,
+      targetWidth,
+      targetHeight,
+      includeAudio,
+      maxFrames,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static NativeVideoReadRequest decode(Object result) {
+    result as List<Object?>;
+    return NativeVideoReadRequest(
+      path: result[0]! as String,
+      outputDir: result[1]! as String,
+      startSeconds: result[2]! as double,
+      endSeconds: result[3]! as double,
+      includeFrames: result[4]! as bool,
+      fps: result[5] as double?,
+      cropX: result[6] as int?,
+      cropY: result[7] as int?,
+      cropWidth: result[8] as int?,
+      cropHeight: result[9] as int?,
+      targetWidth: result[10] as int?,
+      targetHeight: result[11] as int?,
+      includeAudio: result[12]! as bool,
+      maxFrames: result[13]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! NativeVideoReadRequest || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(path, other.path) &&
+        _deepEquals(outputDir, other.outputDir) &&
+        _deepEquals(startSeconds, other.startSeconds) &&
+        _deepEquals(endSeconds, other.endSeconds) &&
+        _deepEquals(includeFrames, other.includeFrames) &&
+        _deepEquals(fps, other.fps) &&
+        _deepEquals(cropX, other.cropX) &&
+        _deepEquals(cropY, other.cropY) &&
+        _deepEquals(cropWidth, other.cropWidth) &&
+        _deepEquals(cropHeight, other.cropHeight) &&
+        _deepEquals(targetWidth, other.targetWidth) &&
+        _deepEquals(targetHeight, other.targetHeight) &&
+        _deepEquals(includeAudio, other.includeAudio) &&
+        _deepEquals(maxFrames, other.maxFrames);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'NativeVideoReadRequest(path: $path, outputDir: $outputDir, startSeconds: $startSeconds, endSeconds: $endSeconds, includeFrames: $includeFrames, fps: $fps, cropX: $cropX, cropY: $cropY, cropWidth: $cropWidth, cropHeight: $cropHeight, targetWidth: $targetWidth, targetHeight: $targetHeight, includeAudio: $includeAudio, maxFrames: $maxFrames)';
+  }
+}
+
+/// 单帧抽帧产物（已落盘为 JPEG 文件）。
+class NativeExtractedFrame {
+  NativeExtractedFrame({
+    required this.timestampSeconds,
+    required this.filePath,
+    required this.byteLength,
+  });
+
+  double timestampSeconds;
+
+  String filePath;
+
+  int byteLength;
+
+  List<Object?> _toList() {
+    return <Object?>[timestampSeconds, filePath, byteLength];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static NativeExtractedFrame decode(Object result) {
+    result as List<Object?>;
+    return NativeExtractedFrame(
+      timestampSeconds: result[0]! as double,
+      filePath: result[1]! as String,
+      byteLength: result[2]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! NativeExtractedFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(timestampSeconds, other.timestampSeconds) &&
+        _deepEquals(filePath, other.filePath) &&
+        _deepEquals(byteLength, other.byteLength);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'NativeExtractedFrame(timestampSeconds: $timestampSeconds, filePath: $filePath, byteLength: $byteLength)';
+  }
+}
+
+/// 本地视频区间提取结果。
+class NativeVideoReadResponse {
+  NativeVideoReadResponse({
+    required this.frames,
+    this.audioPath,
+    this.audioStartSeconds,
+    this.audioByteLength,
+    this.errorMessage,
+  });
+
+  List<NativeExtractedFrame?> frames;
+
+  String? audioPath;
+
+  double? audioStartSeconds;
+
+  int? audioByteLength;
+
+  String? errorMessage;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      frames,
+      audioPath,
+      audioStartSeconds,
+      audioByteLength,
+      errorMessage,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static NativeVideoReadResponse decode(Object result) {
+    result as List<Object?>;
+    return NativeVideoReadResponse(
+      frames: (result[0]! as List<Object?>).cast<NativeExtractedFrame?>(),
+      audioPath: result[1] as String?,
+      audioStartSeconds: result[2] as double?,
+      audioByteLength: result[3] as int?,
+      errorMessage: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! NativeVideoReadResponse || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(frames, other.frames) &&
+        _deepEquals(audioPath, other.audioPath) &&
+        _deepEquals(audioStartSeconds, other.audioStartSeconds) &&
+        _deepEquals(audioByteLength, other.audioByteLength) &&
+        _deepEquals(errorMessage, other.errorMessage);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'NativeVideoReadResponse(frames: $frames, audioPath: $audioPath, audioStartSeconds: $audioStartSeconds, audioByteLength: $audioByteLength, errorMessage: $errorMessage)';
+  }
+}
+
+/// 音频转码输出（24 kHz 单声道 PCM16 WAV）。
+class NativeTranscodedAudio {
+  NativeTranscodedAudio({
+    required this.filePath,
+    required this.byteLength,
+    this.durationSeconds,
+    this.errorMessage,
+  });
+
+  String filePath;
+
+  int byteLength;
+
+  double? durationSeconds;
+
+  String? errorMessage;
+
+  List<Object?> _toList() {
+    return <Object?>[filePath, byteLength, durationSeconds, errorMessage];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static NativeTranscodedAudio decode(Object result) {
+    result as List<Object?>;
+    return NativeTranscodedAudio(
+      filePath: result[0]! as String,
+      byteLength: result[1]! as int,
+      durationSeconds: result[2] as double?,
+      errorMessage: result[3] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! NativeTranscodedAudio || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(filePath, other.filePath) &&
+        _deepEquals(byteLength, other.byteLength) &&
+        _deepEquals(durationSeconds, other.durationSeconds) &&
+        _deepEquals(errorMessage, other.errorMessage);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'NativeTranscodedAudio(filePath: $filePath, byteLength: $byteLength, durationSeconds: $durationSeconds, errorMessage: $errorMessage)';
+  }
+}
+
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -241,6 +617,21 @@ class _PigeonCodec extends StandardMessageCodec {
       writeValue(buffer, value.index);
     } else if (value is VideoPlayerState) {
       buffer.putUint8(130);
+      writeValue(buffer, value.encode());
+    } else if (value is NativeVideoMetadata) {
+      buffer.putUint8(131);
+      writeValue(buffer, value.encode());
+    } else if (value is NativeVideoReadRequest) {
+      buffer.putUint8(132);
+      writeValue(buffer, value.encode());
+    } else if (value is NativeExtractedFrame) {
+      buffer.putUint8(133);
+      writeValue(buffer, value.encode());
+    } else if (value is NativeVideoReadResponse) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.encode());
+    } else if (value is NativeTranscodedAudio) {
+      buffer.putUint8(135);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -255,6 +646,16 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : VideoPlaybackStatus.values[value];
       case 130:
         return VideoPlayerState.decode(readValue(buffer)!);
+      case 131:
+        return NativeVideoMetadata.decode(readValue(buffer)!);
+      case 132:
+        return NativeVideoReadRequest.decode(readValue(buffer)!);
+      case 133:
+        return NativeExtractedFrame.decode(readValue(buffer)!);
+      case 134:
+        return NativeVideoReadResponse.decode(readValue(buffer)!);
+      case 135:
+        return NativeTranscodedAudio.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -481,5 +882,92 @@ abstract class MediaPlayerFlutterApi {
         });
       }
     }
+  }
+}
+
+/// Android 原生媒体解析与抽取桥接（免 PRoot，直接走 MediaMetadataRetriever / MediaExtractor + MediaCodec）。
+class MediaExtractHostApi {
+  /// Constructor for [MediaExtractHostApi]. The [binaryMessenger] named argument is
+  /// available for dependency injection. If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  MediaExtractHostApi({
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  Future<NativeVideoMetadata> probeVideoMetadata(String path) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.MediaExtractHostApi.probeVideoMetadata$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[path],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as NativeVideoMetadata;
+  }
+
+  Future<NativeVideoReadResponse> extractVideoSegment(
+    NativeVideoReadRequest request,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.MediaExtractHostApi.extractVideoSegment$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[request],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as NativeVideoReadResponse;
+  }
+
+  Future<NativeTranscodedAudio> transcodeAudioToWav(
+    String path,
+    String outputPath,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.phase.MediaExtractHostApi.transcodeAudioToWav$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[path, outputPath],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as NativeTranscodedAudio;
   }
 }

@@ -6,6 +6,7 @@ import '../../core/utils/id.dart';
 import '../../data/datasources/local/secure_key_storage.dart';
 import '../../data/datasources/local/settings_storage.dart';
 import '../../data/models/agent_run.dart';
+import '../../data/models/api_protocol.dart';
 import '../../data/models/model_catalog.dart';
 import '../../data/models/model_routing.dart';
 import '../../data/models/model_selection.dart' as model;
@@ -28,6 +29,7 @@ import '../tools/file_tools.dart';
 import '../tools/search_tools.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
+import '../tools/video_read_tools.dart';
 import '../web_search/native_web_search_tools.dart';
 import '../workspace/process_driver.dart';
 import '../workspace/shell_tool.dart';
@@ -355,6 +357,16 @@ class SubAgentRunner {
             (t) => t.name == MoonshotBuiltinWebSearchTool.toolName,
           )) {
         childToolList.add(const MoonshotBuiltinWebSearchTool());
+      }
+      if (childSelection.supportsTools &&
+          childSelection.supportsVideo &&
+          childSelection.profile.protocol == ApiProtocol.openaiResponses) {
+        if (!childToolList.any((t) => t is VideoMetadataTool)) {
+          childToolList.add(const VideoMetadataTool());
+        }
+        if (!childToolList.any((t) => t is VideoReadTool)) {
+          childToolList.add(const VideoReadTool());
+        }
       }
       final hostNativeSearch =
           (childUsesInTurnNativeSearch || childUsesMoonshotSearch)

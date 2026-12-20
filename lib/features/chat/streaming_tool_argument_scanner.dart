@@ -162,6 +162,8 @@ class StreamingToolArgumentScanner {
     final skillTarget = name ?? skillId;
     return switch (toolName) {
       'write_file' || 'edit_file' || 'read_file' || 'list_files' => path,
+      'video_metadata' => '视频信息',
+      'video_read' => '视频片段',
       'grep' || 'find' => pattern,
       'read_memory' || 'search_history' => _safeStreamingQueryTarget(query),
       'http_request' => switch ((method, url)) {

@@ -73,6 +73,8 @@ abstract final class ToolDiscoveryLayers {
     'read_ui_spec',
     'read_skill',
     'read_file',
+    'video_metadata',
+    'video_read',
     'ask_question',
     'tool_search',
     'mcp_search',

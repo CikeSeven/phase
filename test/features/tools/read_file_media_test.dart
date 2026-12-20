@@ -17,6 +17,7 @@ import 'package:phase/features/tools/file_tools.dart';
 import 'package:phase/features/tools/tool.dart';
 import 'package:phase/features/tools/tool_card.dart';
 import 'package:phase/features/tools/tool_output_presentation.dart';
+import 'package:phase/features/tools/video_read_tools.dart';
 
 Uint8List _wavBytes({int durationSeconds = 2}) {
   const sampleRate = 8000;
@@ -160,30 +161,32 @@ void main() {
       expect(out.artifacts, hasLength(1));
     });
 
-    test('按当前协议能力裁剪工具描述并在不支持的协议上零拷贝拒绝音视频读取', () async {
+    test('按当前协议能力裁剪工具描述：OpenAI Responses 支持音频与视频，Anthropic 拒绝音视频读取', () async {
       await File(p.join(workspace.path, 'bgm.wav')).writeAsBytes(_wavBytes());
       await File(p.join(workspace.path, 'demo.mp4')).writeAsBytes(_mp4Bytes());
 
-      // OpenAI Responses 支持音频但不支持原生视频内联。
+      // OpenAI Responses 支持原生音频与客户端 video_read 视频读取（零拷贝登记 videoId）。
       const responsesTool = ReadFileTool(
         supportsAudio: true,
         supportsVideo: true,
         protocol: ApiProtocol.openaiResponses,
       );
       expect(responsesTool.description, contains('音频'));
-      expect(responsesTool.description, isNot(contains('视频')));
+      expect(responsesTool.description, contains('视频'));
       expect(responsesTool.promptGuidelines.single, contains('音频'));
-      expect(responsesTool.promptGuidelines.single, isNot(contains('视频')));
+      expect(responsesTool.promptGuidelines.single, contains('视频'));
 
       final respVideo = await responsesTool.execute(
         {'path': 'demo.mp4'},
         makeContext(),
         cancellation,
       );
-      expect(respVideo.ok, isFalse);
-      expect(respVideo.errorCode, 'videoProtocolNotSupported');
-      expect(respVideo.artifacts, isEmpty);
-      expect(attachments, isEmpty);
+      expect(respVideo.ok, isTrue);
+      expect(respVideo.artifacts, hasLength(1));
+      final respVideoJson =
+          jsonDecode(respVideo.content) as Map<String, dynamic>;
+      expect(respVideoJson['type'], 'video');
+      expect(respVideoJson['videoId'], respVideo.artifacts.single);
 
       final respAudio = await responsesTool.execute(
         {'path': 'bgm.wav'},
@@ -220,6 +223,106 @@ void main() {
       expect(anthVideo.errorCode, 'videoProtocolNotSupported');
       expect(anthVideo.artifacts, isEmpty);
     });
+
+    test(
+      'VideoMetadataTool 与 VideoReadTool 对真实合成 MP4 完成元数据探测、抽帧与抽音闭环',
+      () async {
+        final clipPath = p.join(workspace.path, 'synth.mp4');
+        final gen = await Process.run('ffmpeg', [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=red:s=320x240:d=2:r=10',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:duration=2',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          clipPath,
+        ]);
+        expect(
+          gen.exitCode,
+          0,
+          reason: 'ffmpeg synthetic clip failed: ${gen.stderr}',
+        );
+        final clipFile = File(clipPath);
+        final videoAtt = Attachment(
+          id: 'att-video-synth',
+          kind: AttachmentKind.video,
+          name: 'synth.mp4',
+          mimeType: 'video/mp4',
+          size: await clipFile.length(),
+          localPath: clipPath,
+          createdAt: DateTime(2026),
+        );
+        attachments[videoAtt.id] = videoAtt;
+
+        const metaTool = VideoMetadataTool();
+        final metaOut = await metaTool.execute(
+          {'video_id': 'att-video-synth', 'execution': 'client'},
+          makeContext([videoAtt]),
+          cancellation,
+        );
+        expect(metaOut.ok, isTrue);
+        final metaJson = jsonDecode(metaOut.content) as Map<String, dynamic>;
+        expect(metaJson['type'], 'video_metadata_result');
+        expect(metaJson['width'], 320);
+        expect(metaJson['height'], 240);
+        expect(metaJson['has_audio'], isTrue);
+        expect(
+          (metaJson['duration_seconds'] as num).toDouble(),
+          closeTo(2.0, 0.3),
+        );
+
+        const readTool = VideoReadTool();
+        final readOut = await readTool.execute(
+          {
+            'video_id': 'att-video-synth',
+            'execution': 'client',
+            'start_seconds': 0.0,
+            'end_seconds': 1.5,
+            'modalities': ['frames', 'audio'],
+            'frames': {
+              'fps': 2.0,
+              'crop': {'x': 10, 'y': 10, 'width': 200, 'height': 150},
+              'size': {'width': 160, 'height': 120},
+            },
+          },
+          makeContext([videoAtt]),
+          cancellation,
+        );
+        expect(readOut.ok, isTrue, reason: readOut.content);
+        final readJson = jsonDecode(readOut.content) as Map<String, dynamic>;
+        expect(readJson['type'], 'video_read_result');
+        expect(readJson['frameCount'], greaterThanOrEqualTo(2));
+        expect(readJson['hasAudio'], isTrue);
+        expect(readOut.artifacts.length, greaterThanOrEqualTo(3));
+        expect(attachments[readOut.artifacts.first]!.isImage, isTrue);
+        expect(attachments[readOut.artifacts.last]!.isAudio, isTrue);
+
+        // 异常路径：未知 video_id 绝不打开模型任意路径，返回明确错误。
+        final badId = await readTool.execute(
+          {
+            'video_id': '/etc/passwd',
+            'start_seconds': 0.0,
+            'end_seconds': 1.0,
+            'modalities': ['frames'],
+          },
+          makeContext([videoAtt]),
+          cancellation,
+        );
+        expect(badId.ok, isFalse);
+        expect(badId.errorCode, 'videoNotFound');
+      },
+    );
   });
 
   group('McpTool 音频与视频内容块接入（对齐 Codex）', () {
@@ -415,6 +518,140 @@ void main() {
           await tester.pump();
           expect(opened?.id, 'att-1');
 
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    for (final dark in [false, true]) {
+      testWidgets(
+        'video_metadata 与 video_read 工具卡片在${dark ? '深色' : '浅色'} 320dp 窄屏展示折叠摘要、展开结构化面板、待确认与失败态',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final metaRecord = ToolCallRecord(
+            id: 'tc-vmeta',
+            runId: 'run-1',
+            assistantMessageId: 'msg-1',
+            toolName: 'video_metadata',
+            arguments: const {'video_id': 'att-v1', 'execution': 'client'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: jsonEncode({
+              'type': 'video_metadata_result',
+              'videoId': 'att-v1',
+              'name': 'demo.mp4',
+              'duration_seconds': 12.4,
+              'width': 720,
+              'height': 1280,
+              'source_fps': 30.0,
+              'has_audio': true,
+            }),
+            createdAt: DateTime(2026),
+          );
+          final readRecord = ToolCallRecord(
+            id: 'tc-vread',
+            runId: 'run-1',
+            assistantMessageId: 'msg-1',
+            toolName: 'video_read',
+            arguments: const {
+              'video_id': 'att-v1',
+              'start_seconds': 0.0,
+              'end_seconds': 4.0,
+              'modalities': ['frames', 'audio'],
+              'frames': {'fps': 1.0},
+            },
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.succeeded,
+            result: jsonEncode({
+              'type': 'video_read_result',
+              'videoId': 'att-v1',
+              'name': 'demo.mp4',
+              'start_seconds': 0.0,
+              'end_seconds': 4.0,
+              'frameCount': 4,
+              'hasAudio': true,
+              'frames': const [],
+            }),
+            createdAt: DateTime(2026),
+          );
+          final awaitingRead = ToolCallRecord(
+            id: 'tc-vread-await',
+            runId: 'run-1',
+            assistantMessageId: 'msg-1',
+            toolName: 'video_read',
+            arguments: const {
+              'video_id': 'att-v1',
+              'start_seconds': 4.0,
+              'end_seconds': 8.0,
+              'modalities': ['frames'],
+              'frames': {'fps': 2.0},
+            },
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.ask,
+            status: ToolCallStatus.awaitingConfirmation,
+            createdAt: DateTime(2026),
+          );
+          final failedRead = ToolCallRecord(
+            id: 'tc-vread-fail',
+            runId: 'run-1',
+            assistantMessageId: 'msg-1',
+            toolName: 'video_read',
+            arguments: const {'video_id': 'att-v1'},
+            channel: ExecutionChannel.app,
+            defaultPolicy: ToolPolicy.allow,
+            status: ToolCallStatus.failed,
+            result: 'This video has no audio track.',
+            createdAt: DateTime(2026),
+          );
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: true,
+                  textScaler: const TextScaler.linear(1.5),
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    ToolCard(record: metaRecord),
+                    ToolCard(record: readRecord),
+                    ToolCard(record: awaitingRead),
+                    ToolCard(record: failedRead),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          expect(find.text('00:12 · 720×1280'), findsOneWidget);
+          expect(find.text('4 帧 · 含音频'), findsOneWidget);
+
+          await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-vmeta')));
+          await tester.tap(find.byKey(const ValueKey('tool-toggle-tc-vread')));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const ValueKey('tool-video-read-tc-vmeta')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('tool-video-read-tc-vread')),
+            findsOneWidget,
+          );
+          expect(find.textContaining('duration_seconds'), findsNothing);
+          expect(find.textContaining('video_read_result'), findsNothing);
           expect(tester.takeException(), isNull);
         },
       );

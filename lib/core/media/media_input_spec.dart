@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// 原生音频 / 视频输入的格式校验、MIME 归一化、容器魔数探测与 Token 估算。
@@ -11,6 +13,9 @@ import 'package:path/path.dart' as p;
 
 /// 对齐 Codex `MAX_PROMPT_AUDIO_INPUT_BYTES`（50 MiB）的单段音频输入上限。
 const int maxPromptAudioInputBytes = 50 * 1024 * 1024;
+
+/// OpenAI Responses `input_audio` data URL 字节上限（官方 OpenAPI 规范 50 MiB，含前缀与 base64）。
+const int maxResponsesAudioDataUrlBytes = 50 * 1024 * 1024;
 
 /// 原生内联视频输入上限（20 MiB），兼顾 Gemini 内联负载限制与移动端内存安全；
 /// 超过上限时回退为路径引用，由 Agent 工具按需处理。
@@ -234,6 +239,28 @@ String? openAiChatAudioFormat(String? rawMime) =>
       'audio/aac' => 'aac',
       _ => null,
     };
+
+/// OpenAI Responses `EncodedAudioFormatParam` 原生支持的音频容器 MIME。
+/// 其余容器（如 FLAC、AAC）在发往 Responses 前由本地媒体提取器自动转为 24 kHz 单声道 WAV。
+bool isOpenAiResponsesNativeAudioMime(String? rawMime) =>
+    switch (canonicalAudioMime(rawMime)) {
+      'audio/wav' ||
+      'audio/mpeg' ||
+      'audio/mp4' ||
+      'audio/webm' ||
+      'audio/ogg' => true,
+      _ => false,
+    };
+
+/// 将附件 ID 映射为符合 OpenAI Responses 规范（1..64 UTF-8 字节）的稳定 `video_id`。
+String responsesVideoIdForAttachment(String attachmentId) {
+  final trimmed = attachmentId.trim();
+  if (trimmed.isNotEmpty && utf8.encode(trimmed).length <= 64) {
+    return trimmed;
+  }
+  final digest = sha256.convert(utf8.encode(trimmed)).toString();
+  return 'vid_${digest.substring(0, 32)}';
+}
 
 /// 规范音频 / 视频 MIME 对应的文件扩展名（含前导点）。
 String extensionForMediaMime(String mimeType) => switch (mimeType) {

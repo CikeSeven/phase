@@ -298,6 +298,315 @@ data class VideoPlayerState (
     return "VideoPlayerState(playerId=$playerId, status=$status, textureId=$textureId, width=$width, height=$height, rotationDegrees=$rotationDegrees, durationMs=$durationMs, positionMs=$positionMs, speed=$speed, muted=$muted, errorMessage=$errorMessage)"
   }
 }
+
+/**
+ * 本地视频元数据探测结果（对应 OpenAI Responses `video_metadata_call_output`）。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class NativeVideoMetadata (
+  val durationSeconds: Double,
+  val width: Long,
+  val height: Long,
+  val sourceFps: Double,
+  val hasAudio: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): NativeVideoMetadata {
+      val durationSeconds = pigeonVar_list[0] as Double
+      val width = pigeonVar_list[1] as Long
+      val height = pigeonVar_list[2] as Long
+      val sourceFps = pigeonVar_list[3] as Double
+      val hasAudio = pigeonVar_list[4] as Boolean
+      return NativeVideoMetadata(durationSeconds, width, height, sourceFps, hasAudio)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      durationSeconds,
+      width,
+      height,
+      sourceFps,
+      hasAudio,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as NativeVideoMetadata
+    return MediaPlayerApiPigeonUtils.deepEquals(this.durationSeconds, other.durationSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.width, other.width) && MediaPlayerApiPigeonUtils.deepEquals(this.height, other.height) && MediaPlayerApiPigeonUtils.deepEquals(this.sourceFps, other.sourceFps) && MediaPlayerApiPigeonUtils.deepEquals(this.hasAudio, other.hasAudio)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.durationSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.width)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.height)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.sourceFps)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.hasAudio)
+    return result
+  }
+  override fun toString(): String {
+    return "NativeVideoMetadata(durationSeconds=$durationSeconds, width=$width, height=$height, sourceFps=$sourceFps, hasAudio=$hasAudio)"
+  }
+}
+
+/**
+ * 本地视频区间读取请求（对应 OpenAI Responses `video_read_call`）。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class NativeVideoReadRequest (
+  val path: String,
+  val outputDir: String,
+  val startSeconds: Double,
+  val endSeconds: Double,
+  val includeFrames: Boolean,
+  val fps: Double? = null,
+  val cropX: Long? = null,
+  val cropY: Long? = null,
+  val cropWidth: Long? = null,
+  val cropHeight: Long? = null,
+  val targetWidth: Long? = null,
+  val targetHeight: Long? = null,
+  val includeAudio: Boolean,
+  val maxFrames: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): NativeVideoReadRequest {
+      val path = pigeonVar_list[0] as String
+      val outputDir = pigeonVar_list[1] as String
+      val startSeconds = pigeonVar_list[2] as Double
+      val endSeconds = pigeonVar_list[3] as Double
+      val includeFrames = pigeonVar_list[4] as Boolean
+      val fps = pigeonVar_list[5] as Double?
+      val cropX = pigeonVar_list[6] as Long?
+      val cropY = pigeonVar_list[7] as Long?
+      val cropWidth = pigeonVar_list[8] as Long?
+      val cropHeight = pigeonVar_list[9] as Long?
+      val targetWidth = pigeonVar_list[10] as Long?
+      val targetHeight = pigeonVar_list[11] as Long?
+      val includeAudio = pigeonVar_list[12] as Boolean
+      val maxFrames = pigeonVar_list[13] as Long
+      return NativeVideoReadRequest(path, outputDir, startSeconds, endSeconds, includeFrames, fps, cropX, cropY, cropWidth, cropHeight, targetWidth, targetHeight, includeAudio, maxFrames)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      path,
+      outputDir,
+      startSeconds,
+      endSeconds,
+      includeFrames,
+      fps,
+      cropX,
+      cropY,
+      cropWidth,
+      cropHeight,
+      targetWidth,
+      targetHeight,
+      includeAudio,
+      maxFrames,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as NativeVideoReadRequest
+    return MediaPlayerApiPigeonUtils.deepEquals(this.path, other.path) && MediaPlayerApiPigeonUtils.deepEquals(this.outputDir, other.outputDir) && MediaPlayerApiPigeonUtils.deepEquals(this.startSeconds, other.startSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.endSeconds, other.endSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.includeFrames, other.includeFrames) && MediaPlayerApiPigeonUtils.deepEquals(this.fps, other.fps) && MediaPlayerApiPigeonUtils.deepEquals(this.cropX, other.cropX) && MediaPlayerApiPigeonUtils.deepEquals(this.cropY, other.cropY) && MediaPlayerApiPigeonUtils.deepEquals(this.cropWidth, other.cropWidth) && MediaPlayerApiPigeonUtils.deepEquals(this.cropHeight, other.cropHeight) && MediaPlayerApiPigeonUtils.deepEquals(this.targetWidth, other.targetWidth) && MediaPlayerApiPigeonUtils.deepEquals(this.targetHeight, other.targetHeight) && MediaPlayerApiPigeonUtils.deepEquals(this.includeAudio, other.includeAudio) && MediaPlayerApiPigeonUtils.deepEquals(this.maxFrames, other.maxFrames)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.path)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.outputDir)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.startSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.endSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.includeFrames)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.fps)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.cropX)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.cropY)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.cropWidth)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.cropHeight)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.targetWidth)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.targetHeight)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.includeAudio)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.maxFrames)
+    return result
+  }
+  override fun toString(): String {
+    return "NativeVideoReadRequest(path=$path, outputDir=$outputDir, startSeconds=$startSeconds, endSeconds=$endSeconds, includeFrames=$includeFrames, fps=$fps, cropX=$cropX, cropY=$cropY, cropWidth=$cropWidth, cropHeight=$cropHeight, targetWidth=$targetWidth, targetHeight=$targetHeight, includeAudio=$includeAudio, maxFrames=$maxFrames)"
+  }
+}
+
+/**
+ * 单帧抽帧产物（已落盘为 JPEG 文件）。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class NativeExtractedFrame (
+  val timestampSeconds: Double,
+  val filePath: String,
+  val byteLength: Long
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): NativeExtractedFrame {
+      val timestampSeconds = pigeonVar_list[0] as Double
+      val filePath = pigeonVar_list[1] as String
+      val byteLength = pigeonVar_list[2] as Long
+      return NativeExtractedFrame(timestampSeconds, filePath, byteLength)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      timestampSeconds,
+      filePath,
+      byteLength,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as NativeExtractedFrame
+    return MediaPlayerApiPigeonUtils.deepEquals(this.timestampSeconds, other.timestampSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.filePath, other.filePath) && MediaPlayerApiPigeonUtils.deepEquals(this.byteLength, other.byteLength)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.timestampSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.filePath)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.byteLength)
+    return result
+  }
+  override fun toString(): String {
+    return "NativeExtractedFrame(timestampSeconds=$timestampSeconds, filePath=$filePath, byteLength=$byteLength)"
+  }
+}
+
+/**
+ * 本地视频区间提取结果。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class NativeVideoReadResponse (
+  val frames: List<NativeExtractedFrame?>,
+  val audioPath: String? = null,
+  val audioStartSeconds: Double? = null,
+  val audioByteLength: Long? = null,
+  val errorMessage: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): NativeVideoReadResponse {
+      val frames = pigeonVar_list[0] as List<NativeExtractedFrame?>
+      val audioPath = pigeonVar_list[1] as String?
+      val audioStartSeconds = pigeonVar_list[2] as Double?
+      val audioByteLength = pigeonVar_list[3] as Long?
+      val errorMessage = pigeonVar_list[4] as String?
+      return NativeVideoReadResponse(frames, audioPath, audioStartSeconds, audioByteLength, errorMessage)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      frames,
+      audioPath,
+      audioStartSeconds,
+      audioByteLength,
+      errorMessage,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as NativeVideoReadResponse
+    return MediaPlayerApiPigeonUtils.deepEquals(this.frames, other.frames) && MediaPlayerApiPigeonUtils.deepEquals(this.audioPath, other.audioPath) && MediaPlayerApiPigeonUtils.deepEquals(this.audioStartSeconds, other.audioStartSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.audioByteLength, other.audioByteLength) && MediaPlayerApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.frames)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.audioPath)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.audioStartSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.audioByteLength)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.errorMessage)
+    return result
+  }
+  override fun toString(): String {
+    return "NativeVideoReadResponse(frames=$frames, audioPath=$audioPath, audioStartSeconds=$audioStartSeconds, audioByteLength=$audioByteLength, errorMessage=$errorMessage)"
+  }
+}
+
+/**
+ * 音频转码输出（24 kHz 单声道 PCM16 WAV）。
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class NativeTranscodedAudio (
+  val filePath: String,
+  val byteLength: Long,
+  val durationSeconds: Double? = null,
+  val errorMessage: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): NativeTranscodedAudio {
+      val filePath = pigeonVar_list[0] as String
+      val byteLength = pigeonVar_list[1] as Long
+      val durationSeconds = pigeonVar_list[2] as Double?
+      val errorMessage = pigeonVar_list[3] as String?
+      return NativeTranscodedAudio(filePath, byteLength, durationSeconds, errorMessage)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      filePath,
+      byteLength,
+      durationSeconds,
+      errorMessage,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as NativeTranscodedAudio
+    return MediaPlayerApiPigeonUtils.deepEquals(this.filePath, other.filePath) && MediaPlayerApiPigeonUtils.deepEquals(this.byteLength, other.byteLength) && MediaPlayerApiPigeonUtils.deepEquals(this.durationSeconds, other.durationSeconds) && MediaPlayerApiPigeonUtils.deepEquals(this.errorMessage, other.errorMessage)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.filePath)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.byteLength)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.durationSeconds)
+    result = 31 * result + MediaPlayerApiPigeonUtils.deepHash(this.errorMessage)
+    return result
+  }
+  override fun toString(): String {
+    return "NativeTranscodedAudio(filePath=$filePath, byteLength=$byteLength, durationSeconds=$durationSeconds, errorMessage=$errorMessage)"
+  }
+}
 private open class MediaPlayerApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -311,6 +620,31 @@ private open class MediaPlayerApiPigeonCodec : StandardMessageCodec() {
           VideoPlayerState.fromList(it)
         }
       }
+      131.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          NativeVideoMetadata.fromList(it)
+        }
+      }
+      132.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          NativeVideoReadRequest.fromList(it)
+        }
+      }
+      133.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          NativeExtractedFrame.fromList(it)
+        }
+      }
+      134.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          NativeVideoReadResponse.fromList(it)
+        }
+      }
+      135.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          NativeTranscodedAudio.fromList(it)
+        }
+      }
       else -> super.readValueOfType(type, buffer)
     }
   }
@@ -322,6 +656,26 @@ private open class MediaPlayerApiPigeonCodec : StandardMessageCodec() {
       }
       is VideoPlayerState -> {
         stream.write(130)
+        writeValue(stream, value.toList())
+      }
+      is NativeVideoMetadata -> {
+        stream.write(131)
+        writeValue(stream, value.toList())
+      }
+      is NativeVideoReadRequest -> {
+        stream.write(132)
+        writeValue(stream, value.toList())
+      }
+      is NativeExtractedFrame -> {
+        stream.write(133)
+        writeValue(stream, value.toList())
+      }
+      is NativeVideoReadResponse -> {
+        stream.write(134)
+        writeValue(stream, value.toList())
+      }
+      is NativeTranscodedAudio -> {
+        stream.write(135)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -526,6 +880,86 @@ class MediaPlayerFlutterApi(private val binaryMessenger: BinaryMessenger, privat
           }
         } else {
           continuation.resumeWithException(MediaPlayerApiPigeonUtils.createConnectionError(channelName))
+        }
+      }
+    }
+  }
+}
+/**
+ * Android 原生媒体解析与抽取桥接（免 PRoot，直接走 MediaMetadataRetriever / MediaExtractor + MediaCodec）。
+ *
+ * Generated interface from Pigeon that represents a handler of messages from Flutter.
+ */
+interface MediaExtractHostApi {
+  suspend fun probeVideoMetadata(path: String): NativeVideoMetadata
+  suspend fun extractVideoSegment(request: NativeVideoReadRequest): NativeVideoReadResponse
+  suspend fun transcodeAudioToWav(path: String, outputPath: String): NativeTranscodedAudio
+
+  companion object {
+    /** The codec used by MediaExtractHostApi. */
+    val codec: MessageCodec<Any?> by lazy {
+      MediaPlayerApiPigeonCodec()
+    }
+    /** Sets up an instance of `MediaExtractHostApi` to handle messages through the `binaryMessenger`. */
+    @JvmOverloads
+    fun setUp(binaryMessenger: BinaryMessenger, api: MediaExtractHostApi?, messageChannelSuffix: String = "") {
+      val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.MediaExtractHostApi.probeVideoMetadata$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.probeVideoMetadata(pathArg))
+              } catch (exception: Throwable) {
+                MediaPlayerApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.MediaExtractHostApi.extractVideoSegment$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val requestArg = args[0] as NativeVideoReadRequest
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.extractVideoSegment(requestArg))
+              } catch (exception: Throwable) {
+                MediaPlayerApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.phase.MediaExtractHostApi.transcodeAudioToWav$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val pathArg = args[0] as String
+            val outputPathArg = args[1] as String
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.transcodeAudioToWav(pathArg, outputPathArg))
+              } catch (exception: Throwable) {
+                MediaPlayerApiPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
         }
       }
     }

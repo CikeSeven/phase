@@ -485,6 +485,9 @@ class _ToolCardState extends State<ToolCard>
           if (readFileMediaRightSummary(record) case final String summary) {
             return summary;
           }
+          if (videoNativeToolRightSummary(record) case final String summary) {
+            return summary;
+          }
         }
         if (record.finishedAt case final end?) {
           final start = record.startedAt ?? record.createdAt;
@@ -1087,6 +1090,18 @@ class _ToolCardState extends State<ToolCard>
     }
 
     // 3. 文件读写与编辑（read_file / write_file / edit_file）
+    if (record.toolName == 'video_metadata' ||
+        record.toolName == 'video_read') {
+      return wrapWithExtras(
+        ToolVideoReadPanel(
+          record: record,
+          artifacts: [for (final e in artifacts) e.artifact],
+          onOpenArtifact: widget.onOpenArtifact,
+        ),
+        extraArtifacts: const [],
+      );
+    }
+
     if (record.toolName == 'read_file' ||
         record.toolName == 'write_file' ||
         record.toolName == 'edit_file') {

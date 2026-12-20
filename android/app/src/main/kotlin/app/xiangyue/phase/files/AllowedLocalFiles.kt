@@ -110,7 +110,8 @@ object AllowedLocalFiles {
                 "wav" -> return "audio/wav"
                 "m4a" -> return "audio/mp4"
                 "flac" -> return "audio/flac"
-                "ogg" -> return "audio/ogg"
+                "ogg", "opus" -> return "audio/ogg"
+                "aac" -> return "audio/aac"
                 "md", "markdown" -> return "text/markdown"
                 "json" -> return "application/json"
             }

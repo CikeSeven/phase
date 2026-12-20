@@ -40,21 +40,28 @@ Future<Map<String, dynamic>> buildResponsesPayload(
     if (request.systemPrompt.isNotEmpty)
       {'role': 'developer', 'content': request.systemPrompt},
   ];
+  final replayState = ResponsesReplayState();
   for (final message in request.messages) {
-    input.addAll(await responsesItems(message, attachments));
+    input.addAll(
+      await responsesItems(message, attachments, state: replayState),
+    );
   }
 
   final tools = <Map<String, dynamic>>[
     for (final tool in request.tools)
-      {
-        'type': 'function',
-        'name': tool.name,
-        'description': tool.description,
-        'parameters': tool.inputSchema,
-        // 保留工具声明的可选字段，避免 Responses 自动严格化后要求
-        // tap 等动作填满仅属于 swipe/long_press 的参数。
-        'strict': false,
-      },
+      if (tool.name != responsesVideoMetadataToolName &&
+          tool.name != responsesVideoReadToolName)
+        {
+          'type': 'function',
+          'name': tool.name,
+          'description': tool.description,
+          'parameters': tool.inputSchema,
+          // 保留工具声明的可选字段，避免 Responses 自动严格化后要求
+          // tap 等动作填满仅属于 swipe/long_press 的参数。
+          'strict': false,
+        },
+    if (supportsVideo && replayState.hasVideoReference)
+      const {'type': 'video_read', 'execution': 'client'},
     ..._responsesNativeSearchTools(request.nativeSearch),
   ];
 
@@ -494,6 +501,9 @@ class _ResponsesStreamDecoder {
       _readParts(item, value['content'], _ResponseChannel.content);
     } else if (value['type'] == 'function_call') {
       _readToolCall(item, value, snapshot: true);
+    } else if (value['type'] == 'video_metadata_call' ||
+        value['type'] == 'video_read_call') {
+      _readNativeVideoCall(item, value);
     } else if (value['type'] == 'web_search_call') {
       _readWebSearchCall(item, value, defaultStatus: 'completed');
     }
@@ -643,6 +653,53 @@ class _ResponsesStreamDecoder {
       );
     }
     if (snapshot) tool.complete = true;
+  }
+
+  /// 解析 OpenAI Responses 原生客户端视频调用（`video_metadata_call` / `video_read_call`）。
+  ///
+  /// 仅在 `output_item.done` / `response.completed` 完整快照落地，保证参数与原样回放 item 完整。
+  void _readNativeVideoCall(_ResponseItem item, Map<String, dynamic> value) {
+    final type = value['type'] as String;
+    final isMeta = type == 'video_metadata_call';
+    final rawCallId = value['call_id'];
+    final rawId = value['id'];
+    final callId = rawCallId is String && rawCallId.isNotEmpty
+        ? rawCallId
+        : (rawId is String && rawId.isNotEmpty ? rawId : null);
+    final toolName = isMeta
+        ? responsesVideoMetadataToolName
+        : responsesVideoReadToolName;
+    if (callId != null) item.toolCall.callId = callId;
+    item.toolCall.name = toolName;
+
+    final replayItem = Map<String, dynamic>.from(value);
+    replayItem['execution'] = replayItem['execution'] ?? 'client';
+    if (!isMeta) {
+      replayItem['status'] = 'completed';
+    }
+    final args = <String, dynamic>{
+      if (value['video_id'] is String) 'video_id': value['video_id'],
+      if (value['file_id'] is String) 'file_id': value['file_id'],
+      'execution': replayItem['execution'],
+      if (!isMeta) ...{
+        if (value['start_seconds'] is num)
+          'start_seconds': value['start_seconds'],
+        if (value['end_seconds'] is num) 'end_seconds': value['end_seconds'],
+        if (value['modalities'] is List) 'modalities': value['modalities'],
+        if (value['frames'] is Map) 'frames': value['frames'],
+        if (value['compression'] is num) 'compression': value['compression'],
+      },
+    };
+    final encodedArgs = jsonEncode(args);
+    final fragment = _argumentsSuffix(item.toolCall, encodedArgs, true);
+    _parts.toolCall(
+      item,
+      callId: callId,
+      toolName: toolName,
+      argumentsFragment: fragment,
+      providerData: {'item': replayItem},
+    );
+    item.toolCall.complete = true;
   }
 
   void _readToolArguments(

@@ -29,6 +29,7 @@ import 'http_tool.dart';
 import 'search_tools.dart';
 import 'tool.dart';
 import 'tool_search_tool.dart';
+import 'video_read_tools.dart';
 
 /// 目录和运行快照的默认值；调用参数、显式规则和撤权仍在派发时判定。
 ToolPolicy policyForMode(PermissionMode mode, Tool tool) => switch (mode) {
@@ -77,6 +78,8 @@ ToolPermissionRequest permissionRequestFor(
       : tool.name;
   final effect = switch (tool) {
     ReadFileTool() ||
+    VideoMetadataTool() ||
+    VideoReadTool() ||
     ListFilesTool() ||
     WorkspaceSearchTool() ||
     ReadSkillTool() => ToolEffect.fileRead,
