@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
 
 import '../core/error/failure.dart';
 import '../core/utils/logger.dart';
@@ -58,15 +61,21 @@ Future<RoutedRequest> routePromptCache(
   final prefix = route == PromptCacheRouting.opencodeSessionHeader
       ? 'ses_'
       : 'pc_';
-  final String key;
+  String key;
   try {
     key = await (cacheKey ?? PromptCacheKey.shared).derive(
       input,
       prefix: prefix,
     );
   } on StorageFailure {
-    AppLogger.warning('安全存储不可用，已略过本次提示缓存路由');
-    return original;
+    if (route == PromptCacheRouting.opencodeSessionHeader) {
+      // OpenCode Go 强依赖 x-opencode-session 头，安全存储不可用时降级为进程内随机 HMAC 密钥。
+      AppLogger.warning('安全存储不可用，OpenCode 会话路由已降级为进程内临时密钥');
+      key = _deriveEphemeralOpenCodeSession(input);
+    } else {
+      AppLogger.warning('安全存储不可用，已略过本次提示缓存路由');
+      return original;
+    }
   }
   if (route == PromptCacheRouting.opencodeSessionHeader) {
     return (payload: payload, headers: {...headers, 'x-opencode-session': key});
@@ -75,6 +84,17 @@ Future<RoutedRequest> routePromptCache(
     return (payload: payload, headers: {...headers, 'x-session-id': key});
   }
   return (payload: {...payload, 'prompt_cache_key': key}, headers: headers);
+}
+
+Hmac? _ephemeralOpenCodeHmac;
+
+String _deriveEphemeralOpenCodeSession(String input) {
+  final mac = _ephemeralOpenCodeHmac ??= Hmac(
+    sha256,
+    List.generate(32, (_) => Random.secure().nextInt(256)),
+  );
+  final digest = mac.convert(utf8.encode(input)).toString();
+  return 'ses_${digest.substring(0, 48)}';
 }
 
 const _sessionHeaders = {

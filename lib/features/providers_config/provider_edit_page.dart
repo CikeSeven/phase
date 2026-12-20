@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/error/provider_error.dart';
 import '../../../core/theme/app_control_style.dart';
 import '../../../core/theme/qiaoyue_colors.dart';
 import '../../../core/utils/id.dart';
@@ -643,6 +644,8 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       _testedModelCount = null;
       _testError = null;
     });
+    String? activeApiKey;
+    List<String> redactionSecrets = const [];
     try {
       final credentials = await _gatewayDraft.buildTestCredentials(
         profile: profile,
@@ -653,6 +656,8 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
         loadRepository: () =>
             ref.read(providerProfileRepositoryProvider.future),
       );
+      activeApiKey = credentials.apiKey;
+      redactionSecrets = credentials.redactionSecrets;
       if (!mounted || requestId != _testRequestId) return;
       final provider = buildAiProviderWithCredentials(
         ref.read(aiProviderFactoryProvider),
@@ -695,7 +700,14 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       if (!mounted || requestId != _testRequestId) return;
       setState(() {
         _testing = false;
-        _testError = error is Failure ? error.userMessage : '连接失败，检查基础地址与凭证。';
+        _testError = switch (error) {
+          ProviderError() => error.displayMessage(
+            apiKey: activeApiKey ?? _apiKeyController.text.trim(),
+            extraSecrets: redactionSecrets,
+          ),
+          Failure() => error.userMessage,
+          _ => '连接失败，检查基础地址与凭证。',
+        };
       });
     }
   }

@@ -464,6 +464,48 @@ void main() {
       // 其他运行时上下文仍保持 system 角色。
       expect(messages[completionIndex + 1]['role'], 'system');
     });
+
+    test(
+      'OpenAiCompat.sniff 严格按主机名匹配且 OpenCode off 下发 reasoning_effort: none',
+      () async {
+        final openCode = OpenAiCompat.sniff(
+          'https://opencode.ai/inference/go/openai/v1',
+        );
+        expect(openCode.supportsReasoningEffortNone, isTrue);
+        expect(
+          OpenAiCompat.sniff(
+            'https://opencode.ai.example/inference/go/openai/v1',
+          ).supportsReasoningEffortNone,
+          isFalse,
+        );
+
+        final offPayload = await buildCompletionsPayload(
+          const ChatRequest(
+            modelId: 'deepseek-v4.1-flash',
+            messages: [
+              ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('你好')]),
+            ],
+            reasoningEffort: ReasoningEffort.off,
+          ),
+          compat: openCode,
+          supportsReasoning: true,
+        );
+        expect(offPayload['reasoning_effort'], 'none');
+
+        final genericOff = await buildCompletionsPayload(
+          const ChatRequest(
+            modelId: 'gpt-5',
+            messages: [
+              ResolvedMessage(role: ChatRole.user, parts: [ResolvedText('你好')]),
+            ],
+            reasoningEffort: ReasoningEffort.off,
+          ),
+          compat: const OpenAiCompat(),
+          supportsReasoning: true,
+        );
+        expect(genericOff.containsKey('reasoning_effort'), isFalse);
+      },
+    );
   });
 }
 

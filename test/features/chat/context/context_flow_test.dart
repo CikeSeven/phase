@@ -19,14 +19,14 @@ Future<ToolLoopHarness> longConversation() async {
   final h = await ToolLoopHarness.create(
     registry: ToolRegistry([]),
     models: const [
-      // 默认 Agent 模式下内置对话规范、常驻生成式 UI 基础规范、工作区运行态与记忆工具 Schema 装配后，
-      // 35000 窗口保证第 2 轮低于 0.8 触发线、第 3 轮落在触发线与预算上限之间且首轮完整纳入摘要。
-      ProfileModel(id: 'model-a', contextWindow: 35000, maxOutputTokens: 1000),
+      // 按校准后的真实 Token 估算，14200 窗口保证第 2 轮低于 0.8 触发线、
+      // 第 3 轮落在触发线与预算上限之间且首轮完整纳入摘要。
+      ProfileModel(id: 'model-a', contextWindow: 14200, maxOutputTokens: 1000),
     ],
   );
   h.provider.turns.addAll([
-    textTurn('old ' * 2500),
-    textTurn('recent ' * 1000),
+    textTurn('old ' * 4300),
+    textTurn('recent ' * 2000),
   ]);
   await h.controller().send('约束：不要付费或重复外部动作');
   await h.controller().send('继续保留此要求');

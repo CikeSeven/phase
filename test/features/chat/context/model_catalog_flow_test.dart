@@ -222,8 +222,8 @@ void main() {
     expect(requests.single.contextSnapshot['windowSource'], 'catalog');
   });
 
-  test('目录输出占满窗口时明确失败，不发请求或偷偷缩小预留；手填输出可修正', () async {
-    const noBudget = ModelCatalog(
+  test('目录输出占满窗口时安全回退默认预留；用户手填占满窗口仍明确失败且可修正', () async {
+    const sharedWindowCatalog = ModelCatalog(
       providers: {
         'openai': {
           'model-a': ModelCatalogEntry(
@@ -236,13 +236,41 @@ void main() {
     final h = await ToolLoopHarness.create(
       registry: ToolRegistry([]),
       presetId: 'openai',
-      catalog: noBudget,
+      catalog: sharedWindowCatalog,
     );
+    // 1. models.dev 中 output == context 表示共享总窗口：回退本地默认预留 4096，不阻塞首轮且不注入 max_tokens。
+    h.provider.turns.add(textTurn('共享窗口正常完成'));
     await h.controller().send('任务');
-    expect(h.provider.requests, isEmpty);
+    expect((await h.latestRun()).status, RunStatus.completed);
+    expect(h.provider.requests, hasLength(1));
+    expect(h.provider.requests.single.maxOutputTokens, isNull);
+    final firstRecords = await (await h.container.read(
+      modelRequestRepositoryProvider.future,
+    )).list(h.conversationId()!);
+    expect(
+      firstRecords.single.contextSnapshot['outputReserveTokens'],
+      ModelCatalog.localDefaultOutputReserve,
+    );
+
+    // 2. 用户显式填写占满窗口的输出上限时仍明确失败，不偷偷缩小用户设置。
+    await (await h.container.read(providerProfileRepositoryProvider.future))
+        .saveProfile(
+          h.profile.copyWith(
+            models: const [
+              ProfileModel(
+                id: 'model-a',
+                contextWindow: 24000,
+                maxOutputTokens: 24000,
+              ),
+            ],
+          ),
+        );
+    await h.controller().send('手填占满窗口');
+    expect(h.provider.requests, hasLength(1));
     expect((await h.latestRun()).finishReason, RunFinishReason.contextLimit);
     expect((await h.branch()).last.text, contains('窗口 24000，输出预留 24000'));
 
+    // 3. 修正手填输出上限后立即恢复。
     await (await h.container.read(providerProfileRepositoryProvider.future))
         .saveProfile(
           h.profile.copyWith(
@@ -253,6 +281,6 @@ void main() {
     await h.controller().send('重试');
     expect((await h.latestRun()).status, RunStatus.completed);
     expect((await h.latestRun()).configuration.catalogMaxOutputTokens, isNull);
-    expect(h.provider.requests.single.maxOutputTokens, 1000);
+    expect(h.provider.requests.last.maxOutputTokens, 1000);
   });
 }

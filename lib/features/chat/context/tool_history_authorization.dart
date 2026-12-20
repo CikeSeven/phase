@@ -235,7 +235,14 @@ Future<String?> _revokedReadHistoryNotice({
         return null;
       }
 
-      if (inner != null && inner['type'] == 'generated_ui') {
+      // `read_history` 按 blockId 回读本会话内的生成界面块或文案块时，sourceId 不在 toolCalls/messages 表，
+      // 且分页切片会导致 content 非完整 JSON（inner == null）；直接校验本会话消息块归属后放行。
+      if (await _conversationOwnsContentBlock(db, conversationId, sourceId)) {
+        return null;
+      }
+      if (inner != null &&
+          (inner['type'] == 'generated_ui' ||
+              inner['type'] == 'writing_block')) {
         return null;
       }
       if (inner == null) {
@@ -245,7 +252,9 @@ Future<String?> _revokedReadHistoryNotice({
   }
 
   if (inner != null) {
-    if (inner['type'] == 'generated_ui') return null;
+    if (inner['type'] == 'generated_ui' || inner['type'] == 'writing_block') {
+      return null;
+    }
     if (inner['tool'] is String) {
       final innerTool = inner['tool'] as String;
       if (requiresToolHistoryAuthorization(innerTool)) {
@@ -507,6 +516,26 @@ bool _scopeAndOwnerAllowed(
         ownerId == projectId,
   _ => false,
 };
+
+Future<bool> _conversationOwnsContentBlock(
+  AppDatabase db,
+  String conversationId,
+  String blockId,
+) async {
+  final rows = await (db.select(
+    db.messages,
+  )..where((t) => t.conversationId.equals(conversationId))).get();
+  for (final row in rows) {
+    final msg = messageFromRow(row);
+    for (final part in msg.parts) {
+      if ((part is GeneratedUiPart && part.blockId == blockId) ||
+          (part is WritingBlockPart && part.blockId == blockId)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 Map<String, dynamic>? _tryDecodeJsonMap(String raw) {
   try {

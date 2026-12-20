@@ -115,6 +115,7 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
     request.reasoningEffort,
     compat.thinkingFormat,
     supported: supportsReasoning,
+    supportsNone: compat.supportsReasoningEffortNone,
   );
   return mergeExtraBody(payload, request.extraBody);
 }
@@ -351,14 +352,18 @@ void _applyReasoningEffort(
   ReasoningEffort effort,
   ThinkingFormat format, {
   required bool supported,
+  bool supportsNone = false,
 }) {
   // 模型未声明支持推理：不下发任何推理字段。
   if (!supported) return;
   switch (format) {
     case ThinkingFormat.openai:
-      // openai 格式没有通用的「关闭」取值（部分端点拒绝 none），off 不下发。
+      // 仅对明确支持显式关闭的网关（如 OpenCode）在 off 时下发 none，避免默认推理模型耗尽短输出预算；
+      // 其他 OpenAI 兼容端点保持 off 不下发。
       if (effort != ReasoningEffort.off) {
         payload['reasoning_effort'] = effort.name;
+      } else if (supportsNone) {
+        payload['reasoning_effort'] = 'none';
       }
     case ThinkingFormat.openrouter:
       payload['reasoning'] = {
@@ -411,6 +416,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
   final Dio? _injectedDio;
   Dio? _fallbackDio;
   bool _streamIncludeUsageRejected = false;
+  bool _reasoningNoneRejected = false;
 
   bool get _useRustDirect => _injectedDio == null && PhaseCore.isInitialized;
 
@@ -452,12 +458,18 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
     void start() async {
       try {
-        final effectiveCompat = _streamIncludeUsageRejected
+        final effectiveCompat =
+            (_streamIncludeUsageRejected || _reasoningNoneRejected)
             ? OpenAiCompat(
                 maxTokensField: _compat.maxTokensField,
                 supportsDeveloperRole: _compat.supportsDeveloperRole,
                 thinkingFormat: _compat.thinkingFormat,
-                supportsStreamIncludeUsage: false,
+                supportsStreamIncludeUsage: _streamIncludeUsageRejected
+                    ? false
+                    : _compat.supportsStreamIncludeUsage,
+                supportsReasoningEffortNone: _reasoningNoneRejected
+                    ? false
+                    : _compat.supportsReasoningEffortNone,
               )
             : _compat;
         final basePayload =
@@ -474,12 +486,19 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
               ),
             );
         if (cancelled) return;
-        final payload =
-            _streamIncludeUsageRejected &&
-                request.preparedPayload != null &&
-                basePayload.containsKey('stream_options')
-            ? (Map<String, dynamic>.of(basePayload)..remove('stream_options'))
-            : basePayload;
+        var payload = basePayload;
+        if (request.preparedPayload != null) {
+          final stripStreamOptions =
+              _streamIncludeUsageRejected &&
+              payload.containsKey('stream_options');
+          final stripReasoningNone =
+              _reasoningNoneRejected && payload['reasoning_effort'] == 'none';
+          if (stripStreamOptions || stripReasoningNone) {
+            payload = Map<String, dynamic>.of(payload);
+            if (stripStreamOptions) payload.remove('stream_options');
+            if (stripReasoningNone) payload.remove('reasoning_effort');
+          }
+        }
         final uri = resolveEndpoint(_profile.baseUrl, 'chat/completions');
         final routed = await routePromptCache(
           _profile,
@@ -493,6 +512,10 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
             !_streamIncludeUsageRejected &&
             routed.payload.containsKey('stream_options') &&
             request.extraBody?.containsKey('stream_options') != true;
+        final canFallbackReasoningNone =
+            !_reasoningNoneRejected &&
+            routed.payload['reasoning_effort'] == 'none' &&
+            request.extraBody?.containsKey('reasoning_effort') != true;
 
         Stream<ChatChunk> openStream(
           Map<String, dynamic> body,
@@ -534,34 +557,59 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
         void listenAttempt(
           Map<String, dynamic> body,
           Map<String, String> headers, {
-          required bool allowFallback,
+          required bool allowStreamOptionsFallback,
+          required bool allowReasoningNoneFallback,
         }) {
           if (cancelled) return;
           var emittedNonError = false;
           var retrying = false;
 
-          void triggerFallback() {
-            if (retrying || cancelled) return;
-            retrying = true;
-            _streamIncludeUsageRejected = true;
-            final oldSub = activeSub;
-            activeSub = null;
-            if (oldSub != null) unawaited(oldSub.cancel());
-            final retryPayload = Map<String, dynamic>.of(body)
-              ..remove('stream_options');
-            listenAttempt(retryPayload, headers, allowFallback: false);
+          bool tryCompatFallback(ProviderError err) {
+            if (retrying || cancelled || emittedNonError) return false;
+            if (err.category != ProviderErrorCategory.invalidRequest) {
+              return false;
+            }
+            if (allowStreamOptionsFallback &&
+                _looksLikeStreamOptionsRejection(err.message)) {
+              retrying = true;
+              _streamIncludeUsageRejected = true;
+              final oldSub = activeSub;
+              activeSub = null;
+              if (oldSub != null) unawaited(oldSub.cancel());
+              final retryPayload = Map<String, dynamic>.of(body)
+                ..remove('stream_options');
+              listenAttempt(
+                retryPayload,
+                headers,
+                allowStreamOptionsFallback: false,
+                allowReasoningNoneFallback: allowReasoningNoneFallback,
+              );
+              return true;
+            }
+            if (allowReasoningNoneFallback &&
+                _looksLikeReasoningNoneRejection(err.message)) {
+              retrying = true;
+              _reasoningNoneRejected = true;
+              final oldSub = activeSub;
+              activeSub = null;
+              if (oldSub != null) unawaited(oldSub.cancel());
+              final retryPayload = Map<String, dynamic>.of(body)
+                ..remove('reasoning_effort');
+              listenAttempt(
+                retryPayload,
+                headers,
+                allowStreamOptionsFallback: allowStreamOptionsFallback,
+                allowReasoningNoneFallback: false,
+              );
+              return true;
+            }
+            return false;
           }
 
           activeSub = openStream(body, headers).listen(
             (chunk) {
               if (cancelled || retrying) return;
-              if (chunk is ResponseError &&
-                  allowFallback &&
-                  !emittedNonError &&
-                  chunk.error.category ==
-                      ProviderErrorCategory.invalidRequest &&
-                  _looksLikeStreamOptionsRejection(chunk.error.message)) {
-                triggerFallback();
+              if (chunk is ResponseError && tryCompatFallback(chunk.error)) {
                 return;
               }
               if (chunk is! ResponseError) emittedNonError = true;
@@ -569,12 +617,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
             },
             onError: (Object error, StackTrace stackTrace) {
               if (cancelled || retrying) return;
-              if (error is ProviderError &&
-                  allowFallback &&
-                  !emittedNonError &&
-                  error.category == ProviderErrorCategory.invalidRequest &&
-                  _looksLikeStreamOptionsRejection(error.message)) {
-                triggerFallback();
+              if (error is ProviderError && tryCompatFallback(error)) {
                 return;
               }
               if (!controller.isClosed) {
@@ -593,7 +636,8 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
         listenAttempt(
           routed.payload,
           routed.headers,
-          allowFallback: canFallbackStreamOptions,
+          allowStreamOptionsFallback: canFallbackStreamOptions,
+          allowReasoningNoneFallback: canFallbackReasoningNone,
         );
       } catch (error, stackTrace) {
         if (!cancelled && !controller.isClosed) {
@@ -605,6 +649,12 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
     controller
       ..onListen = start
+      ..onPause = () {
+        activeSub?.pause();
+      }
+      ..onResume = () {
+        activeSub?.resume();
+      }
       ..onCancel = () async {
         cancelled = true;
         final sub = activeSub;
@@ -618,11 +668,13 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
 
   static bool _looksLikeStreamOptionsRejection(String message) {
     final lower = message.toLowerCase();
-    return lower.contains('stream_options') ||
-        lower.contains('include_usage') ||
-        lower.contains('unknown parameter') ||
-        lower.contains('unrecognized request argument') ||
-        lower.contains('extra_forbidden');
+    return lower.contains('stream_options') || lower.contains('include_usage');
+  }
+
+  static bool _looksLikeReasoningNoneRejection(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('reasoning_effort') ||
+        (lower.contains('reasoning') && lower.contains('none'));
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/core/error/provider_error.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/openai_compat.dart';
@@ -126,5 +127,27 @@ void main() {
     final saved = (await tester.runAsync(harness.repository.listProfiles))!
         .single;
     expect(saved.models.single.id, 'manual');
+  });
+
+  testWidgets('测试连接遇到 ProviderError 时展示真实诊断并脱敏密钥', (tester) async {
+    await harness.seed(
+      tester,
+      apiKey: 'sk-secret-key-9999',
+      models: const [ProfileModel(id: 'manual')],
+    );
+    harness.provider.listModelsHandler = () async {
+      throw const ProviderError(
+        ProviderErrorCategory.invalidRequest,
+        'HTTP 404 Not Found (sk-secret-key-9999)',
+      );
+    };
+    await harness.pump(tester);
+    await tapProviderControl(tester, keyed('provider-p1'));
+    await tapProviderControl(tester, keyed('test-provider'));
+    final errorFinder = find.textContaining('HTTP 404 Not Found');
+    expect(errorFinder, findsOneWidget);
+    final errorText = tester.widget<Text>(errorFinder).data ?? '';
+    expect(errorText, isNot(contains('sk-secret-key-9999')));
+    expect(find.text('连接失败，检查基础地址与凭证。'), findsNothing);
   });
 }

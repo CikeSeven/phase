@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/providers/dio_failure_mapper.dart';
@@ -499,6 +501,32 @@ void main() {
         ).category,
         ProviderErrorCategory.invalidRequest,
       );
+    });
+
+    test('Dart/Rust：finish_reason=length 标记 truncated，同帧 reasoning 与 reasoning_details 并存不丢明细', () async {
+      final raw = utf8.encode(
+        'data: {"choices":[{"delta":{"reasoning":"先思考","reasoning_details":[{"index":0,"type":"reasoning.text","text":"先思考","signature":"sig_1"}]}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"半截正文"},"finish_reason":"length"}]}\n\n'
+        'data: [DONE]\n\n',
+      );
+      for (final chunks in [
+        await OpenAiSseDecoder.decode(Stream.value(raw)).toList(),
+        PhaseNetClient.decodeSseBytes(ApiProtocol.openaiCompletions, raw),
+      ]) {
+        expect(_reasoning(chunks), '先思考');
+        expect(_text(chunks), '半截正文');
+        final reasoningPart = chunks
+            .whereType<PartEnd>()
+            .map((e) => e.part)
+            .whereType<ReasoningPart>()
+            .single;
+        expect(reasoningPart.providerData?['field'], 'reasoning');
+        final details = reasoningPart.providerData?['details'] as List;
+        expect(details.single['signature'], 'sig_1');
+        final end = chunks.whereType<ResponseEnd>().single;
+        expect(end.complete, isFalse);
+        expect(end.truncated, isTrue);
+      }
     });
   });
 }

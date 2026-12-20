@@ -371,6 +371,7 @@ class _AnthropicStreamDecoder {
   var _sawEvent = false;
   var _finished = false;
   bool? _normalFinish;
+  var _truncated = false;
 
   bool get isDone => _terminated || _finished;
 
@@ -410,12 +411,14 @@ class _AnthropicStreamDecoder {
       case 'message_delta':
         final delta = decoded['delta'];
         if (delta is Map && delta['stop_reason'] is String) {
+          final stopReason = delta['stop_reason'] as String;
           _normalFinish = const {
             'end_turn',
             'tool_use',
             'stop_sequence',
             'pause_turn',
-          }.contains(delta['stop_reason']);
+          }.contains(stopReason);
+          _truncated = stopReason == 'max_tokens';
         }
         _acceptUsage(decoded['usage']);
       case 'message_stop':
@@ -435,7 +438,7 @@ class _AnthropicStreamDecoder {
   List<ChatChunk> finish({TokenUsage? usage, bool complete = false}) {
     if (isDone) return const [];
     _finished = true;
-    _parts.finish(usage: usage, complete: complete);
+    _parts.finish(usage: usage, complete: complete, truncated: _truncated);
     return _drain();
   }
 

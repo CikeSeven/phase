@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../../../core/media/media_input_spec.dart';
+import '../../../core/utils/token_estimator.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/context_summary.dart';
@@ -44,14 +45,15 @@ class ContextBudget {
     return (bytes / 3.2).ceil();
   }
 
-  /// 仅用于历史组的软保留预算，不用于完整请求准入（零中间 Buffer 分配）。
+  /// 仅用于历史组的软保留预算，与 [RequestPlan] 共用 [TokenEstimator] Token 口径。
   static int estimateMessage(ResolvedMessage m) {
-    var total = 32;
+    var total = 8;
     for (final p in m.parts) {
       total += switch (p) {
-        ResolvedText(:final text) => _utf8Len(text),
+        ResolvedText(:final text) => TokenEstimator.estimateText(text),
         ResolvedReasoning(:final text, :final providerData) =>
-          _utf8Len(text) + jsonUtf8ByteLength(providerData),
+          TokenEstimator.estimateText(text) +
+              TokenEstimator.estimateJson(providerData),
         ResolvedImage() => 4096,
         ResolvedAudio(:final attachment) => estimateAudioTokens(
           byteLength: attachment.size,
@@ -65,14 +67,20 @@ class ContextBudget {
           :final callId,
           :final toolName,
         ) =>
-          jsonUtf8ByteLength([callId, toolName, arguments, providerData]) + 64,
+          TokenEstimator.estimateJson([
+                callId,
+                toolName,
+                arguments,
+                providerData,
+              ]) +
+              16,
         ResolvedToolResult(
           :final content,
           :final images,
           :final audios,
           :final videos,
         ) =>
-          _utf8Len(content) +
+          TokenEstimator.estimateText(content) +
               images.length * 4096 +
               audios.fold<int>(
                 0,
@@ -82,7 +90,7 @@ class ContextBudget {
                 0,
                 (sum, v) => sum + estimateVideoTokens(byteLength: v.size),
               ) +
-              64,
+              16,
       };
     }
     return total;

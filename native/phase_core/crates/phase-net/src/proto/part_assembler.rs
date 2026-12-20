@@ -101,6 +101,20 @@ impl PartAssembler {
         if let Some(pd) = provider_data {
             let target = b.provider_data.get_or_insert_with(Map::new);
             for (k, v) in pd {
+                // Anthropic signature_delta can stream across multiple chunks; append instead of overwriting.
+                if k == "signature" {
+                    if let (Some(prev), Some(next)) = (
+                        target
+                            .get("signature")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty()),
+                        v.as_str().filter(|s| !s.is_empty()),
+                    ) {
+                        let combined = format!("{prev}{next}");
+                        target.insert(k, Value::String(combined));
+                        continue;
+                    }
+                }
                 target.insert(k, v);
             }
         }
@@ -215,6 +229,7 @@ impl PartAssembler {
         &mut self,
         usage: Option<TokenUsageData>,
         complete: bool,
+        truncated: bool,
         out: &mut Vec<ProtoEvent>,
     ) {
         if self.finished {
@@ -232,6 +247,7 @@ impl PartAssembler {
             cache_comparison: None,
             has_visible_content: self.visible,
             complete,
+            truncated,
         });
     }
 

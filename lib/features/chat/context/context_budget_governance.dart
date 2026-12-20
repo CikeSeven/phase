@@ -1,12 +1,9 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../../core/media/media_input_spec.dart';
-import '../../../core/native/phase_core.dart';
-import '../../../core/native/phase_tools_client.dart';
+import '../../../core/utils/token_estimator.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
-import '../../../providers/request_plan.dart';
 import '../../../providers/tool_result_images.dart';
 import 'prompt_assembly.dart';
 
@@ -159,51 +156,13 @@ class ContextOverflowTrimResult {
 
 /// 上下文预算治理：10 类本地估算、动态窗口护栏与 7 级受保护阶梯裁剪。
 abstract final class ContextBudgetGovernance {
-  /// 本地文本 Token 估算：Rust 核心就绪时走精确 LRU `tiktoken-rs`，否则走语言感知校准估算。
-  static int estimateTextTokens(String text) {
-    if (text.isEmpty) return 0;
-    if (PhaseCore.isInitialized) {
-      try {
-        return PhaseToolsClient.countTokensSync(text);
-      } on Object {
-        // 降级到纯 Dart 校准估算
-      }
-    }
-    var cjkCount = 0;
-    var asciiBytes = 0;
-    var otherMultiBytes = 0;
-    for (final rune in text.runes) {
-      if (rune < 0x80) {
-        asciiBytes++;
-      } else if ((rune >= 0x4E00 && rune <= 0x9FFF) ||
-          (rune >= 0x3400 && rune <= 0x4DBF) ||
-          (rune >= 0x3000 && rune <= 0x30FF) ||
-          (rune >= 0xFF00 && rune <= 0xFFEF)) {
-        cjkCount++;
-      } else {
-        otherMultiBytes++;
-      }
-    }
-    final asciiTokens = (asciiBytes / 3.7).ceil();
-    final cjkTokens = (cjkCount * 0.95).ceil();
-    final otherTokens = (otherMultiBytes * 0.85).ceil();
-    return math.max(1, asciiTokens + cjkTokens + otherTokens);
-  }
+  /// 本地文本 Token 估算：复用统一 [TokenEstimator]（Rust LRU `tiktoken-rs` + 语言感知降级）。
+  static int estimateTextTokens(String text) =>
+      TokenEstimator.estimateText(text);
 
   /// 对 JSON 结构（如工具 Schema / 协议参数）执行一致的本地 Token 估算。
-  static int estimateJsonTokens(Object? value) {
-    if (value == null) return 0;
-    if (value is String) return estimateTextTokens(value);
-    if (PhaseCore.isInitialized) {
-      try {
-        return PhaseToolsClient.countTokensSync(jsonEncode(value));
-      } on Object {
-        // 降级估算
-      }
-    }
-    final bytes = jsonUtf8ByteLength(value);
-    return math.max(1, (bytes / 3.4).ceil());
-  }
+  static int estimateJsonTokens(Object? value) =>
+      TokenEstimator.estimateJson(value);
 
   /// 计算本次请求的 10 类独立分项估算。
   static ContextTokenBreakdown analyze({
@@ -372,9 +331,12 @@ abstract final class ContextBudgetGovernance {
       );
     }
 
-    // 1. 旧视觉截图与历史工具音视频降级
+    // 1. 旧视觉截图与历史工具音视频降级（超限时收紧至 minimal，仅保留最新视觉观察轮次）
     final imgDowngraded = projectToolResultMedia(
-      projectVisualToolImages(current),
+      projectVisualToolImages(
+        current,
+        policy: VisualImageRetentionPolicy.minimal,
+      ),
     );
     if (_estimateMessages(imgDowngraded) < _estimateMessages(current)) {
       current = imgDowngraded;

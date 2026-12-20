@@ -29,6 +29,7 @@ pub struct AnthropicDecoder {
     terminated: bool,
     finished: bool,
     normal_finish: Option<bool>,
+    truncated: bool,
 }
 
 impl Default for AnthropicDecoder {
@@ -51,6 +52,7 @@ impl AnthropicDecoder {
             terminated: false,
             finished: false,
             normal_finish: None,
+            truncated: false,
         }
     }
 
@@ -60,7 +62,7 @@ impl AnthropicDecoder {
         }
         self.finished = true;
         let mut out = Vec::new();
-        self.parts.finish(None, complete, &mut out);
+        self.parts.finish(None, complete, self.truncated, &mut out);
         out
     }
 
@@ -383,6 +385,7 @@ impl ProtocolStreamDecoder for AnthropicDecoder {
                         stop_reason,
                         "end_turn" | "tool_use" | "stop_sequence" | "pause_turn"
                     ));
+                    self.truncated = stop_reason == "max_tokens";
                 }
                 if let Some(u) = self.usage_decoder.add(obj.get("usage")) {
                     out.push(ProtoEvent::Usage(u));

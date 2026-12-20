@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
+import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_policy.dart';
@@ -458,6 +459,67 @@ void main() {
       expect(diagnosticsWrites, 0);
       expect(await summariesRepo.list(conv.id), isEmpty);
       expect(await requestsRepo.list(conv.id), isEmpty);
+    });
+
+    test('超限裁剪 Stage 1 降级历史视觉截图到 minimal，真正释放图像预算而非空操作', () {
+      Attachment img(String id) => Attachment(
+        id: id,
+        kind: AttachmentKind.image,
+        name: '$id.png',
+        mimeType: 'image/png',
+        size: 1024,
+        localPath: '/tmp/$id.png',
+        createdAt: DateTime(2026),
+      );
+      final messages = <ResolvedMessage>[
+        for (var i = 0; i < 4; i++) ...[
+          ResolvedMessage(
+            sourceMessageId: 'a$i',
+            role: ChatRole.assistant,
+            parts: [
+              ResolvedToolCall(
+                callId: 'c$i',
+                toolName: 'capture_screen',
+                arguments: const {},
+              ),
+            ],
+          ),
+          ResolvedMessage(
+            sourceMessageId: 't$i',
+            role: ChatRole.tool,
+            parts: [
+              ResolvedToolResult(
+                callId: 'c$i',
+                content: 'ok',
+                visualImageTurnId: 'a$i',
+                images: [img('shot_$i')],
+              ),
+            ],
+          ),
+        ],
+      ];
+      final beforeImages = messages
+          .expand((m) => m.parts)
+          .whereType<ResolvedToolResult>()
+          .fold<int>(0, (sum, r) => sum + r.images.length);
+      expect(beforeImages, 4);
+
+      final result = ContextBudgetGovernance.applyOverflowTrimming(
+        messages: messages,
+        fixedPrefixTokens: 0,
+        inputBudget: 2500,
+        protectedMessageIds: const {},
+      );
+      final afterImages = result.messages
+          .expand((m) => m.parts)
+          .whereType<ResolvedToolResult>()
+          .fold<int>(0, (sum, r) => sum + r.images.length);
+      expect(
+        result.appliedActions,
+        contains(ContextTrimAction.downgradeOldVisualImages),
+      );
+      expect(afterImages, lessThan(beforeImages));
+      expect(afterImages, 1);
     });
   });
 }

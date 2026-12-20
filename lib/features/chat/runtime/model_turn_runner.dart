@@ -1519,17 +1519,23 @@ class ModelTurnRunner {
       case ResponseModel(:final modelId):
         _responseModelId = modelId;
         _usageRevision++;
-      case ResponseEnd(:final complete):
+      case ResponseEnd(:final complete, :final truncated):
         if (!_isTurnStopped) {
           _cacheDiagnostics?.finish(chunk, usage: _turnUsage);
         }
         _finishThinking();
         _responseComplete = complete;
         if (!complete) {
-          _streamError = const ProviderError(
-            ProviderErrorCategory.incompleteResponse,
-            'response ended before completion',
-          );
+          _streamError = truncated
+              ? const ProviderError(
+                  ProviderErrorCategory.incompleteResponse,
+                  '已达到最大输出长度上限，回复已截断',
+                  retryable: false,
+                )
+              : const ProviderError(
+                  ProviderErrorCategory.incompleteResponse,
+                  'response ended before completion',
+                );
         }
         _acceptingChunks = false;
         _completeRequest();

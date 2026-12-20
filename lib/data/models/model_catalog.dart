@@ -464,6 +464,22 @@ class ResolvedContextLimits {
   final int? catalogMaxOutputTokens;
 }
 
+/// 目录 `limit.output` 等于或超过上下文窗口（如 models.dev 中 1M/1M 条目）时，
+/// 不能直接作为强制输出预留，否则会把可用输入预算压成非正数导致首轮即失败；
+/// 仅对目录估算值执行此护栏，用户或协议显式参数仍按原样严格校验。
+int? usableCatalogOutputReserve({
+  required int windowTokens,
+  required int? catalogMaxOutputTokens,
+  int marginTokens = 1024,
+}) {
+  if (catalogMaxOutputTokens == null || catalogMaxOutputTokens <= 0) {
+    return null;
+  }
+  return windowTokens - catalogMaxOutputTokens - marginTokens > 0
+      ? catalogMaxOutputTokens
+      : null;
+}
+
 /// 解析优先级：用户手填 > models.dev 目录 > 本地默认 128000。
 ResolvedContextLimits resolveContextLimits({
   required String presetId,

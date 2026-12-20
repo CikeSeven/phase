@@ -483,6 +483,7 @@ abstract final class PhaseNetClient {
       frb_net.FfiProtoEventKind.responseEnd => ResponseEnd(
         hasVisibleContent: ev.hasVisibleContent,
         complete: ev.complete,
+        truncated: ev.truncated,
         cacheComparison: decodeProviderData(ev.providerDataJson),
       ),
       frb_net.FfiProtoEventKind.responseError =>

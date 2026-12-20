@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
@@ -8,6 +8,7 @@ import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/model_request_repository.dart';
 import 'package:phase/features/chat/context/compaction_coordinator.dart';
@@ -37,7 +38,7 @@ void main() {
       ResolvedMessage(
         sourceMessageId: 'a$i',
         role: ChatRole.assistant,
-        parts: [ResolvedText('detail-$i ${'x' * 5000}')],
+        parts: [ResolvedText('detail-$i ${'word ' * 4100}')],
       ),
     const ResolvedMessage(
       sourceMessageId: 'tail',
@@ -152,5 +153,40 @@ void main() {
       isEmpty,
     );
     expect(await requests.list('c'), hasLength(2));
+  });
+
+  test('默认摘要关闭主会话高思考强度，且二分缩小前缀时 firstKeptMessageId 指向首个未压缩中间组', () async {
+    provider.turns.addAll([textTurn('阶段一结论'), textTurn('累计结论')]);
+    await CompactionCoordinator(summaries: summaries, requests: requests).build(
+      conversationId: 'c',
+      runId: 'r-effort',
+      branchHeadId: 'tail',
+      profile: profile,
+      provider: provider,
+      request: ChatRequest(
+        modelId: 'm',
+        messages: messages,
+        maxOutputTokens: 2048,
+        reasoningEffort: ReasoningEffort.high,
+      ),
+      cancellation: RunCancellation(),
+      protectedIds: {'tail'},
+      canReadHistory: true,
+      contextWindow: 21000,
+    );
+    expect(provider.requests, hasLength(2));
+    expect(
+      provider.requests.every((r) => r.reasoningEffort == ReasoningEffort.off),
+      isTrue,
+    );
+    final checkpoints = await summaries.list('c');
+    // 第一阶段由二分裁剪了前缀，firstKeptMessageId 必须指向紧随 covered 之后的首个未压缩消息，而非跳到 tail。
+    final firstStage = checkpoints.last;
+    expect(firstStage.firstKeptMessageId, isNotNull);
+    expect(firstStage.firstKeptMessageId, isNot('tail'));
+    expect(
+      firstStage.coveredMessageIds,
+      isNot(contains(firstStage.firstKeptMessageId)),
+    );
   });
 }

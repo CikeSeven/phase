@@ -202,7 +202,10 @@ void main() {
         expect(gen['topP'], 0.85);
         expect(gen['topK'], 40);
         expect(gen['temperature'], 0.6);
-        expect(gen['thinkingConfig'], {'thinkingBudget': 8192});
+        expect(gen['thinkingConfig'], {
+          'thinkingBudget': 8192,
+          'includeThoughts': true,
+        });
         expect(google['safetySettings'], isNotEmpty);
         expect((google['contents'] as List), isNotEmpty);
       },

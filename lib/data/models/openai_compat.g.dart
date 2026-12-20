@@ -14,6 +14,8 @@ OpenAiCompat _$OpenAiCompatFromJson(Map<String, dynamic> json) => OpenAiCompat(
       ThinkingFormat.openai,
   supportsStreamIncludeUsage:
       json['supportsStreamIncludeUsage'] as bool? ?? true,
+  supportsReasoningEffortNone:
+      json['supportsReasoningEffortNone'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$OpenAiCompatToJson(OpenAiCompat instance) =>
@@ -22,6 +24,7 @@ Map<String, dynamic> _$OpenAiCompatToJson(OpenAiCompat instance) =>
       'supportsDeveloperRole': instance.supportsDeveloperRole,
       'thinkingFormat': _$ThinkingFormatEnumMap[instance.thinkingFormat]!,
       'supportsStreamIncludeUsage': instance.supportsStreamIncludeUsage,
+      'supportsReasoningEffortNone': instance.supportsReasoningEffortNone,
     };
 
 const _$ThinkingFormatEnumMap = {

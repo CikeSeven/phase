@@ -299,22 +299,36 @@ class ChatContextCoordinator {
           extraBody: configuration.modelSelection.extraBody,
         ),
       );
+      final windowTokens =
+          configuration.contextWindow ?? ModelCatalog.localDefaultWindow;
+      final usableCatalogReserve = usableCatalogOutputReserve(
+        windowTokens: windowTokens,
+        catalogMaxOutputTokens: configuration.catalogMaxOutputTokens,
+        marginTokens: configuration.contextPolicy.margin,
+      );
       final budget = ContextBudget(
         contextWindow: configuration.contextWindow,
         maxOutputTokens:
             basePlan.effectiveOutputTokens ??
             configuration.modelSelection.maxOutputTokens ??
-            configuration.catalogMaxOutputTokens,
+            usableCatalogReserve,
         margin: configuration.contextPolicy.margin,
       );
       effectiveInputWindow = budget.input;
       baseEstimate = basePlan.estimatedInputTokens;
     } else {
+      final windowTokens =
+          configuration.contextWindow ?? ModelCatalog.localDefaultWindow;
+      final usableCatalogReserve = usableCatalogOutputReserve(
+        windowTokens: windowTokens,
+        catalogMaxOutputTokens: configuration.catalogMaxOutputTokens,
+        marginTokens: configuration.contextPolicy.margin,
+      );
       final budget = ContextBudget(
         contextWindow: configuration.contextWindow,
         maxOutputTokens:
             configuration.modelSelection.maxOutputTokens ??
-            configuration.catalogMaxOutputTokens,
+            usableCatalogReserve,
         margin: configuration.contextPolicy.margin,
       );
       effectiveInputWindow = budget.input;
@@ -323,7 +337,7 @@ class ChatContextCoordinator {
           ContextBudget.estimateTools(tools) +
           windowMessages.fold<int>(
             0,
-            (sum, m) => sum + (ContextBudget.estimateMessage(m) / 3.0).ceil(),
+            (sum, m) => sum + ContextBudget.estimateMessage(m),
           );
     }
     final availableRemaining = effectiveInputWindow - baseEstimate;
@@ -855,7 +869,14 @@ class ChatContextCoordinator {
             outputReserveTokens:
                 measurement?.outputReserveTokens ??
                 prepared.configuration.modelSelection.maxOutputTokens ??
-                prepared.configuration.catalogMaxOutputTokens ??
+                usableCatalogOutputReserve(
+                  windowTokens:
+                      prepared.configuration.contextWindow ??
+                      ModelCatalog.localDefaultWindow,
+                  catalogMaxOutputTokens:
+                      prepared.configuration.catalogMaxOutputTokens,
+                  marginTokens: prepared.configuration.contextPolicy.margin,
+                ) ??
                 ModelCatalog.localDefaultOutputReserve,
             marginTokens: prepared.configuration.contextPolicy.margin,
           );

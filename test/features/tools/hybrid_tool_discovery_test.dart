@@ -359,13 +359,17 @@ void main() {
       expect(turn1ToolNames, isNot(contains('open_app')));
       expect(turn1ToolNames, isNot(contains('capture_screen')));
 
-      // 第 2 轮：tool_search 激活后，http_request 已原生进入 ChatRequest.tools，且工具序字典稳定
+      // 第 2 轮：tool_search 激活后，http_request 已原生进入 ChatRequest.tools，
+      // 且保持首轮工具前缀完全不变、仅将新激活工具追加到末尾以守住 KV 前缀缓存。
+      final turn1Ordered = h.provider.requests[0].tools
+          .map((t) => t.name)
+          .toList();
       final turn2ToolNames = h.provider.requests[1].tools
           .map((t) => t.name)
           .toList();
       expect(turn2ToolNames, contains('http_request'));
-      final sortedTurn2 = [...turn2ToolNames]..sort();
-      expect(turn2ToolNames, sortedTurn2);
+      expect(turn2ToolNames.sublist(0, turn1Ordered.length), turn1Ordered);
+      expect(turn2ToolNames.last, 'http_request');
 
       // 原生调用完整经过审批机制
       expect(confirmCount, 1);

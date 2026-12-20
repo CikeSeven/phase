@@ -1550,13 +1550,46 @@ class ChatToolRuntime {
     });
   }
 
-  List<ToolDefinition> get definitions => run.configuration.supportsTools
-      ? (registry.definitionsFor(
-          run.configuration.exposedTools,
-          run.configuration.toolPolicies,
-          includeDenied: true,
-        )..sort((a, b) => a.name.compareTo(b.name)))
-      : const [];
+  List<ToolDefinition> get definitions {
+    final config = run.configuration;
+    if (!config.supportsTools) return const [];
+    final defs = registry.definitionsFor(
+      config.exposedTools,
+      config.toolPolicies,
+      includeDenied: true,
+    );
+    if (config.activatedDeferredTools.isEmpty || config.deferredTools.isEmpty) {
+      defs.sort((a, b) => a.name.compareTo(b.name));
+      return defs;
+    }
+    // 保持初始暴露工具（T1+T2）的字典序前缀不动，新激活的 T4 延迟工具按激活顺序追加到尾部，
+    // 避免在中段插入工具定义击穿服务端 KV 前缀缓存。
+    final activationOrder = <String, int>{};
+    var order = 0;
+    for (final name in config.activatedDeferredTools) {
+      if (config.deferredTools.contains(name)) {
+        activationOrder[name] = order++;
+      }
+    }
+    if (activationOrder.isEmpty) {
+      defs.sort((a, b) => a.name.compareTo(b.name));
+      return defs;
+    }
+    final baseline = <ToolDefinition>[];
+    final activated = <ToolDefinition>[];
+    for (final def in defs) {
+      if (activationOrder.containsKey(def.name)) {
+        activated.add(def);
+      } else {
+        baseline.add(def);
+      }
+    }
+    baseline.sort((a, b) => a.name.compareTo(b.name));
+    activated.sort(
+      (a, b) => activationOrder[a.name]!.compareTo(activationOrder[b.name]!),
+    );
+    return [...baseline, ...activated];
+  }
 
   void listenStops(void Function() stop) {
     _processStops = processDriver?.stops.listen((owner) {

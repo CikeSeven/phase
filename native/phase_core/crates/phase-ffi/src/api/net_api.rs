@@ -284,6 +284,7 @@ pub struct FfiProtoEvent {
     pub usage: Option<FfiTokenUsage>,
     pub has_visible_content: bool,
     pub complete: bool,
+    pub truncated: bool,
     pub error: Option<FfiNetError>,
 }
 
@@ -301,6 +302,7 @@ impl From<ProtoEvent> for FfiProtoEvent {
             usage: None,
             has_visible_content: false,
             complete: false,
+            truncated: false,
             error: None,
         };
         match ev {
@@ -389,12 +391,14 @@ impl From<ProtoEvent> for FfiProtoEvent {
                 cache_comparison,
                 has_visible_content,
                 complete,
+                truncated,
             } => {
                 base.kind = FfiProtoEventKind::ResponseEnd;
                 base.provider_data_json = cache_comparison
                     .and_then(|m| serde_json::to_string(&m).ok());
                 base.has_visible_content = has_visible_content;
                 base.complete = complete;
+                base.truncated = truncated;
             }
             ProtoEvent::ResponseError(err) => {
                 base.kind = FfiProtoEventKind::ResponseError;

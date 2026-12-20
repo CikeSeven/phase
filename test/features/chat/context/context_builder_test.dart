@@ -74,7 +74,7 @@ void main() {
     final source = builder.summarySource(
       h,
       protectedIds: {'u'},
-      recentTokens: 2000,
+      recentTokens: 500,
       canReadHistory: true,
     )!;
     expect(source.coveredIds, ['a1', 't1', 'a2', 't2']);

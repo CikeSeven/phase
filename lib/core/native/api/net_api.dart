@@ -285,6 +285,7 @@ class FfiProtoEvent {
   final FfiTokenUsage? usage;
   final bool hasVisibleContent;
   final bool complete;
+  final bool truncated;
   final FfiNetError? error;
 
   const FfiProtoEvent({
@@ -299,6 +300,7 @@ class FfiProtoEvent {
     this.usage,
     required this.hasVisibleContent,
     required this.complete,
+    required this.truncated,
     this.error,
   });
 
@@ -315,6 +317,7 @@ class FfiProtoEvent {
       usage.hashCode ^
       hasVisibleContent.hashCode ^
       complete.hashCode ^
+      truncated.hashCode ^
       error.hashCode;
 
   @override
@@ -333,6 +336,7 @@ class FfiProtoEvent {
           usage == other.usage &&
           hasVisibleContent == other.hasVisibleContent &&
           complete == other.complete &&
+          truncated == other.truncated &&
           error == other.error;
 }
 

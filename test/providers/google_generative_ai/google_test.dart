@@ -1,14 +1,19 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/providers/google_generative_ai/google_decoder.dart';
+import 'package:phase/providers/google_generative_ai/google_generative_ai_provider.dart';
 
 void main() {
   ChatRequest request({
@@ -412,6 +417,99 @@ void main() {
         ProviderErrorCategory.invalidRequest,
       );
     });
+
+    test(
+      '开启推理时下发 includeThoughts=true，关闭时省略；Dart/Rust MAX_TOKENS 标记 truncated',
+      () async {
+        final onPayload = await buildGooglePayload(
+          request(effort: ReasoningEffort.low),
+          supportsReasoning: true,
+        );
+        expect(onPayload['generationConfig']['thinkingConfig'], {
+          'thinkingBudget': 1024,
+          'includeThoughts': true,
+        });
+        final offPayload = await buildGooglePayload(
+          request(effort: ReasoningEffort.off),
+          supportsReasoning: true,
+        );
+        expect(offPayload['generationConfig']['thinkingConfig'], {
+          'thinkingBudget': 0,
+        });
+
+        final raw = utf8.encode(
+          'data: {"candidates":[{"content":{"parts":[{"text":"半截"}]},"finishReason":"MAX_TOKENS"}]}\n\n',
+        );
+        for (final chunks in [
+          await GoogleSseDecoder.decode(Stream.value(raw)).toList(),
+          PhaseNetClient.decodeSseBytes(ApiProtocol.googleGenerativeAi, raw),
+        ]) {
+          final end = chunks.whereType<ResponseEnd>().single;
+          expect(end.complete, isFalse);
+          expect(end.truncated, isTrue);
+        }
+      },
+    );
+
+    test(
+      'OpenCode Google 协议 listModels 遇 404 时回退到同级 /openai/v1/models',
+      () async {
+        final seenUris = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              seenUris.add(options.uri);
+              if (options.uri.path.endsWith('/google/v1beta/models')) {
+                handler.reject(
+                  DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.badResponse,
+                    response: Response<dynamic>(
+                      requestOptions: options,
+                      statusCode: 404,
+                      data: {
+                        'error': {'message': 'Not Found'},
+                      },
+                    ),
+                  ),
+                );
+                return;
+              }
+              expect(options.headers['Authorization'], 'Bearer test-key');
+              handler.resolve(
+                Response<Map<String, dynamic>>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'data': [
+                      {'id': 'deepseek-v4.1-flash'},
+                    ],
+                  },
+                ),
+              );
+            },
+          ),
+        );
+        final provider = GoogleGenerativeAiProvider(
+          profile: ProviderProfile(
+            id: 'oc-g',
+            name: 'OpenCode Go',
+            protocol: ApiProtocol.googleGenerativeAi,
+            baseUrl: 'https://opencode.ai/inference/go/google',
+            createdAt: DateTime(2026),
+          ),
+          apiKey: 'test-key',
+          dio: dio,
+        );
+        final models = await provider.listModels();
+        expect(models.map((m) => m.id), ['deepseek-v4.1-flash']);
+        expect(seenUris.map((u) => u.path), [
+          '/inference/go/google/v1beta/models',
+          '/inference/go/openai/v1/models',
+        ]);
+      },
+    );
   });
 }
 

@@ -242,12 +242,13 @@ void main() {
         textTurn('已读取第一页'),
       ]);
       await h.controller().send('查看大文件');
+      expect(h.provider.requests.length, greaterThanOrEqualTo(3));
       for (final request in h.provider.requests.skip(2)) {
         final result = request.messages
             .expand((m) => m.parts)
             .whereType<ResolvedToolResult>()
             .singleWhere((r) => r.callId == 'read');
-        expect(result.content, contains('offset=6'));
+        expect(result.content, contains('offset=18'));
         expect(result.content, isNot(contains('结果已截断')));
       }
     },

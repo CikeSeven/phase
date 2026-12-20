@@ -62,6 +62,7 @@ class _CompletionsStreamDecoder {
   var _sawEvent = false;
   var _finished = false;
   bool? _normalFinish;
+  var _truncated = false;
 
   /// 是否已收口（发过 ResponseEnd 或流内错误）。
   bool get isDone => _terminated || _finished;
@@ -120,7 +121,11 @@ class _CompletionsStreamDecoder {
     if (tail.reasoning.isNotEmpty) _parts.reasoning(0, tail.reasoning);
     if (tail.content.isNotEmpty) _parts.text(0, tail.content);
     _finished = true;
-    _parts.finish(usage: usage, complete: complete ?? _normalFinish == true);
+    _parts.finish(
+      usage: usage,
+      complete: complete ?? _normalFinish == true,
+      truncated: _truncated,
+    );
     return _drain();
   }
 
@@ -131,6 +136,7 @@ class _CompletionsStreamDecoder {
         'tool_calls',
         'function_call',
       }.contains(reason);
+      _truncated = reason == 'length';
     }
     final message = choice['message'];
     if (message is Map<String, dynamic>) {
@@ -190,29 +196,43 @@ class _CompletionsStreamDecoder {
   ({String text, Map<String, dynamic>? providerData})? _parseReasoning(
     Map<String, dynamic> delta,
   ) {
+    String? fieldText;
+    String? fieldName;
     for (final field in ['reasoning_content', 'reasoning', 'reasoning_text']) {
       final text = delta[field];
       if (text is String && text.isNotEmpty) {
-        return (text: text, providerData: {'field': field});
+        fieldText = text;
+        fieldName = field;
+        break;
       }
     }
     final details = delta['reasoning_details'];
-    if (details is! List) return null;
-    _accumulateDetails(details);
-    final reasoning = StringBuffer();
-    for (final detail in details) {
-      final text = switch (detail) {
-        {'type': 'reasoning.text', 'text': final String text} => text,
-        {'type': 'reasoning.summary', 'summary': final String summary} =>
-          summary,
-        _ => null,
-      };
-      if (text != null) reasoning.write(text);
+    var detailsText = '';
+    if (details is List) {
+      _accumulateDetails(details);
+      if (fieldText == null) {
+        final reasoning = StringBuffer();
+        for (final detail in details) {
+          final text = switch (detail) {
+            {'type': 'reasoning.text', 'text': final String text} => text,
+            {'type': 'reasoning.summary', 'summary': final String summary} =>
+              summary,
+            _ => null,
+          };
+          if (text != null) reasoning.write(text);
+        }
+        detailsText = reasoning.toString();
+      }
     }
-    if (reasoning.isEmpty && _details.isEmpty) return null;
+    final text = fieldText ?? detailsText;
+    if (text.isEmpty && _details.isEmpty) return null;
+    final providerData = <String, dynamic>{
+      'field': ?fieldName,
+      if (_details.isNotEmpty) 'details': _detailsInOrder(),
+    };
     return (
-      text: reasoning.toString(),
-      providerData: {'details': _detailsInOrder()},
+      text: text,
+      providerData: providerData.isEmpty ? null : providerData,
     );
   }
 

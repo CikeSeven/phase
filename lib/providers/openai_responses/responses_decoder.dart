@@ -254,7 +254,7 @@ class _ResponsesStreamDecoder {
         if (value is Map<String, dynamic>) {
           if (value['type'] == 'web_search_call') {
             _readWebSearchCall(item, value, defaultStatus: 'searching');
-          } else {
+          } else if (value['type'] == 'function_call') {
             _readToolCall(item, value, snapshot: false);
           }
         }
@@ -290,6 +290,11 @@ class _ResponsesStreamDecoder {
       case 'response.incomplete':
         _normalFinish = type == 'response.completed';
         final response = decoded['response'];
+        if (type == 'response.incomplete' && response is Map<String, dynamic>) {
+          final details = response['incomplete_details'];
+          _truncated =
+              details is Map && details['reason'] == 'max_output_tokens';
+        }
         if (response is Map<String, dynamic>) {
           if (_normalFinish == true) {
             final result = response['prompt_cache_diagnostics'];
@@ -348,6 +353,7 @@ class _ResponsesStreamDecoder {
 
   /// 响应收口：补齐未结束的块，产出 usage 与 ResponseEnd。
   bool? _normalFinish;
+  var _truncated = false;
   Map<String, dynamic>? _comparison;
 
   List<ChatChunk> finish({TokenUsage? usage, bool? complete}) {
@@ -386,6 +392,7 @@ class _ResponsesStreamDecoder {
       cacheComparison: _comparison,
       usage: usage,
       complete: _normalFinish ?? complete ?? false,
+      truncated: _truncated,
     );
     return _drain();
   }

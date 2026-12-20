@@ -18,6 +18,7 @@ pub struct GoogleDecoder {
     terminated: bool,
     finished: bool,
     normal_finish: bool,
+    truncated: bool,
 }
 
 impl Default for GoogleDecoder {
@@ -36,6 +37,7 @@ impl GoogleDecoder {
             terminated: false,
             finished: false,
             normal_finish: false,
+            truncated: false,
         }
     }
 
@@ -55,6 +57,7 @@ impl GoogleDecoder {
         self.parse_grounding(candidate.get("groundingMetadata"), out);
         if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
             self.normal_finish = reason == "STOP";
+            self.truncated = reason == "MAX_TOKENS";
         }
     }
 
@@ -212,7 +215,8 @@ impl ProtocolStreamDecoder for GoogleDecoder {
         }
         self.finished = true;
         let mut out = Vec::new();
-        self.parts.finish(None, self.normal_finish, &mut out);
+        self.parts
+            .finish(None, self.normal_finish, self.truncated, &mut out);
         out
     }
 }

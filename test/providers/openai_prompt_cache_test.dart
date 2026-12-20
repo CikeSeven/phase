@@ -550,6 +550,18 @@ void main() {
       headers: {'X-OpenCode-Session': 'ses_manual'},
     );
     expect(manualOpenCodeHeader.headers, {'X-OpenCode-Session': 'ses_manual'});
+    // 安全存储损坏时，OpenCode 会话头降级为进程内临时密钥而不覆写存储，避免 400 MissingSessionID。
+    final degradedOpenCode = await route(
+      _profile,
+      _request,
+      'https://opencode.ai/inference/go/openai/v1/chat/completions',
+      key: PromptCacheKey(corrupted),
+    );
+    expect(
+      degradedOpenCode.headers['x-opencode-session'],
+      matches(RegExp(r'^ses_[a-f0-9]{48}$')),
+    );
+    expect(corrupted.values.values.single, 'invalid');
     expect(
       (await route(
         _profile.copyWith(

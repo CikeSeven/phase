@@ -177,6 +177,7 @@ pub struct OpenAiResponsesDecoder {
     terminated: bool,
     finished: bool,
     normal_finish: Option<bool>,
+    truncated: bool,
 }
 
 impl Default for OpenAiResponsesDecoder {
@@ -203,6 +204,7 @@ impl OpenAiResponsesDecoder {
             terminated: false,
             finished: false,
             normal_finish: None,
+            truncated: false,
         }
     }
 
@@ -754,7 +756,8 @@ impl OpenAiResponsesDecoder {
                 self.parts.annotate(part.uid, PartKind::Text, meta, snapshot);
             }
         }
-        self.parts.finish(None, resolved_complete, &mut out);
+        self.parts
+            .finish(None, resolved_complete, self.truncated, &mut out);
         out
     }
 }
@@ -864,10 +867,14 @@ impl ProtocolStreamDecoder for OpenAiResponsesDecoder {
             "response.output_item.added" => {
                 let uid = self.resolve_item(obj);
                 if let Some(item_val) = obj.get("item").and_then(Value::as_object) {
-                    if item_val.get("type").and_then(Value::as_str) == Some("web_search_call") {
-                        self.read_web_search_call(uid, item_val, "searching", &mut out);
-                    } else {
-                        self.read_tool_call(uid, item_val, false, &mut out);
+                    match item_val.get("type").and_then(Value::as_str) {
+                        Some("web_search_call") => {
+                            self.read_web_search_call(uid, item_val, "searching", &mut out);
+                        }
+                        Some("function_call") => {
+                            self.read_tool_call(uid, item_val, false, &mut out);
+                        }
+                        _ => {}
                     }
                 }
                 return out;
@@ -907,6 +914,16 @@ impl ProtocolStreamDecoder for OpenAiResponsesDecoder {
             }
             "response.completed" | "response.incomplete" => {
                 self.normal_finish = Some(event_type == "response.completed");
+                if event_type == "response.incomplete" {
+                    self.truncated = obj
+                        .get("response")
+                        .and_then(Value::as_object)
+                        .and_then(|r| r.get("incomplete_details"))
+                        .and_then(Value::as_object)
+                        .and_then(|d| d.get("reason"))
+                        .and_then(Value::as_str)
+                        == Some("max_output_tokens");
+                }
                 if let Some(output) = obj
                     .get("response")
                     .and_then(Value::as_object)

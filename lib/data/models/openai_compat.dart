@@ -27,6 +27,7 @@ class OpenAiCompat {
     this.supportsDeveloperRole = true,
     this.thinkingFormat = ThinkingFormat.openai,
     this.supportsStreamIncludeUsage = true,
+    this.supportsReasoningEffortNone = false,
   });
 
   /// 请求里 max tokens 的字段名：`max_tokens` | `max_completion_tokens`。
@@ -41,35 +42,52 @@ class OpenAiCompat {
   @JsonKey(defaultValue: true)
   final bool supportsStreamIncludeUsage;
 
-  /// 按 baseUrl 嗅探默认 compat（覆盖常见推理服务商）。
+  /// 在 [ThinkingFormat.openai] 下，关闭推理时是否显式下发 `reasoning_effort: "none"`。
+  /// OpenCode 等默认开启推理的网关需要显式 `"none"` 才能关闭思考，否则标题生成等短预算请求会被思考耗尽。
+  @JsonKey(defaultValue: false)
+  final bool supportsReasoningEffortNone;
+
+  /// 按 baseUrl 主机名嗅探默认 compat（覆盖常见推理服务商）。
   static OpenAiCompat sniff(String baseUrl) {
-    final url = baseUrl.toLowerCase();
-    if (url.contains('api.deepseek.com')) {
+    final host = _normalizedHost(baseUrl);
+    if (host == 'api.deepseek.com') {
       return const OpenAiCompat(
         maxTokensField: 'max_tokens',
         supportsDeveloperRole: false,
         thinkingFormat: ThinkingFormat.deepseek,
       );
     }
-    if (url.contains('openrouter.ai')) {
+    if (host == 'openrouter.ai' || host.endsWith('.openrouter.ai')) {
       return const OpenAiCompat(
         supportsDeveloperRole: false,
         thinkingFormat: ThinkingFormat.openrouter,
       );
     }
-    if (url.contains('opencode.ai')) {
+    if (host == 'opencode.ai' || host.endsWith('.opencode.ai')) {
       return const OpenAiCompat(
         maxTokensField: 'max_tokens',
         supportsDeveloperRole: false,
+        supportsReasoningEffortNone: true,
       );
     }
-    if (url.contains('api.moonshot')) {
+    if (host == 'api.moonshot.cn' || host == 'api.moonshot.ai') {
       return const OpenAiCompat(maxTokensField: 'max_tokens');
     }
-    if (url.contains('dashscope') || url.contains('aliyuncs.com')) {
+    if (host.contains('dashscope') || host.endsWith('.aliyuncs.com')) {
       return const OpenAiCompat(thinkingFormat: ThinkingFormat.qwen);
     }
     return const OpenAiCompat();
+  }
+
+  static String _normalizedHost(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed != null && parsed.host.isNotEmpty) {
+      return parsed.host.toLowerCase();
+    }
+    final withScheme = Uri.tryParse('https://$trimmed');
+    return withScheme?.host.toLowerCase() ?? '';
   }
 
   /// 以 [sniff] 结果为底、profile 覆盖优先解析最终 compat。
@@ -83,6 +101,7 @@ class OpenAiCompat {
       supportsDeveloperRole: overrides.supportsDeveloperRole,
       thinkingFormat: overrides.thinkingFormat,
       supportsStreamIncludeUsage: overrides.supportsStreamIncludeUsage,
+      supportsReasoningEffortNone: overrides.supportsReasoningEffortNone,
     );
   }
 

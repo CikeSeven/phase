@@ -89,6 +89,7 @@ pub enum ProtoEvent {
         cache_comparison: Option<Map<String, Value>>,
         has_visible_content: bool,
         complete: bool,
+        truncated: bool,
     },
     ResponseError(NetError),
     ResponseModel(String),

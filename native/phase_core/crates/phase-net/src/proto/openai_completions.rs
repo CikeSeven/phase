@@ -22,6 +22,7 @@ pub struct OpenAiCompletionsDecoder {
     terminated: bool,
     finished: bool,
     normal_finish: Option<bool>,
+    truncated: bool,
 }
 
 impl Default for OpenAiCompletionsDecoder {
@@ -41,6 +42,7 @@ impl OpenAiCompletionsDecoder {
             terminated: false,
             finished: false,
             normal_finish: None,
+            truncated: false,
         }
     }
 
@@ -58,13 +60,15 @@ impl OpenAiCompletionsDecoder {
         }
         self.finished = true;
         let resolved_complete = complete.unwrap_or(self.normal_finish == Some(true));
-        self.parts.finish(None, resolved_complete, &mut out);
+        self.parts
+            .finish(None, resolved_complete, self.truncated, &mut out);
         out
     }
 
     fn parse_choice(&mut self, choice: &Map<String, Value>, out: &mut Vec<ProtoEvent>) {
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
             self.normal_finish = Some(matches!(reason, "stop" | "tool_calls" | "function_call"));
+            self.truncated = reason == "length";
         }
         if let Some(message) = choice.get("message").and_then(Value::as_object) {
             self.parse_annotations(message.get("annotations"));
@@ -124,48 +128,63 @@ impl OpenAiCompletionsDecoder {
         &mut self,
         delta: &Map<String, Value>,
     ) -> Option<(String, Option<Map<String, Value>>)> {
+        let mut field_text: Option<&str> = None;
+        let mut field_name: Option<&str> = None;
         for field in ["reasoning_content", "reasoning", "reasoning_text"] {
             if let Some(text) = delta.get(field).and_then(Value::as_str) {
                 if !text.is_empty() {
-                    let mut pd = Map::new();
-                    pd.insert("field".to_string(), Value::String(field.to_string()));
-                    return Some((text.to_string(), Some(pd)));
+                    field_text = Some(text);
+                    field_name = Some(field);
+                    break;
                 }
             }
         }
-        let details = delta.get("reasoning_details").and_then(Value::as_array)?;
-        self.accumulate_details(details);
-        let mut reasoning = String::new();
-        for detail in details {
-            let Some(obj) = detail.as_object() else {
-                continue;
-            };
-            match obj.get("type").and_then(Value::as_str) {
-                Some("reasoning.text") => {
-                    if let Some(text) = obj.get("text").and_then(Value::as_str) {
-                        reasoning.push_str(text);
+        let mut details_text = String::new();
+        if let Some(details) = delta.get("reasoning_details").and_then(Value::as_array) {
+            self.accumulate_details(details);
+            if field_text.is_none() {
+                for detail in details {
+                    let Some(obj) = detail.as_object() else {
+                        continue;
+                    };
+                    match obj.get("type").and_then(Value::as_str) {
+                        Some("reasoning.text") => {
+                            if let Some(text) = obj.get("text").and_then(Value::as_str) {
+                                details_text.push_str(text);
+                            }
+                        }
+                        Some("reasoning.summary") => {
+                            if let Some(summary) = obj.get("summary").and_then(Value::as_str) {
+                                details_text.push_str(summary);
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                Some("reasoning.summary") => {
-                    if let Some(summary) = obj.get("summary").and_then(Value::as_str) {
-                        reasoning.push_str(summary);
-                    }
-                }
-                _ => {}
             }
         }
-        if reasoning.is_empty() && self.details.is_empty() {
+        let text = match field_text {
+            Some(t) => t.to_string(),
+            None => details_text,
+        };
+        if text.is_empty() && self.details.is_empty() {
             return None;
         }
-        let ordered: Vec<Value> = self
-            .details
-            .values()
-            .cloned()
-            .map(Value::Object)
-            .collect();
         let mut pd = Map::new();
-        pd.insert("details".to_string(), Value::Array(ordered));
-        Some((reasoning, Some(pd)))
+        if let Some(field) = field_name {
+            pd.insert("field".to_string(), Value::String(field.to_string()));
+        }
+        if !self.details.is_empty() {
+            let ordered: Vec<Value> = self
+                .details
+                .values()
+                .cloned()
+                .map(Value::Object)
+                .collect();
+            pd.insert("details".to_string(), Value::Array(ordered));
+        }
+        let provider_data = if pd.is_empty() { None } else { Some(pd) };
+        Some((text, provider_data))
     }
 
     fn accumulate_details(&mut self, details: &[Value]) {

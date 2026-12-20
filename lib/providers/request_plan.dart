@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../core/media/media_input_spec.dart';
+import '../core/utils/token_estimator.dart';
 import '../data/models/api_protocol.dart';
 import '../data/models/chat_request.dart';
 import '../data/models/model_catalog.dart';
@@ -153,11 +154,11 @@ class RequestPlan {
         }
       }
     }
-    systemTokens = jsonUtf8ByteLength(systemItems);
+    systemTokens = TokenEstimator.estimateJson(systemItems);
     toolTokens = input['tools'] == null
         ? 0
-        : jsonUtf8ByteLength(input['tools']);
-    messageTokens = jsonUtf8ByteLength(messageItems) + 64;
+        : TokenEstimator.estimateJson(input['tools']);
+    messageTokens = TokenEstimator.estimateJson(messageItems) + 16;
     final generation = payload['generationConfig'];
     effectiveOutputTokens = switch (profile.protocol) {
       ApiProtocol.anthropicMessages => payload['max_tokens'] as int?,

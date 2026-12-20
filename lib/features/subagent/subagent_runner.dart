@@ -308,6 +308,7 @@ class SubAgentRunner {
       final intersectedNames = intersectSubagentTools(
         profile: request.profile,
         parentEnabledTools: parentConfig.enabledTools,
+        parentExposedTools: parentConfig.exposedTools,
         childSupportsTools: childSelection.supportsTools,
         childSupportsImages: childSelection.supportsImages,
       );

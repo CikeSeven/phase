@@ -692,6 +692,7 @@ class SubAgentLoopHost implements AgentLoopHost {
     var usageRevision = 0;
     String? responseModel;
     var complete = false;
+    var truncated = false;
     ProviderError? streamError;
 
     StreamSubscription<ChatChunk>? sub;
@@ -795,8 +796,12 @@ class SubAgentLoopHost implements AgentLoopHost {
                   usageRevision++;
                 case ResponseModel(:final modelId):
                   responseModel = modelId;
-                case ResponseEnd(complete: final isComplete):
+                case ResponseEnd(
+                  complete: final isComplete,
+                  truncated: final isTruncated,
+                ):
                   complete = isComplete;
+                  truncated = isTruncated;
                 case ResponseError(:final error):
                   streamError = error;
               }
@@ -817,10 +822,16 @@ class SubAgentLoopHost implements AgentLoopHost {
     }
 
     if (streamError == null && !isCancelled && !complete) {
-      streamError = const ProviderError(
-        ProviderErrorCategory.incompleteResponse,
-        '模型流式响应在结束标记前中断，输出可能不完整',
-      );
+      streamError = truncated
+          ? const ProviderError(
+              ProviderErrorCategory.incompleteResponse,
+              '已达到最大输出长度上限，回复已截断',
+              retryable: false,
+            )
+          : const ProviderError(
+              ProviderErrorCategory.incompleteResponse,
+              '模型流式响应在结束标记前中断，输出可能不完整',
+            );
     }
 
     if (streamError != null) {

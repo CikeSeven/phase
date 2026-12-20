@@ -1432,6 +1432,7 @@ impl SseDecode for crate::api::net_api::FfiProtoEvent {
         let mut var_usage = <Option<crate::api::net_api::FfiTokenUsage>>::sse_decode(deserializer);
         let mut var_hasVisibleContent = <bool>::sse_decode(deserializer);
         let mut var_complete = <bool>::sse_decode(deserializer);
+        let mut var_truncated = <bool>::sse_decode(deserializer);
         let mut var_error = <Option<crate::api::net_api::FfiNetError>>::sse_decode(deserializer);
         return crate::api::net_api::FfiProtoEvent {
             kind: var_kind,
@@ -1445,6 +1446,7 @@ impl SseDecode for crate::api::net_api::FfiProtoEvent {
             usage: var_usage,
             has_visible_content: var_hasVisibleContent,
             complete: var_complete,
+            truncated: var_truncated,
             error: var_error,
         };
     }
@@ -2951,6 +2953,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::net_api::FfiProtoEvent {
             self.usage.into_into_dart().into_dart(),
             self.has_visible_content.into_into_dart().into_dart(),
             self.complete.into_into_dart().into_dart(),
+            self.truncated.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -3763,6 +3766,7 @@ impl SseEncode for crate::api::net_api::FfiProtoEvent {
         <Option<crate::api::net_api::FfiTokenUsage>>::sse_encode(self.usage, serializer);
         <bool>::sse_encode(self.has_visible_content, serializer);
         <bool>::sse_encode(self.complete, serializer);
+        <bool>::sse_encode(self.truncated, serializer);
         <Option<crate::api::net_api::FfiNetError>>::sse_encode(self.error, serializer);
     }
 }

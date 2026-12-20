@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
@@ -537,6 +539,35 @@ void main() {
         isA<TextPart>().having((part) => part.text, 'text', '半句'),
       );
     });
+
+    test(
+      'Dart/Rust：signature_delta 分片拼接而非覆盖，max_tokens 标记 truncated',
+      () async {
+        final raw = utf8.encode(
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n'
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"推理"}}\n\n'
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_part1_"}}\n\n'
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"part2"}}\n\n'
+          'data: {"type":"content_block_stop","index":0}\n\n'
+          'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}\n\n'
+          'data: {"type":"message_stop"}\n\n',
+        );
+        for (final chunks in [
+          await AnthropicSseDecoder.decode(Stream.value(raw)).toList(),
+          PhaseNetClient.decodeSseBytes(ApiProtocol.anthropicMessages, raw),
+        ]) {
+          final reasoningPart = chunks
+              .whereType<PartEnd>()
+              .map((e) => e.part)
+              .whereType<ReasoningPart>()
+              .single;
+          expect(reasoningPart.providerData?['signature'], 'sig_part1_part2');
+          final end = chunks.whereType<ResponseEnd>().single;
+          expect(end.complete, isFalse);
+          expect(end.truncated, isTrue);
+        }
+      },
+    );
   });
 }
 

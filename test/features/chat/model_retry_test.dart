@@ -503,4 +503,40 @@ void main() {
     expect((await h.branch()).last.text, '重新生成的新回答');
     expect((await h.latestRun()).status, RunStatus.completed);
   });
+
+  test('达到最大输出上限截断（truncated=true）不触发重试且禁止派发工具', () async {
+    final tool = RecordingTool(name: 'write_file');
+    final h = await ToolLoopHarness.create(registry: ToolRegistry([tool]));
+    h.provider.turns.add(
+      Stream.fromIterable([
+        const PartStart(partId: 'text_0', kind: PartKind.text),
+        const TextDelta(partId: 'text_0', text: '被上限截断的半段输出'),
+        const PartEnd(
+          partId: 'text_0',
+          part: TextPart(partId: 'text_0', text: '被上限截断的半段输出'),
+        ),
+        const PartStart(partId: 'tool_0', kind: PartKind.toolCall),
+        const ToolCallDelta(
+          partId: 'tool_0',
+          callId: 'c_trunc',
+          toolName: 'write_file',
+          argumentsFragment: '{}',
+        ),
+        const PartEnd(
+          partId: 'tool_0',
+          part: ToolCallPart(toolCallId: 'c_trunc'),
+        ),
+        const ResponseEnd(complete: false, truncated: true),
+      ]),
+    );
+    await h.controller().send('test');
+    expect(h.provider.requests, hasLength(1));
+    expect(tool.executions, isEmpty);
+    final run = await h.latestRun();
+    expect(run.modelAttemptCount, 1);
+    expect(run.status, RunStatus.failed);
+    final branch = await h.branch();
+    expect(branch[branch.length - 2].text, contains('被上限截断的半段输出'));
+    expect(branch.last.text, contains('已达到最大输出长度上限'));
+  });
 }

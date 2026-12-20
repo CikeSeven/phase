@@ -310,7 +310,8 @@ class RunConfiguration {
     if (deferredTools.isNotEmpty)
       'deferredTools': deferredTools.toList()..sort(),
     if (activatedDeferredTools.isNotEmpty)
-      'activatedDeferredTools': activatedDeferredTools.toList()..sort(),
+      // 保持延迟工具激活先后顺序，使恢复运行后的 ChatRequest.tools 尾追序列与前缀缓存一致。
+      'activatedDeferredTools': activatedDeferredTools.toList(),
     if (capabilityIndexPrompt != null && capabilityIndexPrompt!.isNotEmpty)
       'capabilityIndexPrompt': capabilityIndexPrompt,
     'compatOverrides': compatOverrides?.toJson(),

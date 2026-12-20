@@ -2,9 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/chat_message.dart';
+import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/personalization.dart';
 import 'package:phase/features/chat/chat_controller.dart';
 import 'package:phase/features/chat/context/read_history_tool.dart';
+import 'package:phase/features/chat/context/tool_history_authorization.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../../tools/tool_loop_harness.dart';
@@ -131,5 +134,104 @@ void main() {
       )).errorCode,
       'historyScope',
     );
+  });
+
+  test('分页 read_history 回读本会话文案块与生成界面块不被误脱敏，未知来源仍隐藏', () async {
+    final h = await ToolLoopHarness.create();
+    h.provider.turns.add(textTurn('初始回复'));
+    await h.controller().send('起草长文案');
+    final convId = h.conversationId()!;
+    final repository = await h.conversations();
+    final branch = await h.branch();
+    const draftBlockId = 'wb_block_01';
+    await repository.appendMessage(
+      ChatMessage(
+        id: 'msg-with-draft',
+        conversationId: convId,
+        parentId: branch.last.id,
+        role: ChatRole.assistant,
+        parts: [
+          WritingBlockPart(
+            draftId: 'draft_1',
+            blockId: draftBlockId,
+            title: '长文案',
+            content: '正文内容段落。' * 400,
+          ),
+        ],
+        status: MessageStatus.completed,
+        createdAt: DateTime(2026),
+      ),
+    );
+    await repository.setCurrentMessage(convId, 'msg-with-draft');
+
+    final tool = ReadHistoryTool(
+      repository,
+      await h.toolCalls(),
+      db: h.database,
+    );
+    final ctx = ToolContext(
+      conversationId: convId,
+      runId: (await h.latestRun()).id,
+      toolCallId: 'tc_read_draft',
+      storage: await h.container.read(artifactStorageProvider.future),
+      attachments: const [],
+    );
+    // 强制分页（maxBytes: 512）使返回 content 成为 JSON 切片，验证 filterRevokedToolHistory 放行。
+    final page = await tool.execute(
+      {'sourceId': draftBlockId, 'maxBytes': 512},
+      ctx,
+      RunCancellation(),
+    );
+    expect(page.ok, isTrue);
+    expect(jsonDecode(page.content)['nextCursor'], isNotNull);
+
+    final policy = resolveEffectiveContextPolicy(
+      global: const GlobalPersonalizationSettings(),
+      isTemporarySession: false,
+      hasProject: false,
+    );
+    final filtered = await filterRevokedToolHistory(
+      [
+        const ResolvedMessage(
+          role: ChatRole.assistant,
+          parts: [
+            ResolvedToolCall(
+              callId: 'c_draft',
+              toolName: 'read_history',
+              arguments: {'sourceId': draftBlockId},
+            ),
+            ResolvedToolCall(
+              callId: 'c_unknown',
+              toolName: 'read_history',
+              arguments: {'sourceId': 'nonexistent_block'},
+            ),
+          ],
+        ),
+        ResolvedMessage(
+          role: ChatRole.tool,
+          parts: [
+            ResolvedToolResult(callId: 'c_draft', content: page.content),
+            ResolvedToolResult(
+              callId: 'c_unknown',
+              content: jsonEncode({
+                'historicalData': true,
+                'sourceId': 'nonexistent_block',
+                'content': 'truncated-non-json',
+              }),
+            ),
+          ],
+        ),
+      ],
+      policy: policy,
+      conversationId: convId,
+      assistantId: null,
+      projectId: null,
+      db: h.database,
+    );
+    final results = filtered.last.parts
+        .whereType<ResolvedToolResult>()
+        .toList();
+    expect(results[0].content, page.content);
+    expect(results[1].content, contains('已不存在或无法验证权限'));
   });
 }

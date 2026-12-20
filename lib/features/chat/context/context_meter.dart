@@ -157,11 +157,17 @@ class ContextMeter {
       break;
     }
     // 生效窗口：解析值优先（用户 > 目录 > 本地默认 128000）；
-    // 输出预留：协议实参 > 目录上限 > 本地 4096。目录值只进预留，不下发请求。
+    // 输出预留：协议实参 > 有效目录上限 > 本地 4096。目录值只进预留，不下发请求；
+    // 若目录输出上限 >= 窗口 - 余量（如 models.dev 中 output == context 的条目），回退本地默认预留。
     final window = contextWindow ?? ModelCatalog.localDefaultWindow;
+    final usableCatalogReserve = usableCatalogOutputReserve(
+      windowTokens: window,
+      catalogMaxOutputTokens: catalogMaxOutputTokens,
+      marginTokens: policy.margin,
+    );
     final reserve =
         plan.effectiveOutputTokens ??
-        catalogMaxOutputTokens ??
+        usableCatalogReserve ??
         ModelCatalog.localDefaultOutputReserve;
     final resolvedWindowSource =
         windowSource ??
@@ -170,7 +176,7 @@ class ContextMeter {
             : ContextWindowSource.localDefault);
     final resolvedReserveSource = plan.effectiveOutputTokens != null
         ? OutputReserveSource.protocol
-        : catalogMaxOutputTokens != null
+        : usableCatalogReserve != null
         ? OutputReserveSource.catalog
         : OutputReserveSource.localDefault;
     final breakdown = ContextBudgetGovernance.analyze(

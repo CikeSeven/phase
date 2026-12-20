@@ -77,6 +77,16 @@ void main() {
     expect(content, '你好，世界');
   });
 
+  test('前导换行与空格后的 <think> 正确识别，非标签时保留原始前导空白', () {
+    final (c1, r1) = run(['\n', '  <thi', 'nk>思考内容</think>正式回复']);
+    expect(r1, '思考内容');
+    expect(c1, '正式回复');
+
+    final (c2, r2) = run(['\n\n', '普通段落']);
+    expect(r2, isEmpty);
+    expect(c2, '\n\n普通段落');
+  });
+
   group('经适配器输出为 reasoning 通道事件', () {
     test('think 内容走 reasoning 增量与 ReasoningPart', () async {
       final chunks = await OpenAiSseDecoder.decode(

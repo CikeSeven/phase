@@ -77,7 +77,18 @@ class PartAssembler {
     final block = _block(key, PartKind.reasoning);
     _start(block);
     if (providerData != null) {
-      block.providerData = {...?block.providerData, ...providerData};
+      final existing = block.providerData;
+      final merged = {...?existing, ...providerData};
+      // Anthropic 的 signature_delta 可能分片下发，需按顺序拼接而非覆盖。
+      final prevSig = existing?['signature'];
+      final nextSig = providerData['signature'];
+      if (prevSig is String &&
+          prevSig.isNotEmpty &&
+          nextSig is String &&
+          nextSig.isNotEmpty) {
+        merged['signature'] = '$prevSig$nextSig';
+      }
+      block.providerData = merged;
     }
     if (delta.isEmpty) return;
     block.text.write(delta);
@@ -173,6 +184,7 @@ class PartAssembler {
   void finish({
     TokenUsage? usage,
     bool complete = true,
+    bool truncated = false,
     Map<String, dynamic>? cacheComparison,
   }) {
     if (_finished) return;
@@ -185,6 +197,7 @@ class PartAssembler {
       ResponseEnd(
         hasVisibleContent: _visible,
         complete: complete,
+        truncated: truncated,
         cacheComparison: cacheComparison,
       ),
     );

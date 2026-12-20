@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -471,6 +472,65 @@ void main() {
       expect(chunks.whereType<TextDelta>(), isEmpty);
       expect(chunks.last, isA<ResponseEnd>());
       expect((chunks.last as ResponseEnd).hasVisibleContent, isTrue);
+    });
+
+    test('Dart/Rust：max_output_tokens 标记 truncated，非 function_call 的 output_item.added 不误发工具增量', () async {
+      final raw = utf8.encode(
+        _sse([
+          {
+            'type': 'response.output_item.added',
+            'output_index': 0,
+            'item': {
+              'id': 'mcp_1',
+              'type': 'mcp_call',
+              'call_id': 'mcp_call_1',
+              'name': 'remote_tool',
+            },
+          },
+          {
+            'type': 'response.output_text.delta',
+            'item_id': 'msg_1',
+            'output_index': 1,
+            'content_index': 0,
+            'delta': '截断输出',
+          },
+          {
+            'type': 'response.incomplete',
+            'response': {
+              'incomplete_details': {'reason': 'max_output_tokens'},
+            },
+          },
+        ]),
+      );
+      for (final chunks in [
+        await ResponsesSseDecoder.decode(Stream.value(raw)).toList(),
+        PhaseNetClient.decodeSseBytes(ApiProtocol.openaiResponses, raw),
+      ]) {
+        expect(chunks.whereType<ToolCallDelta>(), isEmpty);
+        final end = chunks.whereType<ResponseEnd>().single;
+        expect(end.complete, isFalse);
+        expect(end.truncated, isTrue);
+      }
+
+      // 其他 incomplete 原因（如 content_filter）保持 truncated=false，保留既有重试/错误处理行为。
+      final otherRaw = utf8.encode(
+        _sse([
+          {
+            'type': 'response.incomplete',
+            'response': {
+              'incomplete_details': {'reason': 'content_filter'},
+            },
+          },
+        ]),
+      );
+      for (final chunks in [
+        await ResponsesSseDecoder.decode(Stream.value(otherRaw)).toList(),
+        PhaseNetClient.decodeSseBytes(ApiProtocol.openaiResponses, otherRaw),
+      ]) {
+        final end = chunks.whereType<ResponseEnd>().single;
+        expect(end.complete, isFalse);
+        expect(end.truncated, isFalse);
+      }
     });
   });
 }

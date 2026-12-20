@@ -22,14 +22,18 @@ class ThinkTagSplitter {
 
     while (_buffer.isNotEmpty) {
       if (!_decided) {
+        final firstNonWs = _firstNonAsciiWhitespace(_buffer);
+        // 仅含前导空白（如网关先吐 "\n\n" 再吐 "<think>"）时尚不足以判定，继续等待。
+        if (firstNonWs == _buffer.length) break;
+        final rest = _buffer.substring(firstNonWs);
         // 半截开标签不足以判定时先攒着，等后续片段。
-        if (_buffer.length < _openTag.length && _openTag.startsWith(_buffer)) {
+        if (rest.length < _openTag.length && _openTag.startsWith(rest)) {
           break;
         }
         _decided = true;
-        if (_buffer.startsWith(_openTag)) {
+        if (rest.startsWith(_openTag)) {
           _thinking = true;
-          _buffer = _buffer.substring(_openTag.length);
+          _buffer = rest.substring(_openTag.length);
           continue;
         }
         content.write(_buffer);
@@ -67,6 +71,17 @@ class ThinkTagSplitter {
         ? (content: '', reasoning: text)
         : (content: text, reasoning: '');
   }
+}
+
+/// 返回首个非 ASCII 空白字符（空格、制表、回车、换行）的下标。
+int _firstNonAsciiWhitespace(String text) {
+  for (var i = 0; i < text.length; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit != 0x20 && unit != 0x09 && unit != 0x0A && unit != 0x0D) {
+      return i;
+    }
+  }
+  return text.length;
 }
 
 /// text 的最长后缀、同时是 tag 的前缀的长度（用于识别半截标签）。

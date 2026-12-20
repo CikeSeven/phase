@@ -253,4 +253,42 @@ void main() {
     expect(missingImage.imageTokens, 0);
     expect(missingImage.payload.toString(), contains('图片文件已丢失'));
   });
+
+  test(
+    'RequestPlan Token 估算校准不按 UTF-8 字节虚高，目录 output>=context 回退默认预留',
+    () async {
+      final p = profile(ApiProtocol.openaiCompletions);
+      final englishBody = 'hello world context benchmark ' * 200; // 6000 bytes
+      final chineseBody = '这是一段中文上下文长度估算校准测试文本。' * 100; // 6000 bytes
+      final plan = await planRequest(
+        p,
+        ChatRequest(
+          modelId: 'm',
+          systemPrompt: englishBody,
+          messages: [text('u1', chineseBody)],
+        ),
+      );
+      // 12000 字节中英混合文本应远低于原始字节数（不再 1:1 虚高 3-4 倍）。
+      expect(plan.estimatedInputTokens, lessThan(5000));
+      expect(plan.estimatedInputTokens, greaterThan(1500));
+
+      final measured = await meter.measure(
+        conversationId: 'c',
+        plan: plan,
+        generation: 'original',
+        requests: [],
+        contextWindow: 1000000,
+        windowSource: ContextWindowSource.catalog,
+        catalogMaxOutputTokens: 1000000,
+      );
+      expect(
+        measured.outputReserveTokens,
+        ModelCatalog.localDefaultOutputReserve,
+      );
+      expect(
+        measured.inputBudget,
+        1000000 - ModelCatalog.localDefaultOutputReserve - 1024,
+      );
+    },
+  );
 }

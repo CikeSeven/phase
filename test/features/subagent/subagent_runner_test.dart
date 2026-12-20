@@ -391,9 +391,14 @@ void main() {
       const parentEnabled = {
         'read_file',
         'grep',
+        'find',
         'write_file',
         'shell',
         'browser',
+        'perform_gestures',
+        'tool_search',
+        'manage_mcp',
+        'manage_skill',
         'delegate_task',
         'wait_for_user',
       };
@@ -403,22 +408,40 @@ void main() {
         childSupportsTools: true,
         childSupportsImages: true,
       );
-      expect(exploreTools, {'read_file', 'grep'});
+      expect(exploreTools, {'read_file', 'grep', 'find'});
       expect(exploreTools, isNot(contains('shell')));
       expect(exploreTools, isNot(contains('write_file')));
       expect(exploreTools, isNot(contains('browser')));
+      expect(exploreTools, isNot(contains('tool_search')));
+      expect(exploreTools, isNot(contains('manage_mcp')));
+      expect(exploreTools, isNot(contains('manage_skill')));
       expect(exploreTools, isNot(contains('delegate_task')));
       expect(exploreTools, isNot(contains('wait_for_user')));
 
       final workerTools = intersectSubagentTools(
         profile: SubAgentProfile.worker,
         parentEnabledTools: parentEnabled,
+        parentExposedTools: const {
+          'read_file',
+          'write_file',
+          'shell',
+          'perform_gestures',
+          'tool_search',
+          'manage_mcp',
+          'manage_skill',
+          'delegate_task',
+        },
         childSupportsTools: true,
-        childSupportsImages: true,
+        childSupportsImages: false,
       );
       expect(workerTools, isNot(contains('delegate_task')));
       expect(workerTools, isNot(contains('wait_for_user')));
-      expect(workerTools, containsAll(['read_file', 'write_file', 'shell']));
+      expect(workerTools, isNot(contains('tool_search')));
+      expect(workerTools, isNot(contains('manage_mcp')));
+      expect(workerTools, isNot(contains('manage_skill')));
+      expect(workerTools, isNot(contains('perform_gestures')));
+      expect(workerTools, isNot(contains('browser')));
+      expect(workerTools, {'read_file', 'write_file', 'shell'});
 
       // 权限策略只能单调收紧：父 deny 必须覆写子 allow；父 ask 不会放宽为 allow。
       expect(

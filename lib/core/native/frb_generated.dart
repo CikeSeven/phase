@@ -1333,8 +1333,8 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
   FfiProtoEvent dco_decode_ffi_proto_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return FfiProtoEvent(
       kind: dco_decode_ffi_proto_event_kind(arr[0]),
       partId: dco_decode_String(arr[1]),
@@ -1347,7 +1347,8 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
       usage: dco_decode_opt_box_autoadd_ffi_token_usage(arr[8]),
       hasVisibleContent: dco_decode_bool(arr[9]),
       complete: dco_decode_bool(arr[10]),
-      error: dco_decode_opt_box_autoadd_ffi_net_error(arr[11]),
+      truncated: dco_decode_bool(arr[11]),
+      error: dco_decode_opt_box_autoadd_ffi_net_error(arr[12]),
     );
   }
 
@@ -2249,6 +2250,7 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     var var_usage = sse_decode_opt_box_autoadd_ffi_token_usage(deserializer);
     var var_hasVisibleContent = sse_decode_bool(deserializer);
     var var_complete = sse_decode_bool(deserializer);
+    var var_truncated = sse_decode_bool(deserializer);
     var var_error = sse_decode_opt_box_autoadd_ffi_net_error(deserializer);
     return FfiProtoEvent(
       kind: var_kind,
@@ -2262,6 +2264,7 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
       usage: var_usage,
       hasVisibleContent: var_hasVisibleContent,
       complete: var_complete,
+      truncated: var_truncated,
       error: var_error,
     );
   }
@@ -3370,6 +3373,7 @@ class PhaseCoreApiApiImpl extends PhaseCoreApiApiImplPlatform
     sse_encode_opt_box_autoadd_ffi_token_usage(self.usage, serializer);
     sse_encode_bool(self.hasVisibleContent, serializer);
     sse_encode_bool(self.complete, serializer);
+    sse_encode_bool(self.truncated, serializer);
     sse_encode_opt_box_autoadd_ffi_net_error(self.error, serializer);
   }
 

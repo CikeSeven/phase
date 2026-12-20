@@ -22,15 +22,21 @@ impl ThinkTagSplitter {
 
         while !self.buffer.is_empty() {
             if !self.decided {
-                if self.buffer.len() < Self::OPEN_TAG.len()
-                    && Self::OPEN_TAG.starts_with(self.buffer.as_str())
-                {
+                let first_non_ws = self
+                    .buffer
+                    .bytes()
+                    .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'));
+                let Some(start) = first_non_ws else {
+                    break;
+                };
+                let rest = &self.buffer[start..];
+                if rest.len() < Self::OPEN_TAG.len() && Self::OPEN_TAG.starts_with(rest) {
                     break;
                 }
                 self.decided = true;
-                if self.buffer.starts_with(Self::OPEN_TAG) {
+                if rest.starts_with(Self::OPEN_TAG) {
                     self.thinking = true;
-                    self.buffer.drain(..Self::OPEN_TAG.len());
+                    self.buffer.drain(..start + Self::OPEN_TAG.len());
                     continue;
                 }
                 content.push_str(&self.buffer);
@@ -110,6 +116,31 @@ mod tests {
         let mut s = ThinkTagSplitter::new();
         let (c, r) = s.push("Normal text with <think>tag</think>");
         assert_eq!(c, "Normal text with <think>tag</think>");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn tolerates_leading_whitespace_before_think_tag() {
+        let mut s = ThinkTagSplitter::new();
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        for piece in ["\n", "  <thi", "nk>思考</think>正文"] {
+            let (c, r) = s.push(piece);
+            content.push_str(&c);
+            reasoning.push_str(&r);
+        }
+        let (c, r) = s.flush();
+        content.push_str(&c);
+        reasoning.push_str(&r);
+        assert_eq!(reasoning, "思考");
+        assert_eq!(content, "正文");
+    }
+
+    #[test]
+    fn preserves_leading_whitespace_when_not_think_tag() {
+        let mut s = ThinkTagSplitter::new();
+        let (c, r) = s.push("\n\nNormal");
+        assert_eq!(c, "\n\nNormal");
         assert!(r.is_empty());
     }
 }

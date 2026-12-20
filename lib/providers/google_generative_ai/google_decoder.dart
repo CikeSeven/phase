@@ -126,6 +126,8 @@ Future<Map<String, dynamic>> buildGooglePayload(
             ReasoningEffort.xhigh => 49152,
             ReasoningEffort.max => 98304,
           },
+          if (request.reasoningEffort != ReasoningEffort.off)
+            'includeThoughts': true,
         },
       if (request.temperature != null) 'temperature': request.temperature,
       if (request.topP != null) 'topP': request.topP,
@@ -303,6 +305,7 @@ class _GoogleStreamDecoder {
   var _sawEvent = false;
   var _finished = false;
   bool _normalFinish = false;
+  var _truncated = false;
 
   bool get isDone => _terminated || _finished;
 
@@ -345,7 +348,11 @@ class _GoogleStreamDecoder {
   List<ChatChunk> finish({TokenUsage? usage, bool? complete}) {
     if (isDone) return const [];
     _finished = true;
-    _parts.finish(usage: usage, complete: complete ?? _normalFinish);
+    _parts.finish(
+      usage: usage,
+      complete: complete ?? _normalFinish,
+      truncated: _truncated,
+    );
     return _drain();
   }
 
@@ -362,6 +369,7 @@ class _GoogleStreamDecoder {
     _parseGrounding(candidate['groundingMetadata']);
     if (candidate['finishReason'] case final String reason) {
       _normalFinish = reason == 'STOP';
+      _truncated = reason == 'MAX_TOKENS';
     }
   }
 

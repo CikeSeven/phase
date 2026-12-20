@@ -234,8 +234,9 @@ class CompactionCoordinator {
         }
         final summaryProfile = summaryTarget?.profile ?? profile;
         final summaryModelId = summaryTarget?.modelId ?? request.modelId;
+        // 未指定独立摘要模型时默认关闭推理，避免继承主会话高思考等级耗尽摘要输出预算或大幅拖慢压缩。
         final summaryEffort =
-            summaryTarget?.reasoningEffort ?? request.reasoningEffort;
+            summaryTarget?.reasoningEffort ?? ReasoningEffort.off;
         final summaryWindow =
             summaryTarget?.contextWindow ?? measurement.windowTokens;
         final summaryWindowSource = summaryTarget?.windowSource ?? windowSource;
@@ -271,9 +272,13 @@ class CompactionCoordinator {
               if (m.sourceMessageId != null && seenIds.add(m.sourceMessageId!))
                 m.sourceMessageId!,
           ];
+          final remaining = [
+            for (final g in source.groups.sublist(k)) ...g.messages,
+            ...source.tail,
+          ];
           final candidateBatch = SummarySource(
             groups,
-            source.tail,
+            remaining,
             coveredIds,
             builder.fingerprint(prefix),
           );
@@ -371,7 +376,7 @@ class CompactionCoordinator {
           parentSummaryId: parent?.id,
           jobId: jobId,
           sourceGeneration: sourceGeneration,
-          firstKeptMessageId: source.tail.firstOrNull?.sourceMessageId,
+          firstKeptMessageId: batch.tail.firstOrNull?.sourceMessageId,
           beforeTokens: before,
           targetTokens: target,
         );
@@ -551,9 +556,25 @@ class CompactionCoordinator {
         }
         final after = nextPlan.estimatedInputTokens;
         final gain = after < stageBefore;
-        final fits =
+        final withinLimit =
             after <= measurement.inputBudget &&
             (force || after <= measurement.inputBudget * policy.trigger);
+        // 自动压缩若只落回 trigger 附近且尾部仍有可压缩历史，继续推进到 target，防止下轮立刻重触发压缩。
+        final canAdvanceToTarget =
+            !force &&
+            stage < 2 &&
+            withinLimit &&
+            after > target &&
+            builder.summarySource(
+                  request.messages,
+                  alreadyCovered: {...covered, ...batch.coveredIds},
+                  protectedIds: protectedIds,
+                  recentTokens: (recent * .5).floor(),
+                  canReadHistory: canReadHistory,
+                  precomputedGroups: branchGroups,
+                ) !=
+                null;
+        final fits = withinLimit && !canAdvanceToTarget;
         finished = finished.finish(
           finished.status,
           finished.text,
@@ -608,6 +629,7 @@ class CompactionCoordinator {
             windowSource: windowSource,
             catalogMaxOutputTokens: catalogMaxOutputTokens,
             policy: policy,
+            assembledPrompt: assembledPrompt,
           );
           break;
         }
@@ -639,6 +661,7 @@ class CompactionCoordinator {
         windowSource: windowSource,
         catalogMaxOutputTokens: catalogMaxOutputTokens,
         policy: policy,
+        assembledPrompt: assembledPrompt,
       );
     }
     if (!measureOnly && !cancellation.isCancelled) checkBudget();

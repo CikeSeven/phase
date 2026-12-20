@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../core/error/provider_error.dart';
 import '../../core/native/phase_core.dart';
 import '../../core/native/phase_net_client.dart';
 import '../../data/datasources/remote/dio_client.dart';
@@ -141,6 +142,19 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
   @override
   Future<List<ProfileModel>> listModels() async {
     final uri = resolveEndpoint(_profile.baseUrl, 'v1beta/models');
+    try {
+      return await _fetchGoogleModels(uri);
+    } on ProviderError catch (e) {
+      final fallback = _openCodeModelsFallbackUri();
+      if (fallback != null &&
+          e.category == ProviderErrorCategory.invalidRequest) {
+        return _fetchOpenCodeFallbackModels(fallback);
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<ProfileModel>> _fetchGoogleModels(Uri uri) async {
     if (_useRustDirect) {
       final json = await PhaseNetClient.getJson(
         uri,
@@ -150,19 +164,7 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
         firstByteTimeout: _timeouts.firstByteTimeout,
         chunkIdleTimeout: _timeouts.chunkIdleTimeout,
       );
-      final models = json?['models'];
-      if (models is! List) return const [];
-      return [
-        for (final item in models)
-          if (item is Map<String, dynamic> && item['name'] is String)
-            ProfileModel(
-              // name 形如 models/gemini-x，调用时只需要 id 部分。
-              id: (item['name'] as String).replaceFirst('models/', ''),
-              displayName: item['displayName'] is String
-                  ? item['displayName'] as String
-                  : null,
-            ),
-      ];
+      return _parseGoogleModels(json);
     }
     try {
       final response = await _dio.getUri<Map<String, dynamic>>(
@@ -172,22 +174,80 @@ class GoogleGenerativeAiProvider implements CloseableAiProvider {
           receiveTimeout: _timeouts.firstByteTimeout,
         ),
       );
-      final models = response.data?['models'];
-      if (models is! List) {
-        return const [];
-      }
-      return [
-        for (final item in models)
-          if (item is Map<String, dynamic> && item['name'] is String)
-            ProfileModel(
-              id: (item['name'] as String).replaceFirst('models/', ''),
-              displayName: item['displayName'] is String
-                  ? item['displayName'] as String
-                  : null,
-            ),
-      ];
+      return _parseGoogleModels(response.data);
     } on DioException catch (e) {
       throw mapDioExceptionToProviderError(e);
     }
+  }
+
+  List<ProfileModel> _parseGoogleModels(Map<String, dynamic>? json) {
+    final models = json?['models'];
+    if (models is! List) return const [];
+    return [
+      for (final item in models)
+        if (item is Map<String, dynamic> && item['name'] is String)
+          ProfileModel(
+            // name 形如 models/gemini-x，调用时只需要 id 部分。
+            id: (item['name'] as String).replaceFirst('models/', ''),
+            displayName: item['displayName'] is String
+                ? item['displayName'] as String
+                : null,
+          ),
+    ];
+  }
+
+  /// OpenCode / OpenCode Go 的 Google 路径不暴露 `/v1beta/models`，回退到同级 `/openai/v1/models`。
+  Uri? _openCodeModelsFallbackUri() {
+    final parsed = Uri.tryParse(_profile.baseUrl.trim());
+    if (parsed == null ||
+        parsed.scheme != 'https' ||
+        parsed.host.toLowerCase() != 'opencode.ai') {
+      return null;
+    }
+    final normalizedPath = parsed.path.replaceFirst(RegExp(r'/+$'), '');
+    if (!normalizedPath.endsWith('/google')) return null;
+    final prefix = normalizedPath.substring(
+      0,
+      normalizedPath.length - '/google'.length,
+    );
+    return parsed.replace(path: '$prefix/openai/v1/models', query: null);
+  }
+
+  Future<List<ProfileModel>> _fetchOpenCodeFallbackModels(Uri uri) async {
+    final headers = mergeProviderHeaders(
+      _profile.requiresKey ? {'Authorization': 'Bearer $_apiKey'} : const {},
+      _customHeaders,
+    );
+    Map<String, dynamic>? json;
+    if (_useRustDirect) {
+      json = await PhaseNetClient.getJson(
+        uri,
+        headers: headers,
+        proxy: _proxy,
+        connectTimeout: _timeouts.connectTimeout,
+        firstByteTimeout: _timeouts.firstByteTimeout,
+        chunkIdleTimeout: _timeouts.chunkIdleTimeout,
+      );
+    } else {
+      try {
+        final response = await _dio.getUri<Map<String, dynamic>>(
+          uri,
+          options: Options(
+            headers: headers,
+            receiveTimeout: _timeouts.firstByteTimeout,
+          ),
+        );
+        json = response.data;
+      } on DioException catch (e) {
+        throw mapDioExceptionToProviderError(e);
+      }
+    }
+    final data = json?['data'];
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map<String, dynamic> && item['id'] is String)
+          ProfileModel(id: item['id'] as String),
+    ];
   }
 }

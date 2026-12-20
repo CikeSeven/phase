@@ -82,7 +82,7 @@ void main() {
     h.provider.turns.add(
       Stream.fromIterable([
         ...(await textTurn(
-          'expanded ' * 1500,
+          '扩写摘要细节' * 2500,
         ).toList()).where((c) => c is! ResponseEnd),
         const UsageChunk(
           usage: TokenUsage(
@@ -116,7 +116,7 @@ void main() {
       models: const [
         ProfileModel(
           id: 'model-a',
-          contextWindow: 36000,
+          contextWindow: 11000,
           maxOutputTokens: 1000,
         ),
       ],

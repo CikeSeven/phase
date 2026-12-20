@@ -556,12 +556,12 @@ not even valid %%% mermaid
           ResolvedMessage(
             sourceMessageId: 'u-$g',
             role: ChatRole.user,
-            parts: [ResolvedText('任务 #$g：${'需求背景细节' * 10}')],
+            parts: [ResolvedText('任务 #$g：${'需求背景细节' * 40}')],
           ),
           ResolvedMessage(
             sourceMessageId: 'a-$g',
             role: ChatRole.assistant,
-            parts: [ResolvedText('结论 #$g：${'分析推导数据' * 55}')],
+            parts: [ResolvedText('结论 #$g：${'分析推导数据' * 220}')],
           ),
         ],
         const ResolvedMessage(

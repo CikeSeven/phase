@@ -28,11 +28,14 @@ enum SubAgentProfile {
       tryParse(raw) ?? SubAgentProfile.worker;
 }
 
-/// 子代理始终不可调用的工具集合（防递归委派、防子代理越级直接挂起主会话等待用户）。
+/// 子代理始终不可调用的工具集合（防递归委派、防越级挂起主会话、防篡改父运行工具发现/全局扩展状态）。
 const subagentForbiddenTools = <String>{
   'delegate_task',
   'wait_for_user',
   'ask_question',
+  'tool_search',
+  'manage_mcp',
+  'manage_skill',
 };
 
 /// `explore` 档案允许的严格只读工具白名单（不含 shell、文件写改与浏览器写操作）。
@@ -40,7 +43,7 @@ const subagentExploreAllowedTools = <String>{
   'read_file',
   'list_files',
   'grep',
-  'glob',
+  'find',
   'web_search',
   r'$web_search',
   'web_fetch',
@@ -49,7 +52,6 @@ const subagentExploreAllowedTools = <String>{
   'read_history',
   'search_history',
   'read_conversation',
-  'tool_search',
   'mcp_search',
   'system_info',
   'list_apps',
@@ -62,24 +64,32 @@ const subagentResearchAllowedTools = <String>{
   'browser',
 };
 
-/// 需要视觉能力才开放的设备截图/虚拟屏工具。
+/// 需要视觉能力才开放的设备截图/虚拟屏与手势操控工具。
 const _imageRequiredTools = <String>{
   'capture_screen',
+  'perform_gestures',
   'shizuku_display',
   'root_display',
 };
 
 /// 计算子代理与父运行的单调收窄工具交集：子代理只能获得父任务已启用工具的子集。
+///
+/// 传入 [parentExposedTools] 时，`worker` 仅继承父运行当前实际暴露工具（避免 Hybrid 模式下倾倒未激活的重型 T3 工具）；
+/// `explore` / `research` 仍基于 [parentEnabledTools] 与显式只读/调研白名单求交集。
 Set<String> intersectSubagentTools({
   required SubAgentProfile profile,
   required Iterable<String> parentEnabledTools,
+  Iterable<String>? parentExposedTools,
   required bool childSupportsTools,
   required bool childSupportsImages,
 }) {
   if (!childSupportsTools) return const {};
-  final parentSet = parentEnabledTools.toSet();
+  final sourceSet =
+      (profile == SubAgentProfile.worker && parentExposedTools != null)
+      ? parentExposedTools.toSet()
+      : parentEnabledTools.toSet();
   final result = <String>{};
-  for (final name in parentSet) {
+  for (final name in sourceSet) {
     if (subagentForbiddenTools.contains(name)) continue;
     if (!childSupportsImages && _imageRequiredTools.contains(name)) continue;
     final allowedByProfile = switch (profile) {
