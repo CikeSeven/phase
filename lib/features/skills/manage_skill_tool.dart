@@ -208,6 +208,8 @@ class ManageSkillTool extends Tool {
         ? null
         : await assistants.getById(assistantId!);
     final bound = assistant?.skillIds ?? const <String>{};
+    final hasUnbound =
+        assistantId != null && entries.any((item) => !bound.contains(item.id));
     return ToolOutcome.success(
       jsonEncode({
         'skillsRoot': '/skills',
@@ -216,6 +218,10 @@ class ManageSkillTool extends Tool {
           for (final item in entries)
             _summary(item, boundToAssistant: bound.contains(item.id)),
         ],
+        if (hasUnbound)
+          'hint':
+              'boundToAssistant=false 的 Skill 当前未绑定到本助手，无法通过 read_file 或 read_skill 读取；'
+              '如需使用，请先调用 manage_skill(action: "set_enabled", name: "<名称>", bindToAssistant: true) 绑定。',
       }),
     );
   }

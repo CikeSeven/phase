@@ -224,4 +224,49 @@ void main() {
       isTrue,
     );
   });
+
+  test('manage_skill list 存在未绑定 Skill 时返回绑定提示，全部绑定后省略提示', () async {
+    final tool = buildTool();
+    final created = await tool.execute(
+      {
+        'action': 'create',
+        'name': 'unbound-ops',
+        'skillDescription': '仅全局安装暂未绑定助手',
+        'body': '步骤说明',
+        'bindToAssistant': false,
+      },
+      context,
+      RunCancellation(),
+    );
+    expect(created.ok, isTrue);
+
+    final listUnbound = await tool.execute(
+      {'action': 'list'},
+      context,
+      RunCancellation(),
+    );
+    expect(listUnbound.ok, isTrue);
+    final unboundJson = jsonDecode(listUnbound.content) as Map<String, dynamic>;
+    expect(unboundJson['hint'], contains('bindToAssistant: true'));
+
+    final bound = await tool.execute(
+      {
+        'action': 'set_enabled',
+        'name': 'unbound-ops',
+        'enabled': true,
+        'bindToAssistant': true,
+      },
+      context,
+      RunCancellation(),
+    );
+    expect(bound.ok, isTrue);
+
+    final listBound = await tool.execute(
+      {'action': 'list'},
+      context,
+      RunCancellation(),
+    );
+    final boundJson = jsonDecode(listBound.content) as Map<String, dynamic>;
+    expect(boundJson.containsKey('hint'), isFalse);
+  });
 }
