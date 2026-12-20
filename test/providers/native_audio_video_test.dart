@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/media/media_input_spec.dart';
+import 'package:phase/core/utils/token_estimator.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -530,6 +531,97 @@ void main() {
           prefixRestored.single.parts.single as ResolvedToolResult;
       expect(restoredFirst.audios, [a1]);
       expect(restoredFirst.omittedAudios, isEmpty);
+    });
+  });
+
+  group('图片分块 Token 估算与超长文本线性校准', () {
+    Uint8List buildPngHeader(int width, int height) {
+      final bytes = Uint8List(33);
+      bytes.setAll(0, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+      final view = ByteData.sublistView(bytes);
+      view.setUint32(8, 13, Endian.big);
+      bytes.setAll(12, ascii.encode('IHDR'));
+      view.setUint32(16, width, Endian.big);
+      view.setUint32(20, height, Endian.big);
+      return bytes;
+    }
+
+    test(
+      'probeImageDimensions 解析 PNG/GIF 宽高，estimateImageTokens 按 512px 瓦片估算',
+      () {
+        final smallPng = buildPngHeader(480, 260);
+        expect(probeImageDimensions(smallPng), (width: 480, height: 260));
+        expect(estimateImageTokens(width: 480, height: 260), 256);
+
+        final hdPng = buildPngHeader(1280, 720);
+        expect(probeImageDimensions(hdPng), (width: 1280, height: 720));
+        expect(estimateImageTokens(width: 1280, height: 720), 1105);
+
+        // 缺少宽高但有远程 URL（无 byteLength）回退到保守 1024 而非 4096
+        expect(estimateImageTokens(), 1024);
+
+        final gif = Uint8List.fromList([
+          ...ascii.encode('GIF89a'),
+          0x40, 0x01, // width=320 LE
+          0xF0, 0x00, // height=240 LE
+        ]);
+        expect(probeImageDimensions(gif), (width: 320, height: 240));
+      },
+    );
+
+    test('RequestPlan 自动探测内嵌 PNG 尺寸而非一刀切 4096', () async {
+      final dir = await Directory.systemTemp.createTemp('phase_img_tok_');
+      addTearDown(() => dir.delete(recursive: true));
+      final pngFile = File('${dir.path}/small.png')
+        ..writeAsBytesSync(buildPngHeader(480, 260));
+      final attachment = Attachment(
+        id: 'img-small',
+        kind: AttachmentKind.image,
+        name: 'small.png',
+        mimeType: 'image/png',
+        size: pngFile.lengthSync(),
+        localPath: pngFile.path,
+        width: 480,
+        height: 260,
+        createdAt: DateTime(2026),
+      );
+      final profile = ProviderProfile(
+        id: 'p-openai',
+        name: 'OpenAI',
+        protocol: ApiProtocol.openaiCompletions,
+        baseUrl: 'https://api.openai.com/v1',
+        models: const [ProfileModel(id: 'gpt-4o', supportsImages: true)],
+        createdAt: DateTime(2026),
+      );
+      final plan = await planRequest(
+        profile,
+        ChatRequest(
+          modelId: 'gpt-4o',
+          messages: [
+            ResolvedMessage(
+              role: ChatRole.user,
+              parts: [const ResolvedText('看图'), ResolvedImage(attachment)],
+            ),
+          ],
+        ),
+      );
+      expect(plan.imageTokens, 256);
+    });
+
+    test('超过 16 KiB 的密集 ASCII 日志与长中文走校准估算不严重低估或翻倍高估', () {
+      final logLine =
+          '2026-12-20T14:22:01.483Z [WARN] pod=gateway-7f8d9c4b-x2k9p '
+          'trace_id=9f8e7d6c5b4a3210 latency_ms=482 status=503 '
+          'upstream=10.24.18.92:8443 err="circuit_breaker_open" retry=3/5\n';
+      final longLogs = logLine * 160; // ~27 KiB > 16384 chars
+      final logEst = TokenEstimator.estimateText(longLogs);
+      // 旧版 /3.7 仅估 ~7400（低估 ~27%）；校准后应在 9000..11500 区间
+      expect(logEst, inInclusiveRange(9000, 11500));
+
+      final longChinese = '这是一段用于测试多语言分词器长中文段落校准精度的真实技术文档说明内容。' * 550;
+      final zhEst = TokenEstimator.estimateText(longChinese);
+      // ~18150 汉字按 ~0.70 tok/char 应落在 11500..14500 区间（而非旧版 ~17500+）
+      expect(zhEst, inInclusiveRange(11500, 14500));
     });
   });
 }

@@ -310,6 +310,119 @@ double? probeWavDurationSeconds(List<int> bytes) {
   return null;
 }
 
+/// 解析常见图片容器头（PNG/GIF/WebP/JPEG）的像素宽高；非支持格式或头部不完整时返回 null。
+({int width, int height})? probeImageDimensions(List<int> bytes) {
+  if (bytes.length >= 24 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A) {
+    final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    final view = ByteData.sublistView(data);
+    final w = view.getUint32(16, Endian.big);
+    final h = view.getUint32(20, Endian.big);
+    return w > 0 && h > 0 ? (width: w, height: h) : null;
+  }
+  if (bytes.length >= 10 &&
+      (_matchesAscii(bytes, 0, 'GIF87a') ||
+          _matchesAscii(bytes, 0, 'GIF89a'))) {
+    final w = bytes[6] | (bytes[7] << 8);
+    final h = bytes[8] | (bytes[9] << 8);
+    return w > 0 && h > 0 ? (width: w, height: h) : null;
+  }
+  if (bytes.length >= 30 &&
+      _matchesAscii(bytes, 0, 'RIFF') &&
+      _matchesAscii(bytes, 8, 'WEBP')) {
+    if (_matchesAscii(bytes, 12, 'VP8X')) {
+      final w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      final h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return w > 0 && h > 0 ? (width: w, height: h) : null;
+    }
+    if (_matchesAscii(bytes, 12, 'VP8L') && bytes[20] == 0x2F) {
+      final b0 = bytes[21];
+      final b1 = bytes[22];
+      final b2 = bytes[23];
+      final b3 = bytes[24];
+      final w = (b0 | ((b1 & 0x3F) << 8)) + 1;
+      final h = ((b1 >> 6) | (b2 << 2) | ((b3 & 0x0F) << 10)) + 1;
+      return w > 0 && h > 0 ? (width: w, height: h) : null;
+    }
+    if (_matchesAscii(bytes, 12, 'VP8 ') &&
+        bytes[23] == 0x9D &&
+        bytes[24] == 0x01 &&
+        bytes[25] == 0x2A) {
+      final w = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+      final h = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+      return w > 0 && h > 0 ? (width: w, height: h) : null;
+    }
+  }
+  if (bytes.length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+    var offset = 2;
+    while (offset + 4 <= bytes.length) {
+      while (offset < bytes.length && bytes[offset] != 0xFF) {
+        offset++;
+      }
+      while (offset < bytes.length && bytes[offset] == 0xFF) {
+        offset++;
+      }
+      if (offset >= bytes.length) break;
+      final marker = bytes[offset++];
+      if (marker == 0xD9 || marker == 0xDA) break;
+      if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+      if (offset + 2 > bytes.length) break;
+      final segLen = (bytes[offset] << 8) | bytes[offset + 1];
+      if (segLen < 2 || offset + segLen > bytes.length) break;
+      final isSof =
+          (marker >= 0xC0 && marker <= 0xC3) ||
+          (marker >= 0xC5 && marker <= 0xC7) ||
+          (marker >= 0xC9 && marker <= 0xCB) ||
+          (marker >= 0xCD && marker <= 0xCF);
+      if (isSof && segLen >= 7) {
+        final h = (bytes[offset + 3] << 8) | bytes[offset + 4];
+        final w = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        return w > 0 && h > 0 ? (width: w, height: h) : null;
+      }
+      offset += segLen;
+    }
+  }
+  return null;
+}
+
+/// 按像素分块（512px 视觉瓦片，缺失宽高时按解码体积降级）估算单张图片的 Token 占用。
+///
+/// 避免将所有图片一刀切按 4096 估算导致小图虚高 10–20 倍，同时保留面向主流视觉模型的安全上包络。
+int estimateImageTokens({int? width, int? height, int? byteLength}) {
+  if (width != null && width > 0 && height != null && height > 0) {
+    var w = width.toDouble();
+    var h = height.toDouble();
+    final longest = w > h ? w : h;
+    if (longest > 2048) {
+      final scale = 2048 / longest;
+      w *= scale;
+      h *= scale;
+    }
+    final shortest = w < h ? w : h;
+    if (shortest > 768) {
+      final scale = 768 / shortest;
+      w *= scale;
+      h *= scale;
+    }
+    final tiles = ((w.ceil() + 511) ~/ 512) * ((h.ceil() + 511) ~/ 512);
+    return (85 + 170 * tiles).clamp(256, 2048);
+  }
+  if (byteLength != null && byteLength > 0) {
+    if (byteLength <= 32 * 1024) return 384;
+    if (byteLength <= 256 * 1024) return 768;
+    if (byteLength <= 1024 * 1024) return 1280;
+    return 1792;
+  }
+  return 1024;
+}
+
 /// 估算一段音频的 Token 占用（优先按解码时长 × 10 tokens/s，缺失时长时按字节数保守估算并封顶）。
 int estimateAudioTokens({required int byteLength, double? durationSeconds}) {
   if (durationSeconds != null &&

@@ -198,4 +198,29 @@ void main() {
       isNull,
     );
   });
+
+  test('早期轮次的工具调用不阻断后续多轮纯文本历史参与滚动压缩', () {
+    final h = [
+      message('u1', ChatRole.user, '第一轮'),
+      ...group('1', readOnly: false),
+      message('a1_done', ChatRole.assistant, '第一轮工具调用后的总结'),
+      message('u2', ChatRole.user, '第二轮纯文本讨论'),
+      message('a2', ChatRole.assistant, '第二轮长回复 ' * 120),
+      message('u3', ChatRole.user, '第三轮纯文本讨论'),
+      message('a3', ChatRole.assistant, '第三轮最新回复'),
+      message('u4', ChatRole.user, '当前新问题'),
+    ];
+    final source = builder.summarySource(
+      h,
+      protectedIds: {'u4'},
+      recentTokens: 100,
+      canReadHistory: true,
+    )!;
+    // 早期写工具组本身受 readOnly=false 保护跳过，但之后的纯文本轮次 u2/a2 仍可正常进入压缩区间。
+    expect(source.coveredIds, ['u1', 'a1_done', 'u2', 'a2']);
+    expect(source.coveredIds, isNot(contains('a1')));
+    expect(source.coveredIds, isNot(contains('t1')));
+    expect(source.coveredIds, isNot(contains('a3')));
+    expect(source.coveredIds, isNot(contains('u4')));
+  });
 }

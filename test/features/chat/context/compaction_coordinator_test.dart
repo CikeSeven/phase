@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
+import 'package:phase/core/utils/token_estimator.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_message.dart';
@@ -188,5 +189,71 @@ void main() {
       firstStage.coveredMessageIds,
       isNot(contains(firstStage.firstKeptMessageId)),
     );
+  });
+
+  test('窄窗口末阶段有净收益且落入硬预算 inputBudget 时直接激活，避免反复判 tooLarge 空转', () async {
+    String buildTextWithTokens(String unit, int targetTokens) {
+      var repeats = 32;
+      while (TokenEstimator.estimateText(unit * repeats) < targetTokens) {
+        repeats += 32;
+      }
+      return unit * repeats;
+    }
+
+    // window=10000, output=2048, margin=1024 → inputBudget=6928, trigger(0.8)=5542。
+    // 受保护尾段（含最后一条助手回复与当前用户消息）约 6000 tokens，旧历史约 2200 tokens：
+    // 压缩前 ~8200 > inputBudget；压缩后 ~6100 落在 (5542, 6928] 且已无下一阶段可压，
+    // 必须激活检查点而非反复判 tooLarge 丢弃。
+    final tailText = buildTextWithTokens('alpha beta gamma delta ', 5900);
+    final oldText = buildTextWithTokens('legacy context detail ', 2200);
+    final narrowMessages = [
+      const ResolvedMessage(
+        sourceMessageId: 'old-u1',
+        role: ChatRole.user,
+        parts: [ResolvedText('旧上下文约束：目标系统采用灰度发布并保留双写回滚能力。')],
+      ),
+      ResolvedMessage(
+        sourceMessageId: 'old-a1',
+        role: ChatRole.assistant,
+        parts: [ResolvedText(oldText)],
+      ),
+      const ResolvedMessage(
+        sourceMessageId: 'recent-a2',
+        role: ChatRole.assistant,
+        parts: [ResolvedText('上一轮简要答复。')],
+      ),
+      ResolvedMessage(
+        sourceMessageId: 'tail',
+        role: ChatRole.user,
+        parts: [ResolvedText(tailText)],
+      ),
+    ];
+    provider.turns.add(textTurn('精简摘要：保留灰度发布与双写回滚约束。'));
+    final built =
+        await CompactionCoordinator(
+          summaries: summaries,
+          requests: requests,
+        ).build(
+          conversationId: 'c',
+          runId: 'r-narrow',
+          branchHeadId: 'tail',
+          profile: profile,
+          provider: provider,
+          request: ChatRequest(
+            modelId: 'm',
+            messages: narrowMessages,
+            maxOutputTokens: 2048,
+          ),
+          cancellation: RunCancellation(),
+          protectedIds: {'tail'},
+          canReadHistory: true,
+          contextWindow: 10000,
+        );
+    expect(built.summaryId, isNotNull);
+    expect(built.measurement!.estimatedInputTokens, lessThanOrEqualTo(6928));
+    expect(built.measurement!.estimatedInputTokens, greaterThan(5542));
+    final checkpoints = await summaries.list('c');
+    expect(checkpoints, hasLength(1));
+    expect(checkpoints.single.adoption, SummaryAdoption.applied);
   });
 }

@@ -60,8 +60,9 @@ class CompactionCoordinator {
   final ModelRequestRepository requests;
   static const summarySystem =
       '将历史对话材料整理为结构化累计摘要，供后续继续任务。'
-      '固定段落：当前目标、当前对象与版本、已确认约束与最近修正、已完成与待办、已取消事项、状态不明的外部操作、阻塞与关键决策、下一步。'
-      '要求：若目标从旧目标替换为新目标，仅保留新目标为生效目标，旧目标归入已取消事项；'
+      '按需保留非空段落（空段省略，不扩写原文）：当前目标、当前对象与版本、已确认约束与最近修正、已完成与待办、已取消事项、状态不明的外部操作、阻塞与关键决策、下一步。'
+      '要求：摘要篇幅必须显著短于输入材料；'
+      '若目标从旧目标替换为新目标，仅保留新目标为生效目标，旧目标归入已取消事项；'
       '保留关键文件路径、草稿/文案块标识与版本引用；'
       '已取消事项明确标注不因“继续”自动重启；'
       '对中断、超时或结果未确认的外部操作归入“状态不明的外部操作”，标注继续前先查证，防重复提交；'
@@ -209,7 +210,13 @@ class CompactionCoordinator {
       final jobId = generateId();
       final target = (measurement.inputBudget * policy.target).floor();
       var stageBefore = before;
-      var recent = (measurement.inputBudget * policy.recent).floor().clamp(
+      // 保留尾段预算须扣除固定系统提示与工具定义占用，避免窄窗口下 recent 大于全部可用消息预算而每次仅裁 1 条消息。
+      final availableMessageBudget =
+          (measurement.inputBudget -
+                  measurement.systemTokens -
+                  measurement.toolTokens)
+              .clamp(0, measurement.inputBudget);
+      var recent = (availableMessageBudget * policy.recent).floor().clamp(
         0,
         20000,
       );
@@ -559,12 +566,8 @@ class CompactionCoordinator {
         final withinLimit =
             after <= measurement.inputBudget &&
             (force || after <= measurement.inputBudget * policy.trigger);
-        // 自动压缩若只落回 trigger 附近且尾部仍有可压缩历史，继续推进到 target，防止下轮立刻重触发压缩。
-        final canAdvanceToTarget =
-            !force &&
+        final hasNextStage =
             stage < 2 &&
-            withinLimit &&
-            after > target &&
             builder.summarySource(
                   request.messages,
                   alreadyCovered: {...covered, ...batch.coveredIds},
@@ -574,7 +577,15 @@ class CompactionCoordinator {
                   precomputedGroups: branchGroups,
                 ) !=
                 null;
-        final fits = withinLimit && !canAdvanceToTarget;
+        // 自动压缩若只落回 trigger 附近且尾部仍有可压缩历史，继续推进到 target，防止下轮立刻重触发压缩。
+        final canAdvanceToTarget =
+            !force && withinLimit && after > target && hasNextStage;
+        // 若已无下一阶段可继续推进且本次产生净收益并落入硬预算 inputBudget，则激活该检查点，
+        // 避免窄窗口下反复生成被判 tooLarge 丢弃的摘要而陷入死循环。
+        final terminalBestEffortFit =
+            !force && !hasNextStage && gain && after <= measurement.inputBudget;
+        final fits =
+            (withinLimit && !canAdvanceToTarget) || terminalBestEffortFit;
         finished = finished.finish(
           finished.status,
           finished.text,
@@ -593,7 +604,27 @@ class CompactionCoordinator {
         await summaries.save(finished);
         previous[0] = finished;
         notice = finished.reason;
-        if (!gain) break;
+        if (!gain) {
+          // 首阶段仅覆盖极少旧消息时，摘要包装开销可能导致 noGain；
+          // 若缩小 recent 可覆盖严格更多历史消息，则保持原 parent 重试更大批次。
+          final nextRecent = (recent * .5).floor();
+          if (!force && stage < 2 && nextRecent < recent) {
+            final wider = builder.summarySource(
+              request.messages,
+              alreadyCovered: covered,
+              protectedIds: protectedIds,
+              recentTokens: nextRecent,
+              canReadHistory: canReadHistory,
+              precomputedGroups: branchGroups,
+            );
+            if (wider != null &&
+                wider.coveredIds.length > batch.coveredIds.length) {
+              recent = nextRecent;
+              continue;
+            }
+          }
+          break;
+        }
         if (fits && !cancellation.isCancelled) {
           final activated = await summaries.activate(
             finished,

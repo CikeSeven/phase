@@ -118,13 +118,24 @@ abstract final class TokenEstimator {
 
   static int _estimateTextDart(String text) {
     var cjkCount = 0;
-    var asciiBytes = 0;
+    var asciiAlphaSpace = 0;
+    var asciiDigitSymbol = 0;
     var otherMultiBytes = 0;
     final len = text.length;
     for (var i = 0; i < len; i++) {
       final cu = text.codeUnitAt(i);
       if (cu < 0x80) {
-        asciiBytes++;
+        final isAlphaOrSpace =
+            (cu >= 0x41 && cu <= 0x5A) ||
+            (cu >= 0x61 && cu <= 0x7A) ||
+            cu == 0x20 ||
+            cu == 0x0A ||
+            cu == 0x09;
+        if (isAlphaOrSpace) {
+          asciiAlphaSpace++;
+        } else {
+          asciiDigitSymbol++;
+        }
       } else if ((cu >= 0x4E00 && cu <= 0x9FFF) ||
           (cu >= 0x3400 && cu <= 0x4DBF) ||
           (cu >= 0x3000 && cu <= 0x30FF) ||
@@ -142,8 +153,10 @@ abstract final class TokenEstimator {
         otherMultiBytes++;
       }
     }
-    final asciiTokens = (asciiBytes / 3.7).ceil();
-    final cjkTokens = (cjkCount * 0.95).ceil();
+    // 区分英文词/空白（~4.2 chars/tok）与密集数字/标点日志（~2.0 chars/tok），
+    // CJK 按 o200k_base / 主流多语言分词口径（~0.70 tok/char）折算。
+    final asciiTokens = (asciiAlphaSpace / 4.2 + asciiDigitSymbol / 2.0).ceil();
+    final cjkTokens = (cjkCount * 0.70).ceil();
     final otherTokens = (otherMultiBytes * 0.85).ceil();
     return math.max(1, asciiTokens + cjkTokens + otherTokens);
   }

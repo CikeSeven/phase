@@ -85,11 +85,32 @@ String? _inlineMediaMimeType(Map<Object?, Object?> map) {
   return null;
 }
 
+bool _isRemoteUrl(String? data) =>
+    data != null && (data.startsWith('http://') || data.startsWith('https://'));
+
 int _estimatedDecodedBytes(String? data) {
-  if (data == null || data.isEmpty) return 0;
+  if (data == null || data.isEmpty || _isRemoteUrl(data)) return 0;
   final comma = data.startsWith('data:') ? data.indexOf(',') : -1;
   final payloadLen = comma >= 0 ? data.length - comma - 1 : data.length;
   return (payloadLen * 3) ~/ 4;
+}
+
+({int width, int height})? _probeBase64ImageDimensions(String? data) {
+  if (data == null || data.isEmpty || _isRemoteUrl(data)) return null;
+  final comma = data.startsWith('data:') ? data.indexOf(',') : -1;
+  final start = comma >= 0 ? comma + 1 : 0;
+  if (start >= data.length) return null;
+  final remaining = data.length - start;
+  // 仅解码头部至多 12 KiB（16384 base64 字符），足以覆盖 PNG/GIF/WebP 魔数与绝大多数 JPEG SOF 段。
+  final take = remaining > 16384 ? 16384 : remaining;
+  final aligned = take - (take % 4);
+  if (aligned < 16) return null;
+  try {
+    final prefix = base64Decode(data.substring(start, start + aligned));
+    return probeImageDimensions(prefix);
+  } on FormatException {
+    return null;
+  }
 }
 
 /// 复用适配器编码器；此负载也是随后真正发送的负载，计量不另写协议规则。
@@ -240,7 +261,14 @@ class RequestPlan {
           value.containsKey('inline_data') ||
           value.containsKey('inlineData');
       if (isImage) {
-        imageTokens += 4096;
+        final dataStr = _extractLargeImageDataString(value);
+        final decodedBytes = _estimatedDecodedBytes(dataStr);
+        final dims = _probeBase64ImageDimensions(dataStr);
+        imageTokens += estimateImageTokens(
+          width: dims?.width,
+          height: dims?.height,
+          byteLength: decodedBytes > 0 ? decodedBytes : null,
+        );
         return {'imageFingerprint': _cachedImageFingerprint(value)};
       }
       Map<String, Object?>? copy;

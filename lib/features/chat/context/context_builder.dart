@@ -27,9 +27,8 @@ class ContextBudget {
   final int margin;
   int get input => window - output - margin;
 
-  /// 保守估算自然语言与代码的 Token 占用（覆盖中英文混排，避免低估超窗）。
-  static int estimateText(String text) =>
-      text.isEmpty ? 0 : (_utf8Len(text) / 2.6).ceil();
+  /// 估算自然语言与代码的 Token 占用，统一复用 [TokenEstimator] 口径。
+  static int estimateText(String text) => TokenEstimator.estimateText(text);
 
   /// 保守估算工具定义列表的 Token 占用。
   static int estimateTools(List<ToolDefinition> tools) {
@@ -54,7 +53,11 @@ class ContextBudget {
         ResolvedReasoning(:final text, :final providerData) =>
           TokenEstimator.estimateText(text) +
               TokenEstimator.estimateJson(providerData),
-        ResolvedImage() => 4096,
+        ResolvedImage(:final attachment) => estimateImageTokens(
+          width: attachment.width,
+          height: attachment.height,
+          byteLength: attachment.size > 0 ? attachment.size : null,
+        ),
         ResolvedAudio(:final attachment) => estimateAudioTokens(
           byteLength: attachment.size,
         ),
@@ -81,7 +84,16 @@ class ContextBudget {
           :final videos,
         ) =>
           TokenEstimator.estimateText(content) +
-              images.length * 4096 +
+              images.fold<int>(
+                0,
+                (sum, img) =>
+                    sum +
+                    estimateImageTokens(
+                      width: img.width,
+                      height: img.height,
+                      byteLength: img.size > 0 ? img.size : null,
+                    ),
+              ) +
               audios.fold<int>(
                 0,
                 (sum, a) => sum + estimateAudioTokens(byteLength: a.size),
@@ -459,13 +471,21 @@ class ContextBuilder {
       kept += size;
       cut = i;
     }
-    // 最新完整工具组整体保留，即使末尾还有新的用户输入。
-    final lastTool = all.lastIndexWhere((g) => g.calls.isNotEmpty);
-    if (lastTool >= 0 && lastTool < cut) cut = lastTool;
     final lastAssistant = all.lastIndexWhere(
       (g) => g.messages.any((m) => m.role == ChatRole.assistant),
     );
     if (lastAssistant >= 0 && lastAssistant < cut) cut = lastAssistant;
+    // 最新完整工具组仅在仍属于最近一轮助手交互（与 lastAssistant 之间无新用户轮次）时整体保留，
+    // 避免多轮前的历史工具调用把压缩切点永久钉死在早期位置导致后续纯文本对话无法压缩而超窗。
+    final lastTool = all.lastIndexWhere((g) => g.calls.isNotEmpty);
+    final toolInLatestTurn =
+        lastTool >= 0 &&
+        (lastAssistant < 0 ||
+            lastTool >= lastAssistant ||
+            !all
+                .sublist(lastTool + 1, lastAssistant)
+                .any((g) => g.messages.any((m) => m.role == ChatRole.user)));
+    if (toolInLatestTurn && lastTool < cut) cut = lastTool;
     final chosen = all
         .take(cut)
         .where(

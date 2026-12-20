@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 
 use lru::LruCache;
-use tiktoken_rs::{cl100k_base, CoreBPE};
+use tiktoken_rs::{o200k_base, CoreBPE};
 
 /// Tokenizer vocabulary selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,9 +14,9 @@ pub enum TokenizerKind {
     Cl100kBase = 1,
 }
 
-/// Shared exact OpenAI BPE vocabulary (`cl100k_base`, 100k merges). Embedding a single BPE
-/// table avoids shipping an extra ~3.6 MB uncompressed / ~1.9 MB compressed duplicate table
-/// inside the mobile `libphase_core.so` while keeping exact BPE tokenization + LRU caching.
+/// Shared exact OpenAI BPE vocabulary (`o200k_base`, 200k merges). Embedding a single modern
+/// multilingual BPE table avoids shipping a duplicate table inside mobile `libphase_core.so`
+/// while avoiding `cl100k_base`'s ~2× CJK token overestimation against modern tokenizers.
 static BPE: OnceLock<CoreBPE> = OnceLock::new();
 static TOKEN_CACHE: OnceLock<Mutex<LruCache<(u8, usize, u64), u32>>> = OnceLock::new();
 
@@ -25,7 +25,7 @@ fn cache() -> &'static Mutex<LruCache<(u8, usize, u64), u32>> {
 }
 
 fn bpe_for(_kind: TokenizerKind) -> &'static CoreBPE {
-    BPE.get_or_init(|| cl100k_base().expect("cl100k_base vocab init"))
+    BPE.get_or_init(|| o200k_base().expect("o200k_base vocab init"))
 }
 
 /// Counts exact BPE tokens with a thread-safe 4096-entry LRU cache.
