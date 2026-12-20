@@ -1016,11 +1016,16 @@ class ModelTurnRunner {
         // 避免先触发耗时的摘要压缩，或在最近工具组不可摘要时直接失败。
         if (error.category == ProviderErrorCategory.contextLimit &&
             !degradedVisualImages &&
-            hasReducibleVisualToolImages(request.messages)) {
+            (hasReducibleVisualToolImages(request.messages) ||
+                hasReducibleToolMedia(request.messages))) {
           degradedVisualImages = true;
-          activeMessages = projectVisualToolImages(
-            activeMessages,
-            policy: VisualImageRetentionPolicy.minimal,
+          activeMessages = projectToolResultMedia(
+            projectVisualToolImages(
+              activeMessages,
+              policy: VisualImageRetentionPolicy.minimal,
+            ),
+            maxRetainedBytes: 0,
+            targetRetainedBytes: 0,
           );
           try {
             context = await _buildContext(provider, activeMessages, tools);

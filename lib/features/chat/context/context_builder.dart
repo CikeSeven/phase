@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/media/media_input_spec.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
 import '../../../data/models/context_summary.dart';
@@ -52,6 +53,12 @@ class ContextBudget {
         ResolvedReasoning(:final text, :final providerData) =>
           _utf8Len(text) + jsonUtf8ByteLength(providerData),
         ResolvedImage() => 4096,
+        ResolvedAudio(:final attachment) => estimateAudioTokens(
+          byteLength: attachment.size,
+        ),
+        ResolvedVideo(:final attachment) => estimateVideoTokens(
+          byteLength: attachment.size,
+        ),
         ResolvedToolCall(
           :final arguments,
           :final providerData,
@@ -59,8 +66,23 @@ class ContextBudget {
           :final toolName,
         ) =>
           jsonUtf8ByteLength([callId, toolName, arguments, providerData]) + 64,
-        ResolvedToolResult(:final content, :final images) =>
-          _utf8Len(content) + images.length * 4096 + 64,
+        ResolvedToolResult(
+          :final content,
+          :final images,
+          :final audios,
+          :final videos,
+        ) =>
+          _utf8Len(content) +
+              images.length * 4096 +
+              audios.fold<int>(
+                0,
+                (sum, a) => sum + estimateAudioTokens(byteLength: a.size),
+              ) +
+              videos.fold<int>(
+                0,
+                (sum, v) => sum + estimateVideoTokens(byteLength: v.size),
+              ) +
+              64,
       };
     }
     return total;
@@ -168,6 +190,14 @@ Map<String, dynamic> messageEvidence(
           'image': attachment.id,
           'sha256': attachment.sha256,
         },
+        ResolvedAudio(:final attachment) => {
+          'audio': attachment.id,
+          'sha256': attachment.sha256,
+        },
+        ResolvedVideo(:final attachment) => {
+          'video': attachment.id,
+          'sha256': attachment.sha256,
+        },
         ResolvedToolCall(
           :final callId,
           :final toolName,
@@ -186,6 +216,8 @@ Map<String, dynamic> messageEvidence(
           :final content,
           :final isError,
           :final images,
+          :final audios,
+          :final videos,
           :final artifactIds,
         ) =>
           {
@@ -196,6 +228,8 @@ Map<String, dynamic> messageEvidence(
             'content': content,
             'isError': isError,
             'images': images.map((i) => i.id).toList(),
+            if (audios.isNotEmpty) 'audios': audios.map((a) => a.id).toList(),
+            if (videos.isNotEmpty) 'videos': videos.map((v) => v.id).toList(),
             'artifacts': artifactIds,
           },
       },
@@ -226,7 +260,9 @@ class ContextGroup {
     }
     for (final m in messages) {
       for (final p in m.parts) {
-        if (p is ResolvedImage) return false;
+        if (p is ResolvedImage || p is ResolvedAudio || p is ResolvedVideo) {
+          return false;
+        }
         if (p is ResolvedToolResult && (p.isError || !p.closed)) return false;
       }
     }
@@ -508,12 +544,20 @@ class ContextBuilder {
           }
         }
         for (final message in group.messages) {
-          for (final image in message.parts.whereType<ResolvedImage>()) {
-            facts.add({
-              'messageId': message.sourceMessageId,
-              'attachmentId': image.attachment.id,
-              'name': image.attachment.name,
-            });
+          for (final media in message.parts) {
+            final attachment = switch (media) {
+              ResolvedImage(:final attachment) => attachment,
+              ResolvedAudio(:final attachment) => attachment,
+              ResolvedVideo(:final attachment) => attachment,
+              _ => null,
+            };
+            if (attachment != null) {
+              facts.add({
+                'messageId': message.sourceMessageId,
+                'attachmentId': attachment.id,
+                'name': attachment.name,
+              });
+            }
           }
         }
       }

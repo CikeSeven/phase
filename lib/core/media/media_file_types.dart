@@ -26,8 +26,10 @@ const Map<String, String> _extensionMimeOverrides = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
   // 图片与字体
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -106,6 +108,16 @@ const Set<String> _videoExtensions = {
   '.wmv',
   '.mpeg',
   '.mpg',
+};
+
+const Set<String> _audioExtensions = {
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.opus',
+  '.m4a',
+  '.flac',
+  '.aac',
 };
 
 const Set<String> _htmlExtensions = {'.html', '.htm', '.xhtml'};
@@ -312,6 +324,12 @@ bool isVideoMedia(String? mimeType, String path) {
   final clean = _normalizeMime(mimeType);
   if (clean.startsWith('video/')) return true;
   return _videoExtensions.contains(_cleanExtension(path));
+}
+
+bool isAudioMedia(String? mimeType, String path) {
+  final clean = _normalizeMime(mimeType);
+  if (clean.startsWith('audio/')) return true;
+  return _audioExtensions.contains(_cleanExtension(path));
 }
 
 bool isHtmlMedia(String? mimeType, String path) {

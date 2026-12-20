@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/error/failure.dart';
+import '../../../core/media/media_file_types.dart';
 import '../../../data/datasources/local/attachment_storage.dart';
 import '../../../data/models/attachment.dart';
 import '../execution/execution_api.g.dart';
@@ -155,8 +156,8 @@ class PlatformAttachmentPicker implements AttachmentPicker {
           for (final item in picked)
             _storage.savePathReference(
               name: item.name,
-              mimeType: item.mimeType,
-              kind: AttachmentKind.file,
+              mimeType: resolveMediaMimeType(item.mimeType, item.name),
+              kind: _pickedFileKind(item.mimeType, item.name),
               path: item.path,
               size: item.size,
             ),
@@ -168,10 +169,12 @@ class PlatformAttachmentPicker implements AttachmentPicker {
     final files = await FilePicker.pickFiles(type: FileType.any);
     final attachments = <Attachment>[];
     for (final file in files) {
-      final mime =
-          lookupMimeType(file.name) ??
-          (file.path == null ? null : lookupMimeType(file.path!)) ??
-          'application/octet-stream';
+      final mime = resolveMediaMimeType(
+        lookupMimeType(file.name) ??
+            (file.path == null ? null : lookupMimeType(file.path!)),
+        file.name,
+      );
+      final kind = _pickedFileKind(mime, file.name);
       final resolved = await _resolveSharedPath(
         file.path ?? file.uri.toString(),
       );
@@ -181,7 +184,7 @@ class PlatformAttachmentPicker implements AttachmentPicker {
           _storage.savePathReference(
             name: file.name,
             mimeType: mime,
-            kind: AttachmentKind.file,
+            kind: kind,
             path: resolved,
             size: size,
           ),
@@ -198,12 +201,22 @@ class PlatformAttachmentPicker implements AttachmentPicker {
           sourcePath: path,
           name: file.name,
           mimeType: mime,
-          kind: AttachmentKind.file,
+          kind: kind,
           preferShared: true,
         ),
       );
     }
     return attachments;
+  }
+
+  static AttachmentKind _pickedFileKind(String? mimeType, String name) {
+    final resolvedMime = resolveMediaMimeType(mimeType, name);
+    if (isAudioMedia(resolvedMime, name)) return AttachmentKind.audio;
+    if (isVideoMedia(resolvedMime, name) &&
+        p.extension(name).toLowerCase() != '.ts') {
+      return AttachmentKind.video;
+    }
+    return AttachmentKind.file;
   }
 
   Future<String?> _resolveSharedPath(String uriOrPath) async {

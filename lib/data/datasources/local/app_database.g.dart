@@ -747,6 +747,36 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _supportsAudioMeta = const VerificationMeta(
+    'supportsAudio',
+  );
+  @override
+  late final GeneratedColumn<bool> supportsAudio = GeneratedColumn<bool>(
+    'supports_audio',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("supports_audio" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _supportsVideoMeta = const VerificationMeta(
+    'supportsVideo',
+  );
+  @override
+  late final GeneratedColumn<bool> supportsVideo = GeneratedColumn<bool>(
+    'supports_video',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("supports_video" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _contextWindowMeta = const VerificationMeta(
     'contextWindow',
   );
@@ -809,6 +839,8 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     supportsReasoning,
     supportsTools,
     supportsImages,
+    supportsAudio,
+    supportsVideo,
     contextWindow,
     maxOutputTokens,
     temperature,
@@ -882,6 +914,24 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         supportsImages.isAcceptableOrUnknown(
           data['supports_images']!,
           _supportsImagesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('supports_audio')) {
+      context.handle(
+        _supportsAudioMeta,
+        supportsAudio.isAcceptableOrUnknown(
+          data['supports_audio']!,
+          _supportsAudioMeta,
+        ),
+      );
+    }
+    if (data.containsKey('supports_video')) {
+      context.handle(
+        _supportsVideoMeta,
+        supportsVideo.isAcceptableOrUnknown(
+          data['supports_video']!,
+          _supportsVideoMeta,
         ),
       );
     }
@@ -964,6 +1014,14 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}supports_images'],
       )!,
+      supportsAudio: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}supports_audio'],
+      )!,
+      supportsVideo: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}supports_video'],
+      )!,
       contextWindow: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}context_window'],
@@ -1001,6 +1059,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
   final bool supportsReasoning;
   final bool supportsTools;
   final bool supportsImages;
+  final bool supportsAudio;
+  final bool supportsVideo;
   final int? contextWindow;
   final int? maxOutputTokens;
 
@@ -1020,6 +1080,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     required this.supportsReasoning,
     required this.supportsTools,
     required this.supportsImages,
+    required this.supportsAudio,
+    required this.supportsVideo,
     this.contextWindow,
     this.maxOutputTokens,
     this.temperature,
@@ -1038,6 +1100,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     map['supports_reasoning'] = Variable<bool>(supportsReasoning);
     map['supports_tools'] = Variable<bool>(supportsTools);
     map['supports_images'] = Variable<bool>(supportsImages);
+    map['supports_audio'] = Variable<bool>(supportsAudio);
+    map['supports_video'] = Variable<bool>(supportsVideo);
     if (!nullToAbsent || contextWindow != null) {
       map['context_window'] = Variable<int>(contextWindow);
     }
@@ -1067,6 +1131,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       supportsReasoning: Value(supportsReasoning),
       supportsTools: Value(supportsTools),
       supportsImages: Value(supportsImages),
+      supportsAudio: Value(supportsAudio),
+      supportsVideo: Value(supportsVideo),
       contextWindow: contextWindow == null && nullToAbsent
           ? const Value.absent()
           : Value(contextWindow),
@@ -1096,6 +1162,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       supportsReasoning: serializer.fromJson<bool>(json['supportsReasoning']),
       supportsTools: serializer.fromJson<bool>(json['supportsTools']),
       supportsImages: serializer.fromJson<bool>(json['supportsImages']),
+      supportsAudio: serializer.fromJson<bool>(json['supportsAudio']),
+      supportsVideo: serializer.fromJson<bool>(json['supportsVideo']),
       contextWindow: serializer.fromJson<int?>(json['contextWindow']),
       maxOutputTokens: serializer.fromJson<int?>(json['maxOutputTokens']),
       temperature: serializer.fromJson<double?>(json['temperature']),
@@ -1114,6 +1182,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       'supportsReasoning': serializer.toJson<bool>(supportsReasoning),
       'supportsTools': serializer.toJson<bool>(supportsTools),
       'supportsImages': serializer.toJson<bool>(supportsImages),
+      'supportsAudio': serializer.toJson<bool>(supportsAudio),
+      'supportsVideo': serializer.toJson<bool>(supportsVideo),
       'contextWindow': serializer.toJson<int?>(contextWindow),
       'maxOutputTokens': serializer.toJson<int?>(maxOutputTokens),
       'temperature': serializer.toJson<double?>(temperature),
@@ -1130,6 +1200,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     bool? supportsReasoning,
     bool? supportsTools,
     bool? supportsImages,
+    bool? supportsAudio,
+    bool? supportsVideo,
     Value<int?> contextWindow = const Value.absent(),
     Value<int?> maxOutputTokens = const Value.absent(),
     Value<double?> temperature = const Value.absent(),
@@ -1143,6 +1215,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     supportsReasoning: supportsReasoning ?? this.supportsReasoning,
     supportsTools: supportsTools ?? this.supportsTools,
     supportsImages: supportsImages ?? this.supportsImages,
+    supportsAudio: supportsAudio ?? this.supportsAudio,
+    supportsVideo: supportsVideo ?? this.supportsVideo,
     contextWindow: contextWindow.present
         ? contextWindow.value
         : this.contextWindow,
@@ -1172,6 +1246,12 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       supportsImages: data.supportsImages.present
           ? data.supportsImages.value
           : this.supportsImages,
+      supportsAudio: data.supportsAudio.present
+          ? data.supportsAudio.value
+          : this.supportsAudio,
+      supportsVideo: data.supportsVideo.present
+          ? data.supportsVideo.value
+          : this.supportsVideo,
       contextWindow: data.contextWindow.present
           ? data.contextWindow.value
           : this.contextWindow,
@@ -1198,6 +1278,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           ..write('supportsReasoning: $supportsReasoning, ')
           ..write('supportsTools: $supportsTools, ')
           ..write('supportsImages: $supportsImages, ')
+          ..write('supportsAudio: $supportsAudio, ')
+          ..write('supportsVideo: $supportsVideo, ')
           ..write('contextWindow: $contextWindow, ')
           ..write('maxOutputTokens: $maxOutputTokens, ')
           ..write('temperature: $temperature, ')
@@ -1216,6 +1298,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     supportsReasoning,
     supportsTools,
     supportsImages,
+    supportsAudio,
+    supportsVideo,
     contextWindow,
     maxOutputTokens,
     temperature,
@@ -1233,6 +1317,8 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           other.supportsReasoning == this.supportsReasoning &&
           other.supportsTools == this.supportsTools &&
           other.supportsImages == this.supportsImages &&
+          other.supportsAudio == this.supportsAudio &&
+          other.supportsVideo == this.supportsVideo &&
           other.contextWindow == this.contextWindow &&
           other.maxOutputTokens == this.maxOutputTokens &&
           other.temperature == this.temperature &&
@@ -1248,6 +1334,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
   final Value<bool> supportsReasoning;
   final Value<bool> supportsTools;
   final Value<bool> supportsImages;
+  final Value<bool> supportsAudio;
+  final Value<bool> supportsVideo;
   final Value<int?> contextWindow;
   final Value<int?> maxOutputTokens;
   final Value<double?> temperature;
@@ -1262,6 +1350,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.supportsReasoning = const Value.absent(),
     this.supportsTools = const Value.absent(),
     this.supportsImages = const Value.absent(),
+    this.supportsAudio = const Value.absent(),
+    this.supportsVideo = const Value.absent(),
     this.contextWindow = const Value.absent(),
     this.maxOutputTokens = const Value.absent(),
     this.temperature = const Value.absent(),
@@ -1277,6 +1367,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.supportsReasoning = const Value.absent(),
     this.supportsTools = const Value.absent(),
     this.supportsImages = const Value.absent(),
+    this.supportsAudio = const Value.absent(),
+    this.supportsVideo = const Value.absent(),
     this.contextWindow = const Value.absent(),
     this.maxOutputTokens = const Value.absent(),
     this.temperature = const Value.absent(),
@@ -1293,6 +1385,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Expression<bool>? supportsReasoning,
     Expression<bool>? supportsTools,
     Expression<bool>? supportsImages,
+    Expression<bool>? supportsAudio,
+    Expression<bool>? supportsVideo,
     Expression<int>? contextWindow,
     Expression<int>? maxOutputTokens,
     Expression<double>? temperature,
@@ -1308,6 +1402,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       if (supportsReasoning != null) 'supports_reasoning': supportsReasoning,
       if (supportsTools != null) 'supports_tools': supportsTools,
       if (supportsImages != null) 'supports_images': supportsImages,
+      if (supportsAudio != null) 'supports_audio': supportsAudio,
+      if (supportsVideo != null) 'supports_video': supportsVideo,
       if (contextWindow != null) 'context_window': contextWindow,
       if (maxOutputTokens != null) 'max_output_tokens': maxOutputTokens,
       if (temperature != null) 'temperature': temperature,
@@ -1325,6 +1421,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Value<bool>? supportsReasoning,
     Value<bool>? supportsTools,
     Value<bool>? supportsImages,
+    Value<bool>? supportsAudio,
+    Value<bool>? supportsVideo,
     Value<int?>? contextWindow,
     Value<int?>? maxOutputTokens,
     Value<double?>? temperature,
@@ -1340,6 +1438,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       supportsReasoning: supportsReasoning ?? this.supportsReasoning,
       supportsTools: supportsTools ?? this.supportsTools,
       supportsImages: supportsImages ?? this.supportsImages,
+      supportsAudio: supportsAudio ?? this.supportsAudio,
+      supportsVideo: supportsVideo ?? this.supportsVideo,
       contextWindow: contextWindow ?? this.contextWindow,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       temperature: temperature ?? this.temperature,
@@ -1373,6 +1473,12 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     if (supportsImages.present) {
       map['supports_images'] = Variable<bool>(supportsImages.value);
     }
+    if (supportsAudio.present) {
+      map['supports_audio'] = Variable<bool>(supportsAudio.value);
+    }
+    if (supportsVideo.present) {
+      map['supports_video'] = Variable<bool>(supportsVideo.value);
+    }
     if (contextWindow.present) {
       map['context_window'] = Variable<int>(contextWindow.value);
     }
@@ -1404,6 +1510,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
           ..write('supportsReasoning: $supportsReasoning, ')
           ..write('supportsTools: $supportsTools, ')
           ..write('supportsImages: $supportsImages, ')
+          ..write('supportsAudio: $supportsAudio, ')
+          ..write('supportsVideo: $supportsVideo, ')
           ..write('contextWindow: $contextWindow, ')
           ..write('maxOutputTokens: $maxOutputTokens, ')
           ..write('temperature: $temperature, ')
@@ -25377,6 +25485,8 @@ typedef $$ModelsTableCreateCompanionBuilder = ModelsCompanion Function({
   Value<bool> supportsReasoning,
   Value<bool> supportsTools,
   Value<bool> supportsImages,
+  Value<bool> supportsAudio,
+  Value<bool> supportsVideo,
   Value<int?> contextWindow,
   Value<int?> maxOutputTokens,
   Value<double?> temperature,
@@ -25392,6 +25502,8 @@ typedef $$ModelsTableUpdateCompanionBuilder = ModelsCompanion Function({
   Value<bool> supportsReasoning,
   Value<bool> supportsTools,
   Value<bool> supportsImages,
+  Value<bool> supportsAudio,
+  Value<bool> supportsVideo,
   Value<int?> contextWindow,
   Value<int?> maxOutputTokens,
   Value<double?> temperature,
@@ -25459,6 +25571,16 @@ class $$ModelsTableFilterComposer
 
   ColumnFilters<bool> get supportsImages => $composableBuilder(
     column: $table.supportsImages,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get supportsAudio => $composableBuilder(
+    column: $table.supportsAudio,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get supportsVideo => $composableBuilder(
+    column: $table.supportsVideo,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -25550,6 +25672,16 @@ class $$ModelsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get supportsAudio => $composableBuilder(
+    column: $table.supportsAudio,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get supportsVideo => $composableBuilder(
+    column: $table.supportsVideo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get contextWindow => $composableBuilder(
     column: $table.contextWindow,
     builder: (column) => ColumnOrderings(column),
@@ -25631,6 +25763,16 @@ class $$ModelsTableAnnotationComposer
 
   GeneratedColumn<bool> get supportsImages => $composableBuilder(
     column: $table.supportsImages,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get supportsAudio => $composableBuilder(
+    column: $table.supportsAudio,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get supportsVideo => $composableBuilder(
+    column: $table.supportsVideo,
     builder: (column) => column,
   );
 
@@ -25716,6 +25858,8 @@ class $$ModelsTableTableManager
                 Value<bool> supportsReasoning = const Value.absent(),
                 Value<bool> supportsTools = const Value.absent(),
                 Value<bool> supportsImages = const Value.absent(),
+                Value<bool> supportsAudio = const Value.absent(),
+                Value<bool> supportsVideo = const Value.absent(),
                 Value<int?> contextWindow = const Value.absent(),
                 Value<int?> maxOutputTokens = const Value.absent(),
                 Value<double?> temperature = const Value.absent(),
@@ -25730,6 +25874,8 @@ class $$ModelsTableTableManager
                 supportsReasoning: supportsReasoning,
                 supportsTools: supportsTools,
                 supportsImages: supportsImages,
+                supportsAudio: supportsAudio,
+                supportsVideo: supportsVideo,
                 contextWindow: contextWindow,
                 maxOutputTokens: maxOutputTokens,
                 temperature: temperature,
@@ -25746,6 +25892,8 @@ class $$ModelsTableTableManager
                 Value<bool> supportsReasoning = const Value.absent(),
                 Value<bool> supportsTools = const Value.absent(),
                 Value<bool> supportsImages = const Value.absent(),
+                Value<bool> supportsAudio = const Value.absent(),
+                Value<bool> supportsVideo = const Value.absent(),
                 Value<int?> contextWindow = const Value.absent(),
                 Value<int?> maxOutputTokens = const Value.absent(),
                 Value<double?> temperature = const Value.absent(),
@@ -25760,6 +25908,8 @@ class $$ModelsTableTableManager
                 supportsReasoning: supportsReasoning,
                 supportsTools: supportsTools,
                 supportsImages: supportsImages,
+                supportsAudio: supportsAudio,
+                supportsVideo: supportsVideo,
                 contextWindow: contextWindow,
                 maxOutputTokens: maxOutputTokens,
                 temperature: temperature,

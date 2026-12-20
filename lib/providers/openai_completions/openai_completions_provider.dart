@@ -41,9 +41,15 @@ Future<Map<String, dynamic>> buildCompletionsPayload(
   ChatRequest request, {
   required OpenAiCompat compat,
   bool supportsImages = true,
+  bool supportsAudio = false,
+  bool supportsVideo = false,
   bool supportsReasoning = true,
 }) async {
-  final attachments = RequestAttachmentEncoder(supportsImages: supportsImages);
+  final attachments = RequestAttachmentEncoder(
+    supportsImages: supportsImages,
+    supportsAudio: supportsAudio,
+    supportsVideo: supportsVideo,
+  );
   final messages = <Map<String, dynamic>>[];
   if (request.systemPrompt.isNotEmpty) {
     messages.add({
@@ -185,6 +191,24 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
       case ResolvedImage(:final attachment):
         final payload = await attachments.encode(attachment);
         blocks.add(payload.isImage ? payload : (payload.text ?? ''));
+      case ResolvedAudio(:final attachment):
+        final payload = await attachments.encode(attachment);
+        if (payload.isAudio && payload.audioFormat != null) {
+          if (payload.metadataTag case final tag?) blocks.add(tag);
+          blocks.add(payload);
+        } else {
+          final text = payload.text ?? '';
+          if (text.isNotEmpty) blocks.add(text);
+        }
+      case ResolvedVideo(:final attachment):
+        final payload = await attachments.encode(attachment);
+        if (payload.isVideo) {
+          if (payload.metadataTag case final tag?) blocks.add(tag);
+          blocks.add(payload);
+        } else {
+          final text = payload.text ?? '';
+          if (text.isNotEmpty) blocks.add(text);
+        }
       case ResolvedToolCall():
         calls.add(part);
       case ResolvedToolResult():
@@ -284,6 +308,19 @@ Object _completionsContent(List<Object> blocks) {
     for (final block in blocks)
       if (block is String)
         {'type': 'text', 'text': block}
+      else if (block is AttachmentPayload && block.isAudio)
+        {
+          'type': 'input_audio',
+          'input_audio': {
+            'data': block.base64Data,
+            'format': block.audioFormat,
+          },
+        }
+      else if (block is AttachmentPayload && block.isVideo)
+        {
+          'type': 'video_url',
+          'video_url': {'url': block.dataUri},
+        }
       else
         {
           'type': 'image_url',
@@ -429,6 +466,8 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
               request,
               compat: effectiveCompat,
               supportsImages: modelSupportsImages(_profile, request.modelId),
+              supportsAudio: modelSupportsAudio(_profile, request.modelId),
+              supportsVideo: modelSupportsVideo(_profile, request.modelId),
               supportsReasoning: modelSupportsReasoning(
                 _profile,
                 request.modelId,

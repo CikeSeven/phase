@@ -90,6 +90,8 @@ class _Chip extends StatelessWidget {
               child: QiaoyueIcon(
                 attachment.isVideo
                     ? QiaoyueIcons.video
+                    : attachment.isAudio
+                    ? QiaoyueIcons.fileAudio
                     : attachment.isPathReference
                     ? QiaoyueIcons.file
                     : QiaoyueIcons.fileText,
@@ -236,6 +238,8 @@ class MessageAttachments extends StatelessWidget {
               QiaoyueIcon(
                 attachment.isVideo
                     ? QiaoyueIcons.video
+                    : attachment.isAudio
+                    ? QiaoyueIcons.fileAudio
                     : attachment.isPathReference
                     ? QiaoyueIcons.file
                     : QiaoyueIcons.fileText,

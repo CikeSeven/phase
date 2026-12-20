@@ -200,6 +200,8 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
               id: initial.model,
               supportsReasoning: initial.supportsReasoning,
               supportsImages: initial.supportsImages,
+              supportsAudio: initial.supportsAudio,
+              supportsVideo: initial.supportsVideo,
               supportsTools: initial.supportsTools,
             );
       }
@@ -425,6 +427,8 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       if (m.supportsTools) '工具',
       if (m.supportsReasoning) '推理',
       if (m.supportsImages) '图片',
+      if (m.supportsAudio) '音频',
+      if (m.supportsVideo) '视频',
       if (entry.manual) '手动',
     ];
 

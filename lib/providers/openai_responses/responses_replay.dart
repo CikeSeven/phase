@@ -63,6 +63,29 @@ Future<List<Map<String, dynamic>>> responsesItems(
         } else if (payload.text case final text?) {
           blocks.add({'type': 'input_text', 'text': text});
         }
+      case ResolvedAudio(:final attachment):
+        if (role == ChatRole.tool) continue;
+        final payload = await attachments.encode(attachment);
+        if (payload.isAudio) {
+          if (payload.metadataTag case final tag?) {
+            blocks.add({'type': 'input_text', 'text': tag});
+          }
+          // 对齐 Codex ContentItem::InputAudio（Responses 协议格式：type + audio_url）。
+          blocks.add({'type': 'input_audio', 'audio_url': payload.dataUri});
+        } else if (payload.text case final text?) {
+          blocks.add({'type': 'input_text', 'text': text});
+        }
+      case ResolvedVideo(:final attachment):
+        if (role == ChatRole.tool) continue;
+        blocks.add({
+          'type': 'input_text',
+          'text': unsupportedProtocolMediaNotice(
+            attachment,
+            protocolLabel: 'OpenAI Responses',
+            isAudio: false,
+            modelEnabled: attachments.supportsVideo,
+          ),
+        });
       case ResolvedReasoning(:final text, :final providerData):
         if (!message.sameModel && text.trim().isNotEmpty) {
           blocks.add({
@@ -154,10 +177,10 @@ Future<Object> _responsesToolOutput(
   RequestAttachmentEncoder attachments,
 ) async {
   final content = toolResultTextWithOmittedImages(result);
-  if (result.images.isEmpty) return content;
+  if (!result.hasMedia) return content;
 
-  // Responses 原生支持多模态工具结果；图片与元数据归属同一个 call_id，
-  // 不把工具图片拆成额外的 user 消息。
+  // Responses 原生支持多模态工具结果（图片与音频）；与元数据归属同一个 call_id，
+  // 对齐 Codex FunctionCallOutputContentItem::{InputImage, InputAudio}。
   final output = <Map<String, dynamic>>[
     {'type': 'input_text', 'text': content},
   ];
@@ -168,6 +191,25 @@ Future<Object> _responsesToolOutput(
     } else if (payload.text case final text?) {
       output.add({'type': 'input_text', 'text': text});
     }
+  }
+  for (final audio in result.audios) {
+    final payload = await attachments.encode(audio);
+    if (payload.isAudio) {
+      output.add({'type': 'input_audio', 'audio_url': payload.dataUri});
+    } else if (payload.text case final text?) {
+      output.add({'type': 'input_text', 'text': text});
+    }
+  }
+  for (final video in result.videos) {
+    output.add({
+      'type': 'input_text',
+      'text': unsupportedProtocolMediaNotice(
+        video,
+        protocolLabel: 'OpenAI Responses',
+        isAudio: false,
+        modelEnabled: attachments.supportsVideo,
+      ),
+    });
   }
   return output;
 }

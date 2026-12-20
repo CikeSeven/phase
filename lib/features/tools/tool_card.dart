@@ -34,6 +34,7 @@ import 'subagent_tool_presentation.dart';
 import 'tool_browser_panel.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_call_display.dart';
+import 'tool_media_panel.dart';
 import 'tool_code_view.dart';
 import 'tool_diff.dart';
 import 'tool_diff_view.dart';
@@ -479,6 +480,9 @@ class _ToolCardState extends State<ToolCard>
             return summary;
           }
           if (askQuestionToolRightSummary(record) case final String summary) {
+            return summary;
+          }
+          if (readFileMediaRightSummary(record) case final String summary) {
             return summary;
           }
         }
@@ -1086,14 +1090,20 @@ class _ToolCardState extends State<ToolCard>
     if (record.toolName == 'read_file' ||
         record.toolName == 'write_file' ||
         record.toolName == 'edit_file') {
-      final handledImages = record.toolName == 'read_file' && !failed
-          ? artifacts
-                .where((e) => e.artifact.isImage)
-                .map((e) => e.artifact.id)
-                .toSet()
+      final readMedia = record.toolName == 'read_file' && !failed
+          ? parseReadFileMediaResult(record)
+          : null;
+      final handledIds = record.toolName == 'read_file' && !failed
+          ? {
+              for (final e in artifacts)
+                if (e.artifact.isImage ||
+                    (readMedia != null &&
+                        (e.artifact.isAudio || e.artifact.isVideo)))
+                  e.artifact.id,
+            }
           : const <String>{};
       final extra = artifacts
-          .where((e) => !handledImages.contains(e.artifact.id))
+          .where((e) => !handledIds.contains(e.artifact.id))
           .toList();
       return wrapWithExtras(
         _buildFilePanel(context, record, display, artifacts),
@@ -1571,6 +1581,24 @@ class _ToolCardState extends State<ToolCard>
                   : (tag) => widget.onOpenImage!(entry.artifact, tag),
             ),
         ],
+      );
+    }
+
+    final readMedia = record.toolName == 'read_file'
+        ? parseReadFileMediaResult(record)
+        : null;
+    if (readMedia != null) {
+      final mediaArtifact = artifacts
+          .where(
+            (e) => readMedia.isAudio ? e.artifact.isAudio : e.artifact.isVideo,
+          )
+          .firstOrNull
+          ?.artifact;
+      return ToolReadMediaPanel(
+        record: record,
+        summary: readMedia,
+        artifact: mediaArtifact,
+        onOpenArtifact: widget.onOpenArtifact,
       );
     }
 
@@ -2967,7 +2995,13 @@ class _ToolCardState extends State<ToolCard>
             key: ValueKey('tool-artifact-${artifact.id}'),
             style: AppControlStyle.secondaryOutlined(context, compact: true),
             icon: QiaoyueIcon(
-              artifact.isImage ? QiaoyueIcons.image : QiaoyueIcons.attach,
+              artifact.isImage
+                  ? QiaoyueIcons.image
+                  : artifact.isAudio
+                  ? QiaoyueIcons.fileAudio
+                  : artifact.isVideo
+                  ? QiaoyueIcons.video
+                  : QiaoyueIcons.attach,
               size: 15,
             ),
             label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),

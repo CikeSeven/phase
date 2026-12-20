@@ -87,6 +87,8 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
         await buildResponsesPayload(
           request,
           supportsImages: modelSupportsImages(_profile, request.modelId),
+          supportsAudio: modelSupportsAudio(_profile, request.modelId),
+          supportsVideo: modelSupportsVideo(_profile, request.modelId),
           supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
         );
     final uri = resolveEndpoint(_profile.baseUrl, 'responses');

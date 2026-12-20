@@ -24,9 +24,15 @@ import '../sse_transport.dart';
 Future<Map<String, dynamic>> buildGooglePayload(
   ChatRequest request, {
   bool supportsImages = true,
+  bool supportsAudio = false,
+  bool supportsVideo = false,
   bool supportsReasoning = true,
 }) async {
-  final attachments = RequestAttachmentEncoder(supportsImages: supportsImages);
+  final attachments = RequestAttachmentEncoder(
+    supportsImages: supportsImages,
+    supportsAudio: supportsAudio,
+    supportsVideo: supportsVideo,
+  );
   final multimodalToolResults = _supportsMultimodalFunctionResponse(
     request.modelId,
   );
@@ -162,6 +168,36 @@ Future<List<Map<String, dynamic>>> _googleParts(
         } else if (payload.text case final text?) {
           parts.add({'text': text});
         }
+      case ResolvedAudio(:final attachment):
+        final payload = await attachments.encode(attachment);
+        if (payload.isAudio) {
+          if (payload.metadataTag case final tag?) {
+            parts.add({'text': tag});
+          }
+          parts.add({
+            'inline_data': {
+              'mime_type': payload.mimeType,
+              'data': payload.base64Data,
+            },
+          });
+        } else if (payload.text case final text?) {
+          parts.add({'text': text});
+        }
+      case ResolvedVideo(:final attachment):
+        final payload = await attachments.encode(attachment);
+        if (payload.isVideo) {
+          if (payload.metadataTag case final tag?) {
+            parts.add({'text': tag});
+          }
+          parts.add({
+            'inline_data': {
+              'mime_type': payload.mimeType,
+              'data': payload.base64Data,
+            },
+          });
+        } else if (payload.text case final text?) {
+          parts.add({'text': text});
+        }
       case ResolvedToolCall(
         :final callId,
         :final toolName,
@@ -178,13 +214,17 @@ Future<List<Map<String, dynamic>>> _googleParts(
             'thoughtSignature': providerData!['thoughtSignature'],
         });
       case ResolvedToolResult(:final callId, :final isError):
-        final imageParts = <Map<String, dynamic>>[];
+        final mediaParts = <Map<String, dynamic>>[];
         final text = StringBuffer(toolResultTextWithOmittedImages(part));
         if (multimodalToolResults) {
-          for (final image in part.images) {
-            final payload = await attachments.encode(image);
-            if (payload.isImage) {
-              imageParts.add({
+          for (final media in [
+            ...part.images,
+            ...part.audios,
+            ...part.videos,
+          ]) {
+            final payload = await attachments.encode(media);
+            if (payload.isImage || payload.isAudio || payload.isVideo) {
+              mediaParts.add({
                 'inlineData': {
                   'mimeType': payload.mimeType,
                   'data': payload.base64Data,
@@ -204,7 +244,7 @@ Future<List<Map<String, dynamic>>> _googleParts(
             'response': isError
                 ? {'error': text.toString()}
                 : {'result': text.toString()},
-            if (imageParts.isNotEmpty) 'parts': imageParts,
+            if (mediaParts.isNotEmpty) 'parts': mediaParts,
           },
         });
       case ResolvedReasoning():

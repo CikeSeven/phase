@@ -89,6 +89,8 @@ class AnthropicMessagesProvider implements CloseableAiProvider {
         await buildAnthropicPayload(
           request,
           supportsImages: modelSupportsImages(_profile, request.modelId),
+          supportsAudio: modelSupportsAudio(_profile, request.modelId),
+          supportsVideo: modelSupportsVideo(_profile, request.modelId),
           supportsReasoning: modelSupportsReasoning(_profile, request.modelId),
           cacheRetention: _profile.gatewayConfig.anthropicCacheRetention,
         );

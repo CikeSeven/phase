@@ -28,10 +28,16 @@ import '../tool_result_images.dart';
 Future<Map<String, dynamic>> buildAnthropicPayload(
   ChatRequest request, {
   bool supportsImages = true,
+  bool supportsAudio = false,
+  bool supportsVideo = false,
   bool supportsReasoning = true,
   AnthropicCacheRetention cacheRetention = AnthropicCacheRetention.short,
 }) async {
-  final attachments = RequestAttachmentEncoder(supportsImages: supportsImages);
+  final attachments = RequestAttachmentEncoder(
+    supportsImages: supportsImages,
+    supportsAudio: supportsAudio,
+    supportsVideo: supportsVideo,
+  );
   var maxTokens = request.maxOutputTokens ?? 8192;
   Map<String, dynamic>? thinking;
   final thinkingEnabled =
@@ -192,6 +198,26 @@ Future<List<Map<String, dynamic>>> _anthropicBlocks(
           await attachments.encode(attachment),
         );
         if (block != null) blocks.add(block);
+      case ResolvedAudio(:final attachment):
+        blocks.add({
+          'type': 'text',
+          'text': unsupportedProtocolMediaNotice(
+            attachment,
+            protocolLabel: 'Anthropic Messages',
+            isAudio: true,
+            modelEnabled: attachments.supportsAudio,
+          ),
+        });
+      case ResolvedVideo(:final attachment):
+        blocks.add({
+          'type': 'text',
+          'text': unsupportedProtocolMediaNotice(
+            attachment,
+            protocolLabel: 'Anthropic Messages',
+            isAudio: false,
+            modelEnabled: attachments.supportsVideo,
+          ),
+        });
       case ResolvedReasoning(:final providerData):
         // 三档：同模型且带签名 → 原样回传；跨模型 → 就地降级成普通文本；
         // 没签名也没内容 → 丢弃。签名只对生成它的模型有效，跨模型送回去
@@ -257,14 +283,36 @@ Future<Object> _anthropicToolResultContent(
   RequestAttachmentEncoder attachments,
 ) async {
   final text = toolResultTextWithOmittedImages(result);
-  if (result.images.isEmpty) return text;
-  // 图片留在对应的 tool_result 内，不追加独立 user 消息。
+  if (!result.hasMedia) return text;
+  // 图片留在对应的 tool_result 内，不追加独立 user 消息；音频与视频按协议不支持明确说明。
   final content = <Map<String, dynamic>>[
     if (text.isNotEmpty) {'type': 'text', 'text': text},
   ];
   for (final image in result.images) {
     final block = _anthropicAttachmentBlock(await attachments.encode(image));
     if (block != null) content.add(block);
+  }
+  for (final audio in result.audios) {
+    content.add({
+      'type': 'text',
+      'text': unsupportedProtocolMediaNotice(
+        audio,
+        protocolLabel: 'Anthropic Messages',
+        isAudio: true,
+        modelEnabled: attachments.supportsAudio,
+      ),
+    });
+  }
+  for (final video in result.videos) {
+    content.add({
+      'type': 'text',
+      'text': unsupportedProtocolMediaNotice(
+        video,
+        protocolLabel: 'Anthropic Messages',
+        isAudio: false,
+        modelEnabled: attachments.supportsVideo,
+      ),
+    });
   }
   return content;
 }

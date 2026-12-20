@@ -159,6 +159,28 @@ class _ProviderModelRowState extends State<ProviderModelRow> {
                                 ),
                               ),
                             ),
+                            _MiniToggleTag(
+                              key: ValueKey('audio-${model.id}'),
+                              label: '音频',
+                              active: model.supportsAudio,
+                              enabled: widget.enabled,
+                              onTap: () => widget.onModelChanged(
+                                model.withSettings(
+                                  supportsAudio: !model.supportsAudio,
+                                ),
+                              ),
+                            ),
+                            _MiniToggleTag(
+                              key: ValueKey('video-${model.id}'),
+                              label: '视频',
+                              active: model.supportsVideo,
+                              enabled: widget.enabled,
+                              onTap: () => widget.onModelChanged(
+                                model.withSettings(
+                                  supportsVideo: !model.supportsVideo,
+                                ),
+                              ),
+                            ),
                             if (model.supportsReasoning)
                               const _MiniToggleTag(
                                 label: '推理',

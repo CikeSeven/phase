@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../core/media/media_input_spec.dart';
 import '../data/models/api_protocol.dart';
 import '../data/models/chat_request.dart';
 import '../data/models/openai_compat.dart';
@@ -51,6 +52,17 @@ String? _extractLargeImageDataString(Map<Object?, Object?> map) {
     return imageUrl['url'] as String;
   }
   if (imageUrl is String) return imageUrl;
+  final audioUrl = map['audio_url'];
+  if (audioUrl is String) return audioUrl;
+  final inputAudio = map['input_audio'];
+  if (inputAudio is Map && inputAudio['data'] is String) {
+    return inputAudio['data'] as String;
+  }
+  final videoUrl = map['video_url'];
+  if (videoUrl is Map && videoUrl['url'] is String) {
+    return videoUrl['url'] as String;
+  }
+  if (videoUrl is String) return videoUrl;
   final source = map['source'];
   if (source is Map && source['data'] is String) {
     return source['data'] as String;
@@ -60,6 +72,22 @@ String? _extractLargeImageDataString(Map<Object?, Object?> map) {
     return inlineData['data'] as String;
   }
   return null;
+}
+
+String? _inlineMediaMimeType(Map<Object?, Object?> map) {
+  final inlineData = map['inline_data'] ?? map['inlineData'];
+  if (inlineData is Map) {
+    final mime = inlineData['mime_type'] ?? inlineData['mimeType'];
+    if (mime is String) return mime.toLowerCase();
+  }
+  return null;
+}
+
+int _estimatedDecodedBytes(String? data) {
+  if (data == null || data.isEmpty) return 0;
+  final comma = data.startsWith('data:') ? data.indexOf(',') : -1;
+  final payloadLen = comma >= 0 ? data.length - comma - 1 : data.length;
+  return (payloadLen * 3) ~/ 4;
 }
 
 /// 复用适配器编码器；此负载也是随后真正发送的负载，计量不另写协议规则。
@@ -102,6 +130,8 @@ class RequestPlan {
       'protocol': profile.protocol.name,
       'endpoint': profile.baseUrl,
       'images': modelSupportsImages(profile, request.modelId),
+      if (modelSupportsAudio(profile, request.modelId)) 'audio': true,
+      if (modelSupportsVideo(profile, request.modelId)) 'video': true,
       'reasoning': modelSupportsReasoning(profile, request.modelId),
       'parameters': params,
       'system': request.systemPrompt,
@@ -140,6 +170,8 @@ class RequestPlan {
       'protocol': profile.protocol.name,
       'parameters': params,
       'supportsImages': modelSupportsImages(profile, request.modelId),
+      if (modelSupportsAudio(profile, request.modelId)) 'supportsAudio': true,
+      if (modelSupportsVideo(profile, request.modelId)) 'supportsVideo': true,
       'supportsReasoning': modelSupportsReasoning(profile, request.modelId),
       'endpointFingerprint': contextHash(profile.baseUrl),
       'systemFingerprint': contextHash(systemItems),
@@ -178,6 +210,27 @@ class RequestPlan {
       return copy ?? value;
     }
     if (value is Map) {
+      final inlineMime = _inlineMediaMimeType(value);
+      final isAudio =
+          value['type'] == 'input_audio' ||
+          (inlineMime != null && inlineMime.startsWith('audio/'));
+      if (isAudio) {
+        final decodedBytes = _estimatedDecodedBytes(
+          _extractLargeImageDataString(value),
+        );
+        imageTokens += estimateAudioTokens(byteLength: decodedBytes);
+        return {'audioFingerprint': _cachedImageFingerprint(value)};
+      }
+      final isVideo =
+          value['type'] == 'video_url' ||
+          (inlineMime != null && inlineMime.startsWith('video/'));
+      if (isVideo) {
+        final decodedBytes = _estimatedDecodedBytes(
+          _extractLargeImageDataString(value),
+        );
+        imageTokens += estimateVideoTokens(byteLength: decodedBytes);
+        return {'videoFingerprint': _cachedImageFingerprint(value)};
+      }
       final isImage =
           value['type'] == 'image_url' ||
           value['type'] == 'input_image' ||
@@ -214,28 +267,38 @@ Future<RequestPlan> planRequest(
   ChatRequest request,
 ) async {
   final images = modelSupportsImages(profile, request.modelId);
+  final audio = modelSupportsAudio(profile, request.modelId);
+  final video = modelSupportsVideo(profile, request.modelId);
   final reasoning = modelSupportsReasoning(profile, request.modelId);
   final payload = await switch (profile.protocol) {
     ApiProtocol.openaiCompletions => buildCompletionsPayload(
       request,
       compat: OpenAiCompat.resolve(profile.baseUrl, profile.compatOverrides),
       supportsImages: images,
+      supportsAudio: audio,
+      supportsVideo: video,
       supportsReasoning: reasoning,
     ),
     ApiProtocol.openaiResponses => buildResponsesPayload(
       request,
       supportsImages: images,
+      supportsAudio: audio,
+      supportsVideo: video,
       supportsReasoning: reasoning,
     ),
     ApiProtocol.anthropicMessages => buildAnthropicPayload(
       request,
       supportsImages: images,
+      supportsAudio: audio,
+      supportsVideo: video,
       supportsReasoning: reasoning,
       cacheRetention: profile.gatewayConfig.anthropicCacheRetention,
     ),
     ApiProtocol.googleGenerativeAi => buildGooglePayload(
       request,
       supportsImages: images,
+      supportsAudio: audio,
+      supportsVideo: video,
       supportsReasoning: reasoning,
     ),
   };

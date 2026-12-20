@@ -40,7 +40,7 @@ class ResolvedMessage {
   final bool sameModel;
 }
 
-/// 请求中的内容块：正文、思考、图片、工具调用与工具结果。
+/// 请求中的内容块：正文、思考、图片、音频、视频、工具调用与工具结果。
 sealed class ResolvedPart {
   const ResolvedPart();
 }
@@ -65,6 +65,18 @@ class ResolvedReasoning extends ResolvedPart {
 
 class ResolvedImage extends ResolvedPart {
   const ResolvedImage(this.attachment);
+
+  final Attachment attachment;
+}
+
+class ResolvedAudio extends ResolvedPart {
+  const ResolvedAudio(this.attachment);
+
+  final Attachment attachment;
+}
+
+class ResolvedVideo extends ResolvedPart {
+  const ResolvedVideo(this.attachment);
 
   final Attachment attachment;
 }
@@ -101,8 +113,12 @@ class ResolvedToolResult extends ResolvedPart {
     required this.content,
     this.isError = false,
     this.images = const [],
+    this.audios = const [],
+    this.videos = const [],
     this.visualImageTurnId,
     this.omittedImages = const [],
+    this.omittedAudios = const [],
+    this.omittedVideos = const [],
     this.artifactIds = const [],
     this.recordId,
     this.status,
@@ -123,14 +139,27 @@ class ResolvedToolResult extends ResolvedPart {
   /// Tool-produced images; persisted attachments remain the source of truth.
   final List<Attachment> images;
 
+  /// Tool-produced audio attachments (e.g. `read_file` / MCP audio).
+  final List<Attachment> audios;
+
+  /// Tool-produced video attachments (e.g. `read_file` / `generate_video` / MCP video).
+  final List<Attachment> videos;
+
   /// 宿主设备观察所属的助手轮次；同轮图片一起保留，MCP 图片不参与淘汰。
   final String? visualImageTurnId;
 
   /// 被更新观察替换的图片引用，只用于还原历史计量前缀，不发送给模型。
   final List<Attachment> omittedImages;
 
+  /// 超出合并历史媒体字节预算而被淘汰的音频与视频引用，仅用于生成省略占位文本。
+  final List<Attachment> omittedAudios;
+  final List<Attachment> omittedVideos;
+
   /// 摘要保留的产物引用；不改变协议的原始结果内容。
   final List<String> artifactIds;
+
+  bool get hasMedia =>
+      images.isNotEmpty || audios.isNotEmpty || videos.isNotEmpty;
 }
 
 /// 交给 [AiProvider.streamChat] 的请求。

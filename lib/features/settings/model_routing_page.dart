@@ -776,6 +776,10 @@ class _RoleRoutingCard extends StatelessWidget {
                       label: selection.supportsImages ? '支持视觉' : '纯文本',
                       active: selection.supportsImages,
                     ),
+                    if (selection.supportsAudio)
+                      const _CapabilityChip(label: '支持音频', active: true),
+                    if (selection.supportsVideo)
+                      const _CapabilityChip(label: '支持视频', active: true),
                     _CapabilityChip(
                       label: selection.supportsReasoning ? '支持思考' : '常规输出',
                       active: selection.supportsReasoning,
@@ -2043,6 +2047,8 @@ class _ModelOptionRow extends StatelessWidget {
     final caps = <String>[
       if (model.supportsTools) '工具',
       if (model.supportsImages) '视觉',
+      if (model.supportsAudio) '音频',
+      if (model.supportsVideo) '视频',
       if (model.supportsReasoning) '思考',
     ].join(' · ');
     final subtitle = caps.isEmpty ? model.id : '${model.id} · $caps';

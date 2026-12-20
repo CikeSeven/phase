@@ -110,6 +110,8 @@ class RunConfiguration {
     this.permissionRules = const [],
     this.supportsReasoning = false,
     this.supportsImages = true,
+    this.supportsAudio = false,
+    this.supportsVideo = false,
     this.supportsTools = true,
     this.generativeUiEnabled = true,
     this.writingBlockEnabled = true,
@@ -164,6 +166,8 @@ class RunConfiguration {
   final List<ToolPermissionRule> permissionRules;
   final bool supportsReasoning;
   final bool supportsImages;
+  final bool supportsAudio;
+  final bool supportsVideo;
   final bool supportsTools;
   final bool generativeUiEnabled;
   final bool writingBlockEnabled;
@@ -238,6 +242,8 @@ class RunConfiguration {
     permissionRules: permissionRules,
     supportsReasoning: supportsReasoning,
     supportsImages: supportsImages,
+    supportsAudio: supportsAudio,
+    supportsVideo: supportsVideo,
     supportsTools: supportsTools,
     generativeUiEnabled: generativeUiEnabled ?? this.generativeUiEnabled,
     writingBlockEnabled: writingBlockEnabled ?? this.writingBlockEnabled,
@@ -281,6 +287,8 @@ class RunConfiguration {
     'permissionRules': permissionRules.map((rule) => rule.toJson()).toList(),
     'supportsReasoning': supportsReasoning,
     'supportsImages': supportsImages,
+    if (supportsAudio) 'supportsAudio': supportsAudio,
+    if (supportsVideo) 'supportsVideo': supportsVideo,
     'supportsTools': supportsTools,
     'generativeUiEnabled': generativeUiEnabled,
     'writingBlockEnabled': writingBlockEnabled,
@@ -349,6 +357,8 @@ class RunConfiguration {
     systemPrompt: json['systemPrompt'] as String? ?? '',
     supportsReasoning: json['supportsReasoning'] as bool? ?? false,
     supportsImages: json['supportsImages'] as bool? ?? true,
+    supportsAudio: json['supportsAudio'] as bool? ?? false,
+    supportsVideo: json['supportsVideo'] as bool? ?? false,
     supportsTools: json['supportsTools'] as bool? ?? true,
     generativeUiEnabled: json['generativeUiEnabled'] as bool? ?? true,
     writingBlockEnabled: json['writingBlockEnabled'] as bool? ?? true,

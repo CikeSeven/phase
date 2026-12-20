@@ -8,6 +8,8 @@ class ChatModelSelection {
     required this.model,
     required this.supportsReasoning,
     required this.supportsImages,
+    this.supportsAudio = false,
+    this.supportsVideo = false,
     required this.supportsTools,
     required this.effort,
   });
@@ -23,6 +25,12 @@ class ChatModelSelection {
 
   /// 当前模型是否声明支持图片输入；false 时附件入口拦截图片。
   final bool supportsImages;
+
+  /// 当前模型是否声明支持原生音频输入；默认关闭，避免向不支持音频的端点发送非法音频块。
+  final bool supportsAudio;
+
+  /// 当前模型是否声明支持原生视频输入；默认关闭，超限或不支持时自动降级为路径引用。
+  final bool supportsVideo;
 
   final ReasoningEffort effort;
 }
@@ -41,6 +49,8 @@ ChatModelSelection describeChatModelSelection({
     effort: effort,
     supportsReasoning: configured?.supportsReasoning ?? true,
     supportsImages: configured?.supportsImages ?? true,
+    supportsAudio: configured?.supportsAudio ?? false,
+    supportsVideo: configured?.supportsVideo ?? false,
     supportsTools: configured?.supportsTools ?? true,
   );
 }

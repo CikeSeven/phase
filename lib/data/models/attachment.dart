@@ -1,5 +1,5 @@
-/// 附件类型：图片、视频、路径引用文件、历史文本/文档附件与工具执行产物。
-enum AttachmentKind { image, text, pdf, docx, artifact, file, video }
+/// 附件类型：图片、音频、视频、路径引用文件、历史文本/文档附件与工具执行产物。
+enum AttachmentKind { image, text, pdf, docx, artifact, file, video, audio }
 
 AttachmentKind attachmentKindFromName(String name) {
   for (final kind in AttachmentKind.values) {
@@ -60,13 +60,21 @@ class Attachment {
       kind == AttachmentKind.image ||
       (kind == AttachmentKind.artifact && mimeType.startsWith('image/'));
 
+  bool get isAudio =>
+      kind == AttachmentKind.audio ||
+      ((kind == AttachmentKind.artifact || kind == AttachmentKind.file) &&
+          mimeType.startsWith('audio/'));
+
   bool get isVideo =>
       kind == AttachmentKind.video ||
-      (kind == AttachmentKind.artifact && mimeType.startsWith('video/'));
+      ((kind == AttachmentKind.artifact || kind == AttachmentKind.file) &&
+          mimeType.startsWith('video/'));
 
-  /// 仅向模型传递路径与元数据的附件（任意格式文件或视频）。
+  /// 携带本地路径与元数据的附件（任意格式文件、音频或视频）。
   bool get isPathReference =>
-      kind == AttachmentKind.file || kind == AttachmentKind.video;
+      kind == AttachmentKind.file ||
+      kind == AttachmentKind.video ||
+      kind == AttachmentKind.audio;
 
   /// 历史文档类附件：内容以抽取文本参与请求。
   bool get isDocument =>

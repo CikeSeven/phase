@@ -74,6 +74,7 @@ import '../../subagent/subagent_runner.dart';
 import '../../tasks/command_task_controller.dart';
 import '../../tasks/task_tools.dart';
 import '../../tools/ask_question_tool.dart';
+import '../../tools/file_tools.dart';
 import '../../tools/search_tools.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_discovery_layers.dart';
@@ -544,6 +545,8 @@ class ChatToolRuntimeFactory {
     ConversationMode conversationMode = ConversationMode.agent,
     required bool supportsTools,
     required bool supportsImages,
+    bool supportsAudio = false,
+    bool supportsVideo = false,
     required Set<String> mcpServerIds,
     required List<SkillSnapshot> skillSnapshots,
     required WorkspaceSnapshot? workspace,
@@ -643,6 +646,11 @@ class ChatToolRuntimeFactory {
           ShellTool(workspace: workspace)
         else if (tool is WorkspaceSearchTool)
           WorkspaceSearchTool(findFiles: tool.findFiles, workspace: workspace)
+        else if (tool is ReadFileTool)
+          ReadFileTool(
+            supportsAudio: supportsAudio,
+            supportsVideo: supportsVideo,
+          )
         else
           tool,
       ?skill,
@@ -1098,6 +1106,11 @@ class ChatToolRuntimeFactory {
               tool.driver,
               supportsImages: config.supportsImages,
               observer: tool.observer,
+            )
+          else if (tool is ReadFileTool)
+            ReadFileTool(
+              supportsAudio: config.supportsAudio,
+              supportsVideo: config.supportsVideo,
             )
           else
             tool,

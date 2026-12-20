@@ -389,14 +389,16 @@ class SubAgentLoopHost implements AgentLoopHost {
     );
 
     final projectedText = toolResultText(record);
-    final attachedImages = await _loadNewImageArtifacts(record.artifacts);
+    final media = await _loadNewMediaArtifacts(record.artifacts);
     final isError = record.status != ToolCallStatus.succeeded;
     _pendingToolResults.add(
       ResolvedToolResult(
         callId: call.callId,
         content: projectedText,
         isError: isError,
-        images: attachedImages,
+        images: media.images,
+        audios: media.audios,
+        videos: media.videos,
         artifactIds: record.artifacts,
         recordId: record.id,
         status: record.status.name,
@@ -432,19 +434,42 @@ class SubAgentLoopHost implements AgentLoopHost {
     }
   }
 
-  Future<List<Attachment>> _loadNewImageArtifacts(
-    List<String> artifactIds,
-  ) async {
-    if (!selection.supportsImages || artifactIds.isEmpty) return const [];
+  Future<
+    ({
+      List<Attachment> images,
+      List<Attachment> audios,
+      List<Attachment> videos,
+    })
+  >
+  _loadNewMediaArtifacts(List<String> artifactIds) async {
+    if (artifactIds.isEmpty ||
+        (!selection.supportsImages &&
+            !selection.supportsAudio &&
+            !selection.supportsVideo)) {
+      return (
+        images: const <Attachment>[],
+        audios: const <Attachment>[],
+        videos: const <Attachment>[],
+      );
+    }
     final all = await parentContext.storage.attachments(
       childRun.conversationId,
     );
     final wanted = artifactIds.toSet();
-    return [
-      for (final item in all)
-        if (wanted.contains(item.id) && item.mimeType.startsWith('image/'))
-          item,
-    ];
+    final images = <Attachment>[];
+    final audios = <Attachment>[];
+    final videos = <Attachment>[];
+    for (final item in all) {
+      if (!wanted.contains(item.id)) continue;
+      if (selection.supportsImages && item.isImage) {
+        images.add(item);
+      } else if (selection.supportsAudio && item.isAudio) {
+        audios.add(item);
+      } else if (selection.supportsVideo && item.isVideo) {
+        videos.add(item);
+      }
+    }
+    return (images: images, audios: audios, videos: videos);
   }
 
   void _recordStep(SubAgentStepDigest step) {

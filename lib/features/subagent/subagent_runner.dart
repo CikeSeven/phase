@@ -24,6 +24,7 @@ import '../browser/browser_tool.dart';
 import '../chat/chat_model_selection.dart';
 import '../execution/execution_controller.dart';
 import '../tools/agent_loop.dart';
+import '../tools/file_tools.dart';
 import '../tools/search_tools.dart';
 import '../tools/tool.dart';
 import '../tools/tool_executor.dart';
@@ -335,6 +336,13 @@ class SubAgentRunner {
               observer: tool.observer,
             ),
           );
+        } else if (tool is ReadFileTool) {
+          childToolList.add(
+            ReadFileTool(
+              supportsAudio: childSelection.supportsAudio,
+              supportsVideo: childSelection.supportsVideo,
+            ),
+          );
         } else {
           childToolList.add(tool);
         }
@@ -409,6 +417,8 @@ class SubAgentRunner {
         permissionRules: parentConfig.permissionRules,
         supportsReasoning: childSelection.supportsReasoning,
         supportsImages: childSelection.supportsImages,
+        supportsAudio: childSelection.supportsAudio,
+        supportsVideo: childSelection.supportsVideo,
         supportsTools: childSelection.supportsTools,
         compatOverrides: childSelection.profile.compatOverrides,
       );

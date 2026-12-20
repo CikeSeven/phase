@@ -10,6 +10,7 @@ import 'package:phase/core/widgets/app_dropdown.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/features/providers_config/provider_model_dialog.dart';
 import 'package:phase/features/providers_config/provider_model_editor.dart';
 
 import 'provider_test_harness.dart';
@@ -383,5 +384,83 @@ void main() {
       expect(changed.last.contextWindow, isNull);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '音频与视频能力标签与添加弹窗在 320dp / 2x 字号 ${dark ? '深色' : '浅色'} 下可切换且无溢出',
+      (tester) async {
+        final changed = <ProfileModel>[];
+        await pumpEditor(
+          tester,
+          models: const [
+            ProfileModel(id: 'gemini-3-pro-preview-very-long-model-id'),
+          ],
+          size: const Size(320, 720),
+          scale: 2,
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+          onModelChanged: changed.add,
+        );
+
+        final audioTag = keyed('audio-gemini-3-pro-preview-very-long-model-id');
+        final videoTag = keyed('video-gemini-3-pro-preview-very-long-model-id');
+        await tester.ensureVisible(audioTag);
+        await tester.tap(audioTag);
+        await tester.pump();
+        expect(changed.last.supportsAudio, isTrue);
+
+        await tester.ensureVisible(videoTag);
+        await tester.tap(videoTag);
+        await tester.pump();
+        expect(changed.last.supportsVideo, isTrue);
+        expect(tester.takeException(), isNull);
+
+        ProfileModel? created;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: dark ? AppTheme.dark() : AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () async {
+                      created = await showAppDialog<ProfileModel>(
+                        context: context,
+                        builder: (_) =>
+                            ProviderModelDialog(containsId: (_) => false),
+                      );
+                    },
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        await tester.enterText(keyed('new-model-id'), 'gemini-2.5-flash');
+        final newAudio = keyed('new-model-audio');
+        final newVideo = keyed('new-model-video');
+        await tester.ensureVisible(newAudio);
+        await tester.tap(newAudio);
+        await tester.pump();
+        await tester.ensureVisible(newVideo);
+        await tester.tap(newVideo);
+        await tester.pump();
+        final confirm = keyed('confirm-add-model');
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+
+        expect(created?.id, 'gemini-2.5-flash');
+        expect(created?.supportsAudio, isTrue);
+        expect(created?.supportsVideo, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 }

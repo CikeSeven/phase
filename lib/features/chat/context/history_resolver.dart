@@ -58,6 +58,14 @@ class HistoryResolver {
         final record = records[part.toolCallId];
         final callId = record?.providerCallId;
         if (record == null || callId == null) continue;
+        final acceptsToolMedia =
+            (record.source?.kind != ToolSourceKind.mcp &&
+                const {
+                  'read_file',
+                  'delegate_task',
+                  'generate_video',
+                }.contains(record.toolName)) ||
+            record.source?.kind == ToolSourceKind.mcp;
         results[part.toolCallId] = ResolvedToolResult(
           recordId: record.id,
           status: record.status.name,
@@ -87,6 +95,18 @@ class HistoryResolver {
               ? [
                   for (final id in record.artifacts)
                     if (attachments[id]?.isImage == true) attachments[id]!,
+                ]
+              : const [],
+          audios: acceptsToolMedia
+              ? [
+                  for (final id in record.artifacts)
+                    if (attachments[id]?.isAudio == true) attachments[id]!,
+                ]
+              : const [],
+          videos: acceptsToolMedia
+              ? [
+                  for (final id in record.artifacts)
+                    if (attachments[id]?.isVideo == true) attachments[id]!,
                 ]
               : const [],
           content: toolResultText(
@@ -220,11 +240,18 @@ class HistoryResolver {
             final attachment = attachments[attachmentId];
             if (attachment != null) parts.add(ResolvedImage(attachment));
           case DocumentPart(:final attachmentId):
-            final text = await _resolveNonImageAttachment(
-              attachments[attachmentId],
-              attachmentTextCache,
-            );
-            if (text != null) parts.add(ResolvedText(text));
+            final attachment = attachments[attachmentId];
+            if (attachment != null && attachment.isAudio) {
+              parts.add(ResolvedAudio(attachment));
+            } else if (attachment != null && attachment.isVideo) {
+              parts.add(ResolvedVideo(attachment));
+            } else {
+              final text = await _resolveNonImageAttachment(
+                attachment,
+                attachmentTextCache,
+              );
+              if (text != null) parts.add(ResolvedText(text));
+            }
           case ToolCallPart(:final toolCallId):
             final record = records[toolCallId];
             final callId = record?.providerCallId;
@@ -314,8 +341,8 @@ class HistoryResolver {
         );
       }
     }
-    // 按阶梯高水位保留近期视觉观察轮次，旧图转入 omittedImages 供占位说明与计量前缀校验。
-    return projectVisualToolImages(resolved);
+    // 按阶梯高水位保留近期视觉观察轮次，并按合并字节高水位控制历史音视频工具结果。
+    return projectToolResultMedia(projectVisualToolImages(resolved));
   }
 
   /// 调用没有得到结果时的合成回执。

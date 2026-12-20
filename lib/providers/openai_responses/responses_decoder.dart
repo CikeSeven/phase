@@ -27,9 +27,15 @@ import 'responses_replay.dart';
 Future<Map<String, dynamic>> buildResponsesPayload(
   ChatRequest request, {
   bool supportsImages = true,
+  bool supportsAudio = false,
+  bool supportsVideo = false,
   bool supportsReasoning = true,
 }) async {
-  final attachments = RequestAttachmentEncoder(supportsImages: supportsImages);
+  final attachments = RequestAttachmentEncoder(
+    supportsImages: supportsImages,
+    supportsAudio: supportsAudio,
+    supportsVideo: supportsVideo,
+  );
   final input = <Map<String, dynamic>>[
     if (request.systemPrompt.isNotEmpty)
       {'role': 'developer', 'content': request.systemPrompt},

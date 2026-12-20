@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../../core/media/media_input_spec.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_source.dart';
 import 'ask_question_presentation.dart';
@@ -152,6 +153,23 @@ String presentToolOutput(ToolCallRecord record, String result) {
             'width',
             'height',
           });
+        }
+        if (decoded['type'] == 'audio' || decoded['type'] == 'video') {
+          final isAudio = decoded['type'] == 'audio';
+          final parts = <String>[
+            isAudio ? '已读取音频' : '已读取视频',
+            if (decoded['name'] case final String name
+                when name.trim().isNotEmpty)
+              name.trim(),
+            if (decoded['mimeType'] case final String mime
+                when mime.trim().isNotEmpty)
+              mime.trim(),
+            if (decoded['size'] case final num size when size > 0)
+              formatMediaBytes(size.toInt()),
+            if (decoded['durationSeconds'] case final num sec when sec > 0)
+              formatMediaDuration(sec.toDouble()),
+          ];
+          return parts.join(' · ');
         }
         if (decoded['text'] case final String content) {
           return _contentWithDetails(content, decoded, const {

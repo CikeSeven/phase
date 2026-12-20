@@ -2144,6 +2144,15 @@ String? _computeInspectMetric(ToolCallRecord record) {
   if (raw == null || raw.isEmpty) return null;
   switch (record.toolName) {
     case 'read_file':
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          if (decoded['type'] == 'audio') return '音频';
+          if (decoded['type'] == 'video') return '视频';
+        }
+      } on FormatException {
+        // 文本分页回执不是 JSON
+      }
       final text = _extractReadText(raw);
       if (text == null || text.isEmpty) return null;
       final lineCount = _countNewlines(text.trimRight()) + 1;
@@ -2523,14 +2532,29 @@ bool _isImageReadRecord(ToolCallRecord record) {
       path.endsWith('.webp') ||
       path.endsWith('.gif') ||
       path.endsWith('.bmp') ||
-      path.endsWith('.heic')) {
+      path.endsWith('.heic') ||
+      path.endsWith('.mp3') ||
+      path.endsWith('.wav') ||
+      path.endsWith('.m4a') ||
+      path.endsWith('.ogg') ||
+      path.endsWith('.opus') ||
+      path.endsWith('.flac') ||
+      path.endsWith('.aac') ||
+      path.endsWith('.mp4') ||
+      path.endsWith('.webm') ||
+      path.endsWith('.mov') ||
+      path.endsWith('.mkv') ||
+      path.endsWith('.avi')) {
     return true;
   }
   final raw = record.result;
   if (raw == null || raw.isEmpty) return false;
   try {
     final decoded = jsonDecode(raw);
-    return decoded is Map<String, dynamic> && decoded['type'] == 'image';
+    return decoded is Map<String, dynamic> &&
+        (decoded['type'] == 'image' ||
+            decoded['type'] == 'audio' ||
+            decoded['type'] == 'video');
   } on FormatException {
     return false;
   }

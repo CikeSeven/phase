@@ -10,10 +10,12 @@ class ProfileModel {
     this.displayName,
     this.enabled = true,
     // 工具与图片按原型的宽松默认开启，确定不支持的模型由用户关闭；
-    // 推理等级只有显式声明支持时才随请求下发。
+    // 推理、音频与视频仅在显式声明支持时随请求下发（对齐 Codex default_input_modalities）。
     this.supportsReasoning = false,
     this.supportsTools = true,
     this.supportsImages = true,
+    this.supportsAudio = false,
+    this.supportsVideo = false,
     this.contextWindow,
     this.maxOutputTokens,
     this.temperature,
@@ -33,6 +35,8 @@ class ProfileModel {
   final bool supportsReasoning;
   final bool supportsTools;
   final bool supportsImages;
+  final bool supportsAudio;
+  final bool supportsVideo;
 
   /// 上下文窗口用于本地预算；空值按目录、本地默认依次解析。
   /// 输出上限空值不覆盖协议默认，目录值不进入请求参数。
@@ -62,6 +66,8 @@ class ProfileModel {
     bool? supportsReasoning,
     bool? supportsTools,
     bool? supportsImages,
+    bool? supportsAudio,
+    bool? supportsVideo,
     int? contextWindow,
     int? maxOutputTokens,
     bool clearContextWindow = false,
@@ -80,6 +86,8 @@ class ProfileModel {
       supportsReasoning: supportsReasoning ?? this.supportsReasoning,
       supportsTools: supportsTools ?? this.supportsTools,
       supportsImages: supportsImages ?? this.supportsImages,
+      supportsAudio: supportsAudio ?? this.supportsAudio,
+      supportsVideo: supportsVideo ?? this.supportsVideo,
       contextWindow: clearContextWindow
           ? null
           : contextWindow ?? this.contextWindow,

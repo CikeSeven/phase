@@ -949,11 +949,18 @@ class ConversationDigestCache {
               final attachment = attachments[attachmentId];
               if (attachment != null) parts.add(ResolvedImage(attachment));
             case DocumentPart(:final attachmentId):
-              final text = await _resolveNonImageAttachment(
-                attachments[attachmentId],
-                attachmentTextCache,
-              );
-              if (text != null) parts.add(ResolvedText(text));
+              final attachment = attachments[attachmentId];
+              if (attachment != null && attachment.isAudio) {
+                parts.add(ResolvedAudio(attachment));
+              } else if (attachment != null && attachment.isVideo) {
+                parts.add(ResolvedVideo(attachment));
+              } else {
+                final text = await _resolveNonImageAttachment(
+                  attachment,
+                  attachmentTextCache,
+                );
+                if (text != null) parts.add(ResolvedText(text));
+              }
             case ToolCallPart(:final toolCallId):
               final record = toolCallCache[toolCallId];
               final callId = record?.providerCallId;
@@ -1046,7 +1053,9 @@ class ConversationDigestCache {
           );
         }
       }
-      final projected = projectVisualToolImages(resolved);
+      final projected = projectToolResultMedia(
+        projectVisualToolImages(resolved),
+      );
       return (
         fingerprint: const ContextBuilder().fingerprint(projected),
         sensitiveToolCallIds: sensitiveIds.toList(growable: false),
@@ -1776,6 +1785,14 @@ ResolvedToolResult _buildResolvedToolResult(
           }.contains(record.toolName)) ||
       visualOperationTools.contains(record.toolName) ||
       record.source?.kind == ToolSourceKind.mcp;
+  final hasMedia =
+      (record.source?.kind != ToolSourceKind.mcp &&
+          const {
+            'read_file',
+            'delegate_task',
+            'generate_video',
+          }.contains(record.toolName)) ||
+      record.source?.kind == ToolSourceKind.mcp;
   return ResolvedToolResult(
     recordId: record.id,
     status: record.status.name,
@@ -1796,6 +1813,18 @@ ResolvedToolResult _buildResolvedToolResult(
         ? [
             for (final id in record.artifacts)
               if (attachments[id]?.isImage == true) attachments[id]!,
+          ]
+        : const [],
+    audios: hasMedia
+        ? [
+            for (final id in record.artifacts)
+              if (attachments[id]?.isAudio == true) attachments[id]!,
+          ]
+        : const [],
+    videos: hasMedia
+        ? [
+            for (final id in record.artifacts)
+              if (attachments[id]?.isVideo == true) attachments[id]!,
           ]
         : const [],
     content: toolResultText(record, fallback: fallbackText),

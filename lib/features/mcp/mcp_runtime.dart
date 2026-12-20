@@ -205,6 +205,8 @@ class McpRunRuntime {
             serverName: entry.profile.name,
             transport: entry.profile.transport,
             supportsImages: run.configuration.supportsImages,
+            supportsAudio: run.configuration.supportsAudio,
+            supportsVideo: run.configuration.supportsVideo,
             invoke: (arguments, cancellation, context) => _invokeSnapshot(
               entry.profile,
               snapshot,
@@ -261,6 +263,8 @@ class McpRunRuntime {
       serverName: entry.profile.name,
       transport: entry.profile.transport,
       supportsImages: run.configuration.supportsImages,
+      supportsAudio: run.configuration.supportsAudio,
+      supportsVideo: run.configuration.supportsVideo,
       invoke: (args, cancel, ctx) =>
           _invokeSnapshot(entry.profile, snapshot, args, cancel, ctx),
     );

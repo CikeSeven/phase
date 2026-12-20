@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../../../core/media/media_input_spec.dart';
 import '../../../core/native/phase_core.dart';
 import '../../../core/native/phase_tools_client.dart';
 import '../../../data/models/chat_message.dart';
@@ -279,6 +280,14 @@ abstract final class ContextBudgetGovernance {
             historyAndSummary += estimateTextTokens(text);
           case ResolvedImage():
             attachmentsAndResults += 1024;
+          case ResolvedAudio(:final attachment):
+            attachmentsAndResults += estimateAudioTokens(
+              byteLength: attachment.size,
+            );
+          case ResolvedVideo(:final attachment):
+            attachmentsAndResults += estimateVideoTokens(
+              byteLength: attachment.size,
+            );
           case ResolvedToolCall(:final toolName, :final arguments):
             final callTokens =
                 estimateTextTokens(toolName) + estimateJsonTokens(arguments);
@@ -287,9 +296,24 @@ abstract final class ContextBudgetGovernance {
             } else {
               historyAndSummary += callTokens;
             }
-          case ResolvedToolResult(:final callId, :final content, :final images):
+          case ResolvedToolResult(
+            :final callId,
+            :final content,
+            :final images,
+            :final audios,
+            :final videos,
+          ):
             final resTokens =
-                estimateTextTokens(content) + images.length * 1024;
+                estimateTextTokens(content) +
+                images.length * 1024 +
+                audios.fold<int>(
+                  0,
+                  (sum, a) => sum + estimateAudioTokens(byteLength: a.size),
+                ) +
+                videos.fold<int>(
+                  0,
+                  (sum, v) => sum + estimateVideoTokens(byteLength: v.size),
+                );
             if (discoveryCallIds.contains(callId)) {
               toolsAndDiscovery += resTokens;
             } else {
@@ -348,8 +372,10 @@ abstract final class ContextBudgetGovernance {
       );
     }
 
-    // 1. 旧视觉截图降级（仅保留最新视觉工具图）
-    final imgDowngraded = projectVisualToolImages(current);
+    // 1. 旧视觉截图与历史工具音视频降级
+    final imgDowngraded = projectToolResultMedia(
+      projectVisualToolImages(current),
+    );
     if (_estimateMessages(imgDowngraded) < _estimateMessages(current)) {
       current = imgDowngraded;
       applied.add(ContextTrimAction.downgradeOldVisualImages);
@@ -434,10 +460,30 @@ abstract final class ContextBudgetGovernance {
           ResolvedText(:final text) => estimateTextTokens(text),
           ResolvedReasoning(:final text) => estimateTextTokens(text),
           ResolvedImage() => 1024,
+          ResolvedAudio(:final attachment) => estimateAudioTokens(
+            byteLength: attachment.size,
+          ),
+          ResolvedVideo(:final attachment) => estimateVideoTokens(
+            byteLength: attachment.size,
+          ),
           ResolvedToolCall(:final toolName, :final arguments) =>
             estimateTextTokens(toolName) + estimateJsonTokens(arguments),
-          ResolvedToolResult(:final content, :final images) =>
-            estimateTextTokens(content) + images.length * 1024,
+          ResolvedToolResult(
+            :final content,
+            :final images,
+            :final audios,
+            :final videos,
+          ) =>
+            estimateTextTokens(content) +
+                images.length * 1024 +
+                audios.fold<int>(
+                  0,
+                  (sum, a) => sum + estimateAudioTokens(byteLength: a.size),
+                ) +
+                videos.fold<int>(
+                  0,
+                  (sum, v) => sum + estimateVideoTokens(byteLength: v.size),
+                ),
         };
       }
     }

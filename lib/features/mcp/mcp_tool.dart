@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/error/failure.dart';
+import '../../../core/media/media_input_spec.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_policy.dart';
 import '../../../data/models/tool_source.dart';
@@ -15,12 +16,16 @@ class McpTool extends Tool {
     this.transport = McpTransport.streamableHttp,
     this.invoke,
     this.supportsImages = false,
+    this.supportsAudio = false,
+    this.supportsVideo = false,
   });
 
   final ToolSnapshot definition;
   final String serverName;
   final McpTransport transport;
   final bool supportsImages;
+  final bool supportsAudio;
+  final bool supportsVideo;
   final Future<Map<String, dynamic>> Function(
     Map<String, dynamic>,
     RunCancellation,
@@ -123,6 +128,96 @@ class McpTool extends Tool {
           );
           artifacts.add(artifact.id);
           text.add('图片：${artifact.name}（附件 ${artifact.id}）');
+        case 'audio':
+          if (!supportsAudio) {
+            text.add('工具返回了音频；当前模型未开启音频能力，未读取或保存音频字节。');
+            continue;
+          }
+          final rawData = block['data'];
+          if (rawData is! String) {
+            text.add('MCP 返回了无效的音频内容。');
+            continue;
+          }
+          final parsed = parseInlineMediaData(
+            rawData,
+            fallbackMimeType:
+                (block['mimeType'] ?? block['mime_type']) as String?,
+          );
+          final canonicalMime = canonicalAudioMime(parsed?.mimeType);
+          if (parsed == null || canonicalMime == null) {
+            text.add('MCP 返回了不支持的音频格式（支持 wav、mp3、m4a、webm、ogg、flac、aac）。');
+            continue;
+          }
+          final List<int> bytes;
+          try {
+            bytes = base64Decode(parsed.base64Data);
+          } on FormatException {
+            throw const McpFailure('invalidAudio', 'MCP 音频编码无效');
+          }
+          if (bytes.isEmpty) {
+            text.add('MCP 返回了空音频内容，已忽略。');
+            continue;
+          }
+          if (bytes.length > maxPromptAudioInputBytes) {
+            text.add(
+              'MCP 返回的音频超过 ${formatMediaBytes(maxPromptAudioInputBytes)} 上限，已省略。',
+            );
+            continue;
+          }
+          final ext = extensionForMediaMime(canonicalMime);
+          final artifact = await context.storage.registerBytes(
+            conversationId: context.conversationId,
+            name: 'mcp-${context.toolCallId}-${artifacts.length}$ext',
+            mimeType: canonicalMime,
+            bytes: bytes,
+          );
+          artifacts.add(artifact.id);
+          text.add('音频：${artifact.name}（附件 ${artifact.id}）');
+        case 'video':
+          if (!supportsVideo) {
+            text.add('工具返回了视频；当前模型未开启视频能力，未读取或保存视频字节。');
+            continue;
+          }
+          final rawData = block['data'];
+          if (rawData is! String) {
+            text.add('MCP 返回了无效的视频内容。');
+            continue;
+          }
+          final parsed = parseInlineMediaData(
+            rawData,
+            fallbackMimeType:
+                (block['mimeType'] ?? block['mime_type']) as String?,
+          );
+          final canonicalMime = canonicalVideoMime(parsed?.mimeType);
+          if (parsed == null || canonicalMime == null) {
+            text.add('MCP 返回了不支持的视频格式。');
+            continue;
+          }
+          final List<int> bytes;
+          try {
+            bytes = base64Decode(parsed.base64Data);
+          } on FormatException {
+            throw const McpFailure('invalidVideo', 'MCP 视频编码无效');
+          }
+          if (bytes.isEmpty) {
+            text.add('MCP 返回了空视频内容，已忽略。');
+            continue;
+          }
+          if (bytes.length > maxPromptVideoInputBytes) {
+            text.add(
+              'MCP 返回的视频超过 ${formatMediaBytes(maxPromptVideoInputBytes)} 上限，已省略。',
+            );
+            continue;
+          }
+          final ext = extensionForMediaMime(canonicalMime);
+          final artifact = await context.storage.registerBytes(
+            conversationId: context.conversationId,
+            name: 'mcp-${context.toolCallId}-${artifacts.length}$ext',
+            mimeType: canonicalMime,
+            bytes: bytes,
+          );
+          artifacts.add(artifact.id);
+          text.add('视频：${artifact.name}（附件 ${artifact.id}）');
         case 'resource':
           final resource = block['resource'];
           if (resource is! Map<String, dynamic>) {

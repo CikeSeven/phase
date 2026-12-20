@@ -243,7 +243,9 @@ class ContextMeter {
     final prefix = await planRequest(
       plan.profile,
       plan.request.copyWith(
-        messages: projectVisualToolImages(msgs.sublist(0, prefixLen)),
+        messages: projectToolResultMedia(
+          projectVisualToolImages(msgs.sublist(0, prefixLen)),
+        ),
       ),
     );
     if (_prefixFingerprintCache.length >= _maxPrefixCacheEntries) {

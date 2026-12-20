@@ -25,6 +25,8 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
   bool _supportsReasoning = true;
   bool _supportsTools = true;
   bool _supportsImages = true;
+  bool _supportsAudio = false;
+  bool _supportsVideo = false;
   bool _submitted = false;
 
   @override
@@ -42,6 +44,8 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
         supportsReasoning: _supportsReasoning,
         supportsTools: _supportsTools,
         supportsImages: _supportsImages,
+        supportsAudio: _supportsAudio,
+        supportsVideo: _supportsVideo,
       ),
     );
   }
@@ -116,6 +120,26 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
                   selected: _supportsImages,
                   onSelected: (value) => setState(() {
                     _supportsImages = value;
+                  }),
+                ),
+                CapabilityChip(
+                  key: const ValueKey('new-model-audio'),
+                  icon: QiaoyueIcons.fileAudio,
+                  label: '音频',
+                  tooltip: '该模型是否支持原生音频输入',
+                  selected: _supportsAudio,
+                  onSelected: (value) => setState(() {
+                    _supportsAudio = value;
+                  }),
+                ),
+                CapabilityChip(
+                  key: const ValueKey('new-model-video'),
+                  icon: QiaoyueIcons.video,
+                  label: '视频',
+                  tooltip: '该模型是否支持原生视频输入',
+                  selected: _supportsVideo,
+                  onSelected: (value) => setState(() {
+                    _supportsVideo = value;
                   }),
                 ),
               ],

@@ -8,9 +8,11 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
+import '../../../core/media/media_input_spec.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_policy.dart';
 import 'file_image.dart';
+import 'file_media.dart';
 import 'file_text.dart';
 import 'tool.dart';
 
@@ -18,19 +20,38 @@ const fileToolPathDescription = '文件路径（相对路径或绝对路径，�
 const _maxDocumentExtractBytes = 20 * 1024 * 1024;
 
 class ReadFileTool extends Tool {
-  const ReadFileTool();
+  const ReadFileTool({this.supportsAudio = false, this.supportsVideo = false});
+
+  final bool supportsAudio;
+  final bool supportsVideo;
+
   @override
   String get name => 'read_file';
   @override
-  String get description =>
-      '读取文件内容，支持 UTF-8 文本、PDF/DOCX 文档文本抽取及图片（JPEG、PNG、GIF、WebP、BMP）。'
-      '图片作为图像内容返回；文本与文档最多返回 2000 行或 50 KiB，大文件使用 offset/limit 分页续读。';
+  String get description {
+    final media = <String>[
+      '图片（JPEG、PNG、GIF、WebP、BMP）',
+      if (supportsAudio) '音频（WAV、MP3、M4A、WebM、OGG、FLAC、AAC）',
+      if (supportsVideo) '视频（MP4、WebM、MOV、MPEG、AVI、MKV 等，单文件上限 20 MiB）',
+    ];
+    final returned = <String>[
+      '图片',
+      if (supportsAudio) '音频',
+      if (supportsVideo) '视频',
+    ];
+    return '读取文件内容，支持 UTF-8 文本、PDF/DOCX 文档文本抽取及${media.join('、')}。'
+        '${returned.join('与')}作为原生媒体内容返回；文本与文档最多返回 2000 行或 50 KiB，大文件使用 offset/limit 分页续读。';
+  }
+
   @override
   String get promptSnippet => '读取文件内容';
   @override
-  List<String> get promptGuidelines => const [
-    '查看文本、PDF/DOCX 文档或图片使用 read_file；优先使用相对路径；大文件按 offset 续读。',
-  ];
+  List<String> get promptGuidelines {
+    final extras = [if (supportsAudio) '音频', if (supportsVideo) '视频'];
+    final suffix = extras.isEmpty ? '或图片' : '、图片、${extras.join('或')}';
+    return ['查看文本、PDF/DOCX 文档$suffix使用 read_file；优先使用相对路径；大文件按 offset 续读。'];
+  }
+
   @override
   Map<String, dynamic> get inputSchema => const {
     'type': 'object',
@@ -75,9 +96,15 @@ class ReadFileTool extends Tool {
     cancellation.throwIfCancelled();
     final relative = path.startsWith('attachment:') ? null : _relative(path);
     final access = _access(context);
-    if (relative != null &&
-        (await access.stat(relative, cancellation)).type == 'file') {
-      final prefix = await access.readPrefix(relative, 4100, cancellation);
+    final stat = relative == null
+        ? null
+        : await access.stat(relative, cancellation);
+    if (relative != null && stat!.type == 'file') {
+      final prefix = await access.readPrefix(
+        relative,
+        mediaHeaderProbeBytes,
+        cancellation,
+      );
       if (readImageMimeType(prefix) != null) {
         final temporary = await access.temporary();
         try {
@@ -90,6 +117,51 @@ class ReadFileTool extends Tool {
             cancellation,
           );
           if (image != null) return image;
+        } finally {
+          await temporary.delete(recursive: true);
+        }
+      }
+      final audioMime = detectAudioMimeType(prefix, path: relative);
+      final videoMime = audioMime == null
+          ? detectVideoMimeType(prefix, path: relative)
+          : null;
+      if (audioMime != null || videoMime != null) {
+        if (audioMime != null && !supportsAudio) {
+          throw const FileToolException(
+            'audioNotSupported',
+            '当前模型未开启音频输入能力，无法直接读取音频文件（可在模型设置中开启「音频」能力，或通过命令行工具处理）',
+          );
+        }
+        if (videoMime != null && !supportsVideo) {
+          throw const FileToolException(
+            'videoNotSupported',
+            '当前模型未开启视频输入能力，无法直接读取视频文件（可在模型设置中开启「视频」能力，或通过命令行工具处理）',
+          );
+        }
+        final limit = audioMime != null
+            ? maxPromptAudioInputBytes
+            : maxPromptVideoInputBytes;
+        if (stat.size > limit) {
+          throw FileToolException(
+            audioMime != null ? 'audioTooLarge' : 'videoTooLarge',
+            '${audioMime != null ? '音频' : '视频'}文件超过 ${formatMediaBytes(limit)} 上限，无法直接读取',
+          );
+        }
+        final temporary = await access.temporary();
+        try {
+          final ext = extensionForMediaMime(audioMime ?? videoMime!);
+          final mediaFile = File(p.join(temporary.path, 'media$ext'));
+          await access.exportPath(relative, mediaFile.path, cancellation);
+          final media = await readMediaFileOnDisk(
+            mediaFile,
+            p.basename(relative),
+            context,
+            cancellation,
+            supportsAudio: supportsAudio,
+            supportsVideo: supportsVideo,
+            mimeTypeHint: audioMime ?? videoMime,
+          );
+          if (media != null) return media;
         } finally {
           await temporary.delete(recursive: true);
         }
@@ -123,6 +195,18 @@ class ReadFileTool extends Tool {
       cancellation,
     );
     if (image != null) return image;
+    if (attachment.extractedTextPath == null) {
+      final media = await readMediaFileOnDisk(
+        file,
+        attachment.name,
+        context,
+        cancellation,
+        supportsAudio: supportsAudio,
+        supportsVideo: supportsVideo,
+        mimeTypeHint: attachment.mimeType,
+      );
+      if (media != null) return media;
+    }
     if (attachment.extractedTextPath == null) {
       final documentExt =
           _documentExtension(attachment.name) ?? _documentExtension(file.path);

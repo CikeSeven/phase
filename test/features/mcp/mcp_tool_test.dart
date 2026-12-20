@@ -62,10 +62,17 @@ void main() {
       attachments: [],
     );
   });
-  McpTool tool(Map<String, dynamic> result, {bool images = false}) => McpTool(
+  McpTool tool(
+    Map<String, dynamic> result, {
+    bool images = false,
+    bool audio = false,
+    bool video = false,
+  }) => McpTool(
     definition: mcpToolSnapshot(fixture.profile(), fixture.tool()),
     serverName: '样本',
     supportsImages: images,
+    supportsAudio: audio,
+    supportsVideo: video,
     invoke: (_, _, _) async => result,
   );
 
@@ -88,23 +95,55 @@ void main() {
     expect(utf8.decode(storage.saved.single), contains('"pages":2'));
   });
 
-  test('关闭图片能力不解码无效图片；资源链接不作为本机文件读取', () async {
+  test('关闭多模态能力不解码无效媒体；资源链接不作为本机文件读取', () async {
     final outcome = await tool({
       'content': [
         {'type': 'image', 'mimeType': 'image/png', 'data': 'not-base64'},
+        {'type': 'audio', 'mimeType': 'audio/wav', 'data': 'not-base64'},
+        {'type': 'video', 'mimeType': 'video/mp4', 'data': 'not-base64'},
         {
           'type': 'resource_link',
           'uri': 'file:///private/secret',
           'name': 'external',
         },
-        {'type': 'audio', 'data': 'unsupported'},
+        {'type': 'model_3d', 'data': 'unsupported'},
       ],
     }).execute({}, context, RunCancellation());
     expect(outcome.ok, isTrue);
     expect(storage.saved, isEmpty);
     expect(outcome.content, contains('当前模型已关闭图片能力'));
+    expect(outcome.content, contains('当前模型未开启音频能力'));
+    expect(outcome.content, contains('当前模型未开启视频能力'));
     expect(outcome.content, contains('未下载'));
     expect(outcome.content, contains('未支持的 MCP 内容类型'));
+  });
+
+  test('开启音视频能力时解码 MCP audio 与 video 内容块（支持 data URL 与裸 base64）', () async {
+    final wavBytes = [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00];
+    final mp4Bytes = [0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70];
+    final outcome = await tool(
+      {
+        'content': [
+          {
+            'type': 'audio',
+            'data': 'data:audio/x-wav;base64,${base64Encode(wavBytes)}',
+          },
+          {
+            'type': 'video',
+            'mimeType': 'video/mp4',
+            'data': base64Encode(mp4Bytes),
+          },
+        ],
+      },
+      audio: true,
+      video: true,
+    ).execute({}, context, RunCancellation());
+
+    expect(outcome.ok, isTrue);
+    expect(outcome.artifacts, ['artifact-1', 'artifact-2']);
+    expect(storage.saved, [wavBytes, mp4Bytes]);
+    expect(outcome.content, contains('音频：mcp-t-0.wav'));
+    expect(outcome.content, contains('视频：mcp-t-1.mp4'));
   });
 
   test('工具文件失败保留具体操作错误，应用状态写入失败仍向上传递', () async {

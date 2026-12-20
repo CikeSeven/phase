@@ -366,6 +366,8 @@ ResolvedModelRole resolveModelRole({
       model: described.model,
       supportsReasoning: described.supportsReasoning,
       supportsImages: described.supportsImages,
+      supportsAudio: described.supportsAudio,
+      supportsVideo: described.supportsVideo,
       supportsTools: described.supportsTools,
       effort: effectiveEffort,
     ),
