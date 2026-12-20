@@ -2,9 +2,11 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'model_cost.dart';
+import 'reasoning_effort.dart';
 
-/// models.dev 目录的本地瘦身表示：承载 `limit.context` / `limit.output`
-/// 与 `cost` 单价元数据，用于上下文窗口、输出预留与参考费用估算。
+/// models.dev 目录的本地瘦身表示：承载 `limit.context` / `limit.output`、
+/// `cost` 单价与 `reasoning_options` 推理等级范围元数据，用于上下文窗口、
+/// 输出预留、参考费用估算与推理等级范围解析。
 /// 数据来自社区维护的 models.dev，准确性以服务商实际行为为准；用户手填值始终优先。
 int? _positiveInt(Object? value) {
   if (value is! num || !value.isFinite || value <= 0) return null;
@@ -12,25 +14,37 @@ int? _positiveInt(Object? value) {
   return parsed > 0 ? parsed : null;
 }
 
-/// 单个模型的目录上限与单价；字段为空表示 models.dev 未提供该项。
+/// 单个模型的目录上限、单价与推理范围；字段为空表示 models.dev 未提供该项。
+///
+/// [reasoningEfforts] 语义：
+/// - `null`：目录未声明具体推理范围（如未提供 `reasoning_options`）；
+/// - `const []`：目录明确 `reasoning: false`（非推理模型）；
+/// - 非空列表：目录声明的可选推理等级（已按 [ReasoningEffort.values] 升序去重）。
 class ModelCatalogEntry {
   const ModelCatalogEntry({
     this.contextWindow,
     this.maxOutputTokens,
     this.cost,
+    this.reasoningEfforts,
   });
 
   final int? contextWindow;
   final int? maxOutputTokens;
   final ModelCostSpec? cost;
+  final List<ReasoningEffort>? reasoningEfforts;
 
   bool get isEmpty =>
-      contextWindow == null && maxOutputTokens == null && cost == null;
+      contextWindow == null &&
+      maxOutputTokens == null &&
+      cost == null &&
+      reasoningEfforts == null;
 
   Map<String, dynamic> toJson() => {
     if (contextWindow != null) 'c': contextWindow,
     if (maxOutputTokens != null) 'o': maxOutputTokens,
     if (cost != null) 'p': cost!.toJson(),
+    if (reasoningEfforts != null)
+      'r': encodeReasoningEffortsMask(reasoningEfforts!),
   };
 
   factory ModelCatalogEntry.fromJson(Map<String, dynamic> json) =>
@@ -38,7 +52,85 @@ class ModelCatalogEntry {
         contextWindow: _positiveInt(json['c']),
         maxOutputTokens: _positiveInt(json['o']),
         cost: ModelCostSpec.tryFromJson(json['p']),
+        reasoningEfforts: decodeReasoningEffortsMask(json['r']),
       );
+}
+
+/// 将 models.dev 单个模型对象的 `reasoning` / `reasoning_options` 解析为推理等级范围。
+///
+/// 规则：
+/// - `reasoning == false` → `const []`（明确不支持推理）；
+/// - `reasoning_options` 含 `effort` → 映射其枚举值（`none`→`off`、`minimal`→`low`），
+///   若同时存在 `toggle` 或 `budget_tokens.min == 0` 则补充 `off`；
+/// - 无 `effort` 但含 `budget_tokens` → 含 `low..max`，若同时存在 `toggle` 或 `min == 0` 则含 `off`；
+/// - 仅含 `toggle` → 开关两档 `[off, medium]`（兼容 qwen 等将 low 视为关闭的协议）；
+/// - 其余（`reasoning: true` 且 `reasoning_options` 为空/缺失）→ `null`（交由本地默认全档）。
+List<ReasoningEffort>? parseModelsDevReasoningEfforts(
+  Map<Object?, Object?> raw,
+) {
+  final reasoning = raw['reasoning'];
+  if (reasoning == false) return const [];
+  final options = raw['reasoning_options'];
+  if (options is! List || options.isEmpty) return null;
+
+  var hasToggle = false;
+  var hasBudget = false;
+  var budgetAllowsZero = false;
+  var hasEffortOption = false;
+  final efforts = <ReasoningEffort>{};
+
+  for (final item in options) {
+    if (item is! Map) continue;
+    switch (item['type']) {
+      case 'toggle':
+        hasToggle = true;
+      case 'budget_tokens':
+        hasBudget = true;
+        final min = item['min'];
+        if (min is num && min == 0) {
+          budgetAllowsZero = true;
+        }
+      case 'effort':
+        hasEffortOption = true;
+        final values = item['values'];
+        if (values is List) {
+          for (final entry in values) {
+            if (entry is! String) continue;
+            switch (entry.trim().toLowerCase()) {
+              case 'none':
+                efforts.add(ReasoningEffort.off);
+              case 'minimal' || 'low':
+                efforts.add(ReasoningEffort.low);
+              case 'medium':
+                efforts.add(ReasoningEffort.medium);
+              case 'high':
+                efforts.add(ReasoningEffort.high);
+              case 'xhigh':
+                efforts.add(ReasoningEffort.xhigh);
+              case 'max':
+                efforts.add(ReasoningEffort.max);
+            }
+          }
+        }
+    }
+  }
+
+  if (hasEffortOption && efforts.isNotEmpty) {
+    if (hasToggle || budgetAllowsZero) {
+      efforts.add(ReasoningEffort.off);
+    }
+    return normalizeReasoningEfforts(efforts);
+  }
+  if (hasBudget) {
+    return normalizeReasoningEfforts([
+      if (hasToggle || budgetAllowsZero) ReasoningEffort.off,
+      ...ReasoningEffort.levels,
+    ]);
+  }
+  if (hasToggle) {
+    return const [ReasoningEffort.off, ReasoningEffort.medium];
+  }
+  return null;
 }
 
 /// 命中目录单价时的定位信息。
@@ -145,8 +237,8 @@ class ModelCatalog {
     'vercel-ai-gateway': 'vercel',
   };
 
-  // 版本 3 新增 cost 单价元数据，不复用旧版无价缓存与 ETag。
-  static const _envelopeVersion = 3;
+  // 版本 4 新增 reasoningEfforts（r 位掩码）元数据，不复用旧版缓存与 ETag。
+  static const _envelopeVersion = 4;
 
   int get modelCount =>
       providers.values.fold(0, (sum, models) => sum + models.length);
@@ -156,6 +248,29 @@ class ModelCatalog {
   /// 服务商 id 排序，避免目录返回顺序影响预算。不改写请求中的模型 id。
   ModelCatalogEntry? lookup(String presetId, String modelId) {
     return _match(presetId, modelId)?.entry;
+  }
+
+  /// 查找目录声明的推理等级范围（非空）；预设服务商未收录具体选项时跨目录按同名回退。
+  List<ReasoningEffort>? lookupReasoningEfforts(
+    String presetId,
+    String modelId,
+  ) {
+    return _match(
+      presetId,
+      modelId,
+      requireReasoningEfforts: true,
+    )?.entry.reasoningEfforts;
+  }
+
+  /// 查找目录是否明确声明该模型支持推理；未知时返回 null。
+  bool? lookupSupportsReasoning(String presetId, String modelId) {
+    final efforts = _match(
+      presetId,
+      modelId,
+      requireReasoningFlag: true,
+    )?.entry.reasoningEfforts;
+    if (efforts == null) return null;
+    return efforts.isNotEmpty;
   }
 
   /// 查找可用于费用估算的目录单价：优先 `responseModelId`，其次 `requestedModelId`。
@@ -188,6 +303,8 @@ class ModelCatalog {
     String presetId,
     String modelId, {
     bool requireCost = false,
+    bool requireReasoningEfforts = false,
+    bool requireReasoningFlag = false,
   }) {
     final id = modelId.trim();
     final segment = _lastSegment(id);
@@ -197,12 +314,20 @@ class ModelCatalog {
     final candidates = index[segment];
     if (candidates == null) return null;
 
-    // 完整 ID 命中也必定在同一末段中。单价查询跳过无价项后再按原规则择优。
+    // 完整 ID 命中也必定在同一末段中。按需过滤缺项后再按原确定性规则择优。
     final preferredProvider = presetToModelsDev[presetId];
     _Candidate? best;
     var bestRank = 4;
     for (final candidate in candidates) {
       if (requireCost && candidate.entry.cost == null) continue;
+      if (requireReasoningEfforts &&
+          (candidate.entry.reasoningEfforts == null ||
+              candidate.entry.reasoningEfforts!.isEmpty)) {
+        continue;
+      }
+      if (requireReasoningFlag && candidate.entry.reasoningEfforts == null) {
+        continue;
+      }
       final rank =
           (candidate.modelId == id ? 0 : 2) +
           (candidate.providerId == preferredProvider ? 0 : 1);
@@ -241,6 +366,7 @@ class ModelCatalog {
           contextWindow: limit is Map ? _positiveInt(limit['context']) : null,
           maxOutputTokens: limit is Map ? _positiveInt(limit['output']) : null,
           cost: ModelCostSpec.fromModelsDevJson(value['cost']),
+          reasoningEfforts: parseModelsDevReasoningEfforts(value),
         );
         if (!entry.isEmpty) slimmed[key] = entry;
       }
@@ -373,3 +499,16 @@ ResolvedContextLimits resolveContextLimits({
         : null,
   );
 }
+
+/// 解析优先级：用户自定义 > models.dev 目录 > 本地统一默认（全部档位）。
+List<ReasoningEffort> resolveCatalogReasoningEfforts({
+  required String presetId,
+  required String modelId,
+  required bool supportsReasoning,
+  required List<ReasoningEffort>? userReasoningEfforts,
+  required ModelCatalog? catalog,
+}) => resolveSupportedReasoningEfforts(
+  supportsReasoning: supportsReasoning,
+  configuredEfforts: userReasoningEfforts,
+  catalogEfforts: catalog?.lookupReasoningEfforts(presetId, modelId),
+);

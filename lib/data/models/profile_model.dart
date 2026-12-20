@@ -1,5 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 
+import 'reasoning_effort.dart';
+
 part 'profile_model.g.dart';
 
 /// 服务商下的一个模型配置；能力由用户显式设置并在请求时遵守。
@@ -12,6 +14,7 @@ class ProfileModel {
     // 工具与图片按原型的宽松默认开启，确定不支持的模型由用户关闭；
     // 推理、音频与视频仅在显式声明支持时随请求下发（对齐 Codex default_input_modalities）。
     this.supportsReasoning = false,
+    this.reasoningEfforts,
     this.supportsTools = true,
     this.supportsImages = true,
     this.supportsAudio = false,
@@ -33,6 +36,14 @@ class ProfileModel {
   final bool enabled;
 
   final bool supportsReasoning;
+
+  /// 自定义支持的推理等级范围；为空时按模型默认规则解析。
+  @JsonKey(
+    fromJson: parseReasoningEffortsJson,
+    toJson: encodeReasoningEffortsJson,
+    includeIfNull: false,
+  )
+  final List<ReasoningEffort>? reasoningEfforts;
   final bool supportsTools;
   final bool supportsImages;
   final bool supportsAudio;
@@ -54,6 +65,21 @@ class ProfileModel {
 
   String get label => displayName?.isNotEmpty == true ? displayName! : id;
 
+  /// 当前模型生效的可选推理等级列表；不支持推理时为空列表。
+  ///
+  /// 优先级：用户自定义 [reasoningEfforts] > [catalogEfforts]（models.dev 目录）> 全档默认。
+  List<ReasoningEffort> effectiveReasoningEfforts({
+    List<ReasoningEffort>? catalogEfforts,
+  }) => resolveSupportedReasoningEfforts(
+    supportsReasoning: supportsReasoning,
+    configuredEfforts: reasoningEfforts,
+    catalogEfforts: catalogEfforts,
+  );
+
+  /// 是否显式覆盖了默认推理等级范围。
+  bool get hasCustomReasoningEfforts =>
+      reasoningEfforts != null && reasoningEfforts!.isNotEmpty;
+
   bool get hasSamplingOrExtraOverrides =>
       temperature != null ||
       topP != null ||
@@ -64,6 +90,8 @@ class ProfileModel {
     String? displayName,
     bool? enabled,
     bool? supportsReasoning,
+    List<ReasoningEffort>? reasoningEfforts,
+    bool clearReasoningEfforts = false,
     bool? supportsTools,
     bool? supportsImages,
     bool? supportsAudio,
@@ -79,11 +107,20 @@ class ProfileModel {
     Map<String, dynamic>? extraBody,
     bool clearExtraBody = false,
   }) {
+    final nextReasoningEfforts = clearReasoningEfforts
+        ? null
+        : reasoningEfforts != null
+        ? (() {
+            final normalized = normalizeReasoningEfforts(reasoningEfforts);
+            return normalized.isEmpty ? null : normalized;
+          })()
+        : this.reasoningEfforts;
     return ProfileModel(
       id: id,
       displayName: displayName ?? this.displayName,
       enabled: enabled ?? this.enabled,
       supportsReasoning: supportsReasoning ?? this.supportsReasoning,
+      reasoningEfforts: nextReasoningEfforts,
       supportsTools: supportsTools ?? this.supportsTools,
       supportsImages: supportsImages ?? this.supportsImages,
       supportsAudio: supportsAudio ?? this.supportsAudio,

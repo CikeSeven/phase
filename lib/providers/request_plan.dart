@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import '../core/media/media_input_spec.dart';
 import '../data/models/api_protocol.dart';
 import '../data/models/chat_request.dart';
+import '../data/models/model_catalog.dart';
 import '../data/models/openai_compat.dart';
 import '../data/models/provider_profile.dart';
 import '../data/models/tool_source.dart';
@@ -264,15 +265,21 @@ class RequestPlan {
 
 Future<RequestPlan> planRequest(
   ProviderProfile profile,
-  ChatRequest request,
-) async {
-  final images = modelSupportsImages(profile, request.modelId);
-  final audio = modelSupportsAudio(profile, request.modelId);
-  final video = modelSupportsVideo(profile, request.modelId);
-  final reasoning = modelSupportsReasoning(profile, request.modelId);
+  ChatRequest request, {
+  ModelCatalog? catalog,
+}) async {
+  final normalizedRequest = normalizeRequestReasoningEffort(
+    profile,
+    request,
+    catalog: catalog,
+  );
+  final images = modelSupportsImages(profile, normalizedRequest.modelId);
+  final audio = modelSupportsAudio(profile, normalizedRequest.modelId);
+  final video = modelSupportsVideo(profile, normalizedRequest.modelId);
+  final reasoning = modelSupportsReasoning(profile, normalizedRequest.modelId);
   final payload = await switch (profile.protocol) {
     ApiProtocol.openaiCompletions => buildCompletionsPayload(
-      request,
+      normalizedRequest,
       compat: OpenAiCompat.resolve(profile.baseUrl, profile.compatOverrides),
       supportsImages: images,
       supportsAudio: audio,
@@ -280,14 +287,14 @@ Future<RequestPlan> planRequest(
       supportsReasoning: reasoning,
     ),
     ApiProtocol.openaiResponses => buildResponsesPayload(
-      request,
+      normalizedRequest,
       supportsImages: images,
       supportsAudio: audio,
       supportsVideo: video,
       supportsReasoning: reasoning,
     ),
     ApiProtocol.anthropicMessages => buildAnthropicPayload(
-      request,
+      normalizedRequest,
       supportsImages: images,
       supportsAudio: audio,
       supportsVideo: video,
@@ -295,14 +302,14 @@ Future<RequestPlan> planRequest(
       cacheRetention: profile.gatewayConfig.anthropicCacheRetention,
     ),
     ApiProtocol.googleGenerativeAi => buildGooglePayload(
-      request,
+      normalizedRequest,
       supportsImages: images,
       supportsAudio: audio,
       supportsVideo: video,
       supportsReasoning: reasoning,
     ),
   };
-  return RequestPlan(request, freezeJson(payload), profile);
+  return RequestPlan(normalizedRequest, freezeJson(payload), profile);
 }
 
 /// Zero-copy streaming canonical SHA-256 hash: walks the JSON tree in sorted key order

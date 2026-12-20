@@ -13,10 +13,12 @@ import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/core/widgets/app_sheet.dart';
 import 'package:phase/core/widgets/qiaoyue_motion.dart';
 import 'package:phase/core/widgets/qiaoyue_primitives.dart';
+import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
 import 'package:phase/data/models/conversation_mode.dart';
+import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/model_selection.dart' as model;
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
@@ -1143,6 +1145,100 @@ void main() {
     expect(find.text('切换对话模式失败'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('目录推理范围与自定义推理范围在分段器同步生效且 320dp 2x ${dark ? '深色' : '浅色'}无溢出', (
+      tester,
+    ) async {
+      final gptProfiles = [
+        ProviderProfile(
+          id: 'openai',
+          name: 'OpenAI',
+          protocol: ApiProtocol.openaiResponses,
+          baseUrl: 'https://api.openai.com/v1',
+          presetId: 'openai',
+          models: const [
+            ProfileModel(id: 'gpt-5', supportsReasoning: true),
+            ProfileModel(
+              id: 'custom-range-model',
+              supportsReasoning: true,
+              reasoningEfforts: [
+                ReasoningEffort.off,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+              ],
+            ),
+          ],
+          createdAt: DateTime(2026),
+        ),
+      ];
+      const catalog = ModelCatalog(
+        providers: {
+          'openai': {
+            'gpt-5': ModelCatalogEntry(
+              reasoningEfforts: [
+                ReasoningEffort.low,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+              ],
+            ),
+          },
+        },
+      );
+      final host = await _pumpHost(
+        tester,
+        profiles: gptProfiles,
+        catalog: catalog,
+        values: const {
+          'last_profile_id': 'openai',
+          'last_model': 'gpt-5',
+          'last_reasoning_effort': 'off',
+        },
+        size: const Size(320, 720),
+        scale: 2,
+        dark: dark,
+      );
+      await _openPicker(tester);
+
+      // 目录声明 GPT-5 仅支持 低/中/高，历史 off 自动落到 low。
+      final gptControl = tester
+          .widget<QiaoyueSegmentedControl<ReasoningEffort>>(_effortSlider);
+      expect(gptControl.options.map((o) => o.value).toList(), const [
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ]);
+      expect(gptControl.value, ReasoningEffort.low);
+      expect(tester.widget<Text>(_effortLabel).data, ReasoningEffort.low.label);
+      expect(
+        host.container.read(modelSelectionProvider).value?.effort,
+        ReasoningEffort.low,
+      );
+
+      await _setEffort(tester, ReasoningEffort.high);
+      expect(
+        _storedEffort(host.preferences, 'openai', 'gpt-5'),
+        ReasoningEffort.high,
+      );
+
+      // 切到自定义 3 档模型，仅展示 关 / 中 / 高。
+      await _chooseModel(tester, 'openai', 'custom-range-model');
+      final customControl = tester
+          .widget<QiaoyueSegmentedControl<ReasoningEffort>>(_effortSlider);
+      expect(customControl.options.map((o) => o.value).toList(), const [
+        ReasoningEffort.off,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ]);
+      expect(customControl.value, ReasoningEffort.off);
+      await _setEffort(tester, ReasoningEffort.high);
+      expect(
+        _storedEffort(host.preferences, 'openai', 'custom-range-model'),
+        ReasoningEffort.high,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 Finder get _search => find.byKey(const ValueKey('model-search'));
@@ -1222,6 +1318,7 @@ _pumpHost(
   WidgetTester tester, {
   List<ProviderProfile>? profiles,
   List<Assistant>? assistants,
+  ModelCatalog catalog = ModelCatalog.empty,
   Map<String, Object> values = _initialValues,
   Stream<List<ProviderProfile>> Function()? profileStream,
   SettingsStorage Function(SharedPreferences)? settings,
@@ -1267,6 +1364,7 @@ _pumpHost(
       retry: (_, _) => null,
       overrides: [
         sharedPreferencesProvider.overrideWith((ref) => preferences),
+        modelCatalogProvider.overrideWith((ref) async => catalog),
         assistantRepositoryProvider.overrideWith(
           (ref) => MemoryAssistants(assistants),
         ),

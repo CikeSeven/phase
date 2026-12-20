@@ -1,4 +1,5 @@
 import '../../features/chat/chat_model_selection.dart';
+import 'model_catalog.dart';
 import 'model_selection.dart';
 import 'provider_profile.dart';
 import 'reasoning_effort.dart';
@@ -309,6 +310,7 @@ ResolvedModelRole resolveModelRole({
   required ModelRoutingConfig routing,
   required List<ProviderProfile> profiles,
   ChatModelSelection? mainSelection,
+  ModelCatalog? catalog,
 }) {
   final binding = routing.bindingFor(role);
   if (binding == null) {
@@ -350,12 +352,12 @@ ResolvedModelRole resolveModelRole({
     profile: profile,
     model: binding.modelId,
     effort: binding.reasoningEffort,
+    catalog: catalog,
   );
-  // 整理与向量模型或不支持推理的模型，推理等级归零，不向网关发送非法推理参数。
+  // 向量模型或不支持推理的模型，推理等级归零，不向网关发送非法推理参数；
+  // 聊天/摘要/子代理/记忆整理均沿用按目标模型支持范围夹逼后的生效等级。
   final effectiveEffort =
-      (role == ModelRoutingRole.memoryEmbedding ||
-          role == ModelRoutingRole.memoryConsolidation ||
-          !described.supportsReasoning)
+      (role == ModelRoutingRole.memoryEmbedding || !described.supportsReasoning)
       ? ReasoningEffort.off
       : described.effort;
   return ResolvedModelRole.resolved(
@@ -365,6 +367,7 @@ ResolvedModelRole resolveModelRole({
       profile: described.profile,
       model: described.model,
       supportsReasoning: described.supportsReasoning,
+      supportedReasoningEfforts: described.supportedReasoningEfforts,
       supportsImages: described.supportsImages,
       supportsAudio: described.supportsAudio,
       supportsVideo: described.supportsVideo,

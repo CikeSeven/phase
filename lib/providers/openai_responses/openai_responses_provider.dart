@@ -85,7 +85,7 @@ class OpenAiResponsesProvider implements CloseableAiProvider {
     final payload =
         request.preparedPayload ??
         await buildResponsesPayload(
-          request,
+          normalizeRequestReasoningEffort(_profile, request),
           supportsImages: modelSupportsImages(_profile, request.modelId),
           supportsAudio: modelSupportsAudio(_profile, request.modelId),
           supportsVideo: modelSupportsVideo(_profile, request.modelId),

@@ -7,6 +7,7 @@ import 'package:phase/core/widgets/app_dialog.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/openai_compat.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/features/providers_config/provider_preset_sheet.dart';
 import 'package:phase/features/providers_config/provider_ui.dart';
 import 'package:phase/features/providers_config/providers_page.dart';
@@ -132,6 +133,7 @@ void main() {
     );
     harness.provider.listModelsHandler = () async => const [
       ProfileModel(id: 'gpt-5'),
+      ProfileModel(id: 'gpt-4.1'),
       ProfileModel(id: 'remote-r1'),
       ProfileModel(id: 'remote-r1'),
     ];
@@ -155,6 +157,7 @@ void main() {
       compat.toJson(),
     );
     await searchModels(tester, 'gpt-5');
+    await revealProviderControl(tester, keyed('enabled-gpt-5'));
     expect(modelEnabledValue(tester, 'gpt-5'), isTrue);
     await searchModels(tester, 'legacy');
     expect(keyed('provider-model-legacy/reasoner'), findsOneWidget);
@@ -172,14 +175,22 @@ void main() {
       unorderedEquals([
         'manual-model',
         'gpt-5',
+        'gpt-4.1',
         'legacy/reasoner',
         'remote-r1',
       ]),
     );
-    // 显式能力设置优先：配置里关掉推理的模型保存后保持关闭。
+    // 显式能力设置优先：配置里关掉推理的模型保存后保持关闭；
+    // 目录明确 reasoning: false 的模型默认关闭推理，未编目模型默认开启推理。
     expect(
       saved.models
           .singleWhere((model) => model.id == 'gpt-5')
+          .supportsReasoning,
+      isFalse,
+    );
+    expect(
+      saved.models
+          .singleWhere((model) => model.id == 'gpt-4.1')
           .supportsReasoning,
       isFalse,
     );
@@ -374,9 +385,17 @@ void main() {
     final testRect = tester.getRect(keyed('test-provider'));
     expect(testRect.top, greaterThanOrEqualTo(keyRect.bottom));
 
-    // 卡片上不再有推理等级编辑。
-    expect(keyed('reasoning-gpt-5'), findsNothing);
-    expect(keyed('reasoning-level-gpt-5-high'), findsNothing);
+    // GPT-5 按 models.dev 内置目录默认仅含「低/中/高」（显示「低–高」），可弹窗扩展并持久化。
+    await revealProviderControl(tester, keyed('reasoning-gpt-5'));
+    expect(modelCapabilitySelected(tester, 'reasoning-gpt-5'), isTrue);
+    expect(keyed('model-reasoning-efforts-gpt-5'), findsOneWidget);
+    expect(find.text('低–高'), findsOneWidget);
+    await tapProviderControl(tester, keyed('model-reasoning-efforts-gpt-5'));
+    expect(find.text('推理等级范围'), findsOneWidget);
+    // 追加「超高」，保存后摘要变为「低–超高」。
+    await tapProviderControl(tester, keyed('reasoning-effort-option-xhigh'));
+    await tapProviderControl(tester, keyed('confirm-reasoning-efforts'));
+    expect(find.text('低–超高'), findsOneWidget);
 
     // 取消启用；工具/图片默认开启，点击可关闭。
     await tapProviderControl(tester, keyed('enabled-gpt-5'));
@@ -394,6 +413,12 @@ void main() {
     final model = saved.models.single;
     expect(model.enabled, isFalse);
     expect(model.supportsReasoning, isTrue);
+    expect(model.reasoningEfforts, const [
+      ReasoningEffort.low,
+      ReasoningEffort.medium,
+      ReasoningEffort.high,
+      ReasoningEffort.xhigh,
+    ]);
     expect(model.supportsTools, isFalse);
     expect(model.supportsImages, isFalse);
   });

@@ -199,6 +199,59 @@ void main() {
     expect(provider.requests.single.cacheScope, 'title:$conversationId');
   });
 
+  test('目录声明不支持关闭思考的模型生成标题时自动使用最低支持档位并放宽输出预算', () async {
+    final (conversationId, run) = await seedFirstTurn();
+    final gptProfile = ProviderProfile(
+      id: 'p-gpt',
+      name: 'OpenAI',
+      protocol: ApiProtocol.openaiResponses,
+      baseUrl: 'https://api.openai.com/v1',
+      presetId: 'openai',
+      models: const [
+        ProfileModel(id: 'gpt-5', enabled: true, supportsReasoning: true),
+      ],
+      defaultModel: 'gpt-5',
+      createdAt: DateTime(2026),
+    );
+    const catalog = ModelCatalog(
+      providers: {
+        'openai': {
+          'gpt-5': ModelCatalogEntry(
+            reasoningEfforts: [
+              ReasoningEffort.low,
+              ReasoningEffort.medium,
+              ReasoningEffort.high,
+            ],
+          ),
+        },
+      },
+    );
+    final gptSelection = describeChatModelSelection(
+      profile: gptProfile,
+      model: 'gpt-5',
+      effort: ReasoningEffort.high,
+      catalog: catalog,
+    );
+    final provider = _FakeAiProvider(
+      (_) => Stream.fromIterable(_textChunks('Riverpod 3 迁移')),
+    );
+    final generator = ConversationTitleGenerator(
+      conversations: conversations,
+      requests: requestRepo,
+      keys: SecureKeyStorage(FakeSecureStorage({'api_key_p-gpt': 'sk-test'})),
+      buildProvider: (_, _) => provider,
+      loadModelCatalog: () async => catalog,
+    );
+
+    await generator.generate(run: run, selection: gptSelection);
+
+    final thread = (await conversations.getThread(conversationId))!;
+    expect(thread.conversation.title, 'Riverpod 3 迁移');
+    expect(provider.requests, hasLength(1));
+    expect(provider.requests.single.reasoningEffort, ReasoningEffort.low);
+    expect(provider.requests.single.maxOutputTokens, 512);
+  });
+
   test('用户已手动重命名时不被迟到自动标题覆写', () async {
     final (conversationId, run) = await seedFirstTurn();
     final started = Completer<void>();

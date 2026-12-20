@@ -463,7 +463,7 @@ class OpenAiCompletionsProvider implements CloseableAiProvider {
         final basePayload =
             request.preparedPayload ??
             await buildCompletionsPayload(
-              request,
+              normalizeRequestReasoningEffort(_profile, request),
               compat: effectiveCompat,
               supportsImages: modelSupportsImages(_profile, request.modelId),
               supportsAudio: modelSupportsAudio(_profile, request.modelId),

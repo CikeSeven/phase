@@ -546,10 +546,16 @@ class ChatContextCoordinator {
       return (target: null, unavailableNotice: null, dispose: noop);
     }
     final allProfiles = await profileRepo.listProfiles();
+    final catalog =
+        modelCatalog ??
+        (loadModelCatalog != null
+            ? await loadModelCatalog!()
+            : ModelCatalog.empty);
     final resolved = resolveModelRole(
       role: ModelRoutingRole.summaryAndTitle,
       routing: routing,
       profiles: allProfiles,
+      catalog: catalog,
     );
     if (resolved.isFollowingMain) {
       return (target: null, unavailableNotice: null, dispose: noop);
@@ -566,11 +572,6 @@ class ChatContextCoordinator {
     final modelConfig = routed.profile.models
         .where((m) => m.id == routed.model)
         .firstOrNull;
-    final catalog =
-        modelCatalog ??
-        (loadModelCatalog != null
-            ? await loadModelCatalog!()
-            : ModelCatalog.empty);
     final limits = resolveContextLimits(
       presetId: routed.profile.presetId,
       modelId: routed.model,

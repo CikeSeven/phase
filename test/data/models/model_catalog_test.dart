@@ -220,6 +220,12 @@ void main() {
         isNull,
       );
       expect(ModelCatalog.tryParse('{"v":2,"providers":{}}'), isNull);
+      expect(
+        ModelCatalog.tryParse(
+          '{"v":3,"providers":{"openai":{"gpt-5":{"c":400000}}}}',
+        ),
+        isNull,
+      );
       expect(ModelCatalog.tryParse('{"v":1}'), isNull);
       expect(ModelCatalog.tryParse('[1,2]'), isNull);
       expect(

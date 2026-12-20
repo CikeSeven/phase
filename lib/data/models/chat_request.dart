@@ -210,6 +210,7 @@ class ChatRequest {
 
   ChatRequest copyWith({
     List<ResolvedMessage>? messages,
+    ReasoningEffort? reasoningEffort,
     Map<String, dynamic>? preparedPayload,
     RequestDispatchObserver? onDispatch,
     ResolvedNativeSearch? nativeSearch,
@@ -222,14 +223,17 @@ class ChatRequest {
     nativeSearch: clearNativeSearch
         ? null
         : (nativeSearch ?? this.nativeSearch),
-    reasoningEffort: reasoningEffort,
+    reasoningEffort: reasoningEffort ?? this.reasoningEffort,
     temperature: temperature,
     topP: topP,
     maxOutputTokens: maxOutputTokens,
     extraBody: extraBody,
     preparedPayload:
         preparedPayload ??
-        (messages != null || nativeSearch != null || clearNativeSearch
+        (messages != null ||
+                reasoningEffort != null ||
+                nativeSearch != null ||
+                clearNativeSearch
             ? null
             : this.preparedPayload),
     cacheScope: cacheScope,

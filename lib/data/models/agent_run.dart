@@ -16,6 +16,7 @@ import 'execution_scope.dart';
 import 'tool_source.dart';
 import 'mcp_server_profile.dart';
 import 'provider_gateway.dart';
+import 'reasoning_effort.dart';
 import 'web_search_settings.dart';
 
 enum RunStatus {
@@ -109,6 +110,7 @@ class RunConfiguration {
     this.toolPolicies = const {},
     this.permissionRules = const [],
     this.supportsReasoning = false,
+    this.supportedReasoningEfforts,
     this.supportsImages = true,
     this.supportsAudio = false,
     this.supportsVideo = false,
@@ -165,6 +167,9 @@ class RunConfiguration {
   final Map<String, ToolPolicy> toolPolicies;
   final List<ToolPermissionRule> permissionRules;
   final bool supportsReasoning;
+
+  /// 运行创建时冻结的模型推理等级范围快照；老快照缺失时为 null（按模型默认解析）。
+  final List<ReasoningEffort>? supportedReasoningEfforts;
   final bool supportsImages;
   final bool supportsAudio;
   final bool supportsVideo;
@@ -241,6 +246,7 @@ class RunConfiguration {
     toolPolicies: toolPolicies ?? this.toolPolicies,
     permissionRules: permissionRules,
     supportsReasoning: supportsReasoning,
+    supportedReasoningEfforts: supportedReasoningEfforts,
     supportsImages: supportsImages,
     supportsAudio: supportsAudio,
     supportsVideo: supportsVideo,
@@ -286,6 +292,11 @@ class RunConfiguration {
     },
     'permissionRules': permissionRules.map((rule) => rule.toJson()).toList(),
     'supportsReasoning': supportsReasoning,
+    if (supportedReasoningEfforts != null &&
+        supportedReasoningEfforts!.isNotEmpty)
+      'supportedReasoningEfforts': encodeReasoningEffortsJson(
+        supportedReasoningEfforts,
+      ),
     'supportsImages': supportsImages,
     if (supportsAudio) 'supportsAudio': supportsAudio,
     if (supportsVideo) 'supportsVideo': supportsVideo,
@@ -356,6 +367,9 @@ class RunConfiguration {
     ),
     systemPrompt: json['systemPrompt'] as String? ?? '',
     supportsReasoning: json['supportsReasoning'] as bool? ?? false,
+    supportedReasoningEfforts: parseReasoningEffortsJson(
+      json['supportedReasoningEfforts'],
+    ),
     supportsImages: json['supportsImages'] as bool? ?? true,
     supportsAudio: json['supportsAudio'] as bool? ?? false,
     supportsVideo: json['supportsVideo'] as bool? ?? false,

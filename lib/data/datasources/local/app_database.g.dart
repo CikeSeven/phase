@@ -717,6 +717,17 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _reasoningEffortsJsonMeta =
+      const VerificationMeta('reasoningEffortsJson');
+  @override
+  late final GeneratedColumn<String> reasoningEffortsJson =
+      GeneratedColumn<String>(
+        'reasoning_efforts_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _supportsToolsMeta = const VerificationMeta(
     'supportsTools',
   );
@@ -837,6 +848,7 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
     displayName,
     enabled,
     supportsReasoning,
+    reasoningEffortsJson,
     supportsTools,
     supportsImages,
     supportsAudio,
@@ -896,6 +908,15 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         supportsReasoning.isAcceptableOrUnknown(
           data['supports_reasoning']!,
           _supportsReasoningMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reasoning_efforts_json')) {
+      context.handle(
+        _reasoningEffortsJsonMeta,
+        reasoningEffortsJson.isAcceptableOrUnknown(
+          data['reasoning_efforts_json']!,
+          _reasoningEffortsJsonMeta,
         ),
       );
     }
@@ -1006,6 +1027,10 @@ class $ModelsTable extends Models with TableInfo<$ModelsTable, ModelRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}supports_reasoning'],
       )!,
+      reasoningEffortsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reasoning_efforts_json'],
+      ),
       supportsTools: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}supports_tools'],
@@ -1057,6 +1082,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
   final String? displayName;
   final bool enabled;
   final bool supportsReasoning;
+
+  /// 自定义支持的推理等级范围（JSON 字符串数组）；为空时按模型默认规则解析。
+  final String? reasoningEffortsJson;
   final bool supportsTools;
   final bool supportsImages;
   final bool supportsAudio;
@@ -1078,6 +1106,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     this.displayName,
     required this.enabled,
     required this.supportsReasoning,
+    this.reasoningEffortsJson,
     required this.supportsTools,
     required this.supportsImages,
     required this.supportsAudio,
@@ -1098,6 +1127,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     }
     map['enabled'] = Variable<bool>(enabled);
     map['supports_reasoning'] = Variable<bool>(supportsReasoning);
+    if (!nullToAbsent || reasoningEffortsJson != null) {
+      map['reasoning_efforts_json'] = Variable<String>(reasoningEffortsJson);
+    }
     map['supports_tools'] = Variable<bool>(supportsTools);
     map['supports_images'] = Variable<bool>(supportsImages);
     map['supports_audio'] = Variable<bool>(supportsAudio);
@@ -1129,6 +1161,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           : Value(displayName),
       enabled: Value(enabled),
       supportsReasoning: Value(supportsReasoning),
+      reasoningEffortsJson: reasoningEffortsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reasoningEffortsJson),
       supportsTools: Value(supportsTools),
       supportsImages: Value(supportsImages),
       supportsAudio: Value(supportsAudio),
@@ -1160,6 +1195,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       displayName: serializer.fromJson<String?>(json['displayName']),
       enabled: serializer.fromJson<bool>(json['enabled']),
       supportsReasoning: serializer.fromJson<bool>(json['supportsReasoning']),
+      reasoningEffortsJson: serializer.fromJson<String?>(
+        json['reasoningEffortsJson'],
+      ),
       supportsTools: serializer.fromJson<bool>(json['supportsTools']),
       supportsImages: serializer.fromJson<bool>(json['supportsImages']),
       supportsAudio: serializer.fromJson<bool>(json['supportsAudio']),
@@ -1180,6 +1218,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       'displayName': serializer.toJson<String?>(displayName),
       'enabled': serializer.toJson<bool>(enabled),
       'supportsReasoning': serializer.toJson<bool>(supportsReasoning),
+      'reasoningEffortsJson': serializer.toJson<String?>(reasoningEffortsJson),
       'supportsTools': serializer.toJson<bool>(supportsTools),
       'supportsImages': serializer.toJson<bool>(supportsImages),
       'supportsAudio': serializer.toJson<bool>(supportsAudio),
@@ -1198,6 +1237,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     Value<String?> displayName = const Value.absent(),
     bool? enabled,
     bool? supportsReasoning,
+    Value<String?> reasoningEffortsJson = const Value.absent(),
     bool? supportsTools,
     bool? supportsImages,
     bool? supportsAudio,
@@ -1213,6 +1253,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     displayName: displayName.present ? displayName.value : this.displayName,
     enabled: enabled ?? this.enabled,
     supportsReasoning: supportsReasoning ?? this.supportsReasoning,
+    reasoningEffortsJson: reasoningEffortsJson.present
+        ? reasoningEffortsJson.value
+        : this.reasoningEffortsJson,
     supportsTools: supportsTools ?? this.supportsTools,
     supportsImages: supportsImages ?? this.supportsImages,
     supportsAudio: supportsAudio ?? this.supportsAudio,
@@ -1240,6 +1283,9 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
       supportsReasoning: data.supportsReasoning.present
           ? data.supportsReasoning.value
           : this.supportsReasoning,
+      reasoningEffortsJson: data.reasoningEffortsJson.present
+          ? data.reasoningEffortsJson.value
+          : this.reasoningEffortsJson,
       supportsTools: data.supportsTools.present
           ? data.supportsTools.value
           : this.supportsTools,
@@ -1276,6 +1322,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           ..write('displayName: $displayName, ')
           ..write('enabled: $enabled, ')
           ..write('supportsReasoning: $supportsReasoning, ')
+          ..write('reasoningEffortsJson: $reasoningEffortsJson, ')
           ..write('supportsTools: $supportsTools, ')
           ..write('supportsImages: $supportsImages, ')
           ..write('supportsAudio: $supportsAudio, ')
@@ -1296,6 +1343,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
     displayName,
     enabled,
     supportsReasoning,
+    reasoningEffortsJson,
     supportsTools,
     supportsImages,
     supportsAudio,
@@ -1315,6 +1363,7 @@ class ModelRow extends DataClass implements Insertable<ModelRow> {
           other.displayName == this.displayName &&
           other.enabled == this.enabled &&
           other.supportsReasoning == this.supportsReasoning &&
+          other.reasoningEffortsJson == this.reasoningEffortsJson &&
           other.supportsTools == this.supportsTools &&
           other.supportsImages == this.supportsImages &&
           other.supportsAudio == this.supportsAudio &&
@@ -1332,6 +1381,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
   final Value<String?> displayName;
   final Value<bool> enabled;
   final Value<bool> supportsReasoning;
+  final Value<String?> reasoningEffortsJson;
   final Value<bool> supportsTools;
   final Value<bool> supportsImages;
   final Value<bool> supportsAudio;
@@ -1348,6 +1398,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.displayName = const Value.absent(),
     this.enabled = const Value.absent(),
     this.supportsReasoning = const Value.absent(),
+    this.reasoningEffortsJson = const Value.absent(),
     this.supportsTools = const Value.absent(),
     this.supportsImages = const Value.absent(),
     this.supportsAudio = const Value.absent(),
@@ -1365,6 +1416,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     this.displayName = const Value.absent(),
     this.enabled = const Value.absent(),
     this.supportsReasoning = const Value.absent(),
+    this.reasoningEffortsJson = const Value.absent(),
     this.supportsTools = const Value.absent(),
     this.supportsImages = const Value.absent(),
     this.supportsAudio = const Value.absent(),
@@ -1383,6 +1435,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Expression<String>? displayName,
     Expression<bool>? enabled,
     Expression<bool>? supportsReasoning,
+    Expression<String>? reasoningEffortsJson,
     Expression<bool>? supportsTools,
     Expression<bool>? supportsImages,
     Expression<bool>? supportsAudio,
@@ -1400,6 +1453,8 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       if (displayName != null) 'display_name': displayName,
       if (enabled != null) 'enabled': enabled,
       if (supportsReasoning != null) 'supports_reasoning': supportsReasoning,
+      if (reasoningEffortsJson != null)
+        'reasoning_efforts_json': reasoningEffortsJson,
       if (supportsTools != null) 'supports_tools': supportsTools,
       if (supportsImages != null) 'supports_images': supportsImages,
       if (supportsAudio != null) 'supports_audio': supportsAudio,
@@ -1419,6 +1474,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     Value<String?>? displayName,
     Value<bool>? enabled,
     Value<bool>? supportsReasoning,
+    Value<String?>? reasoningEffortsJson,
     Value<bool>? supportsTools,
     Value<bool>? supportsImages,
     Value<bool>? supportsAudio,
@@ -1436,6 +1492,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
       displayName: displayName ?? this.displayName,
       enabled: enabled ?? this.enabled,
       supportsReasoning: supportsReasoning ?? this.supportsReasoning,
+      reasoningEffortsJson: reasoningEffortsJson ?? this.reasoningEffortsJson,
       supportsTools: supportsTools ?? this.supportsTools,
       supportsImages: supportsImages ?? this.supportsImages,
       supportsAudio: supportsAudio ?? this.supportsAudio,
@@ -1466,6 +1523,11 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
     }
     if (supportsReasoning.present) {
       map['supports_reasoning'] = Variable<bool>(supportsReasoning.value);
+    }
+    if (reasoningEffortsJson.present) {
+      map['reasoning_efforts_json'] = Variable<String>(
+        reasoningEffortsJson.value,
+      );
     }
     if (supportsTools.present) {
       map['supports_tools'] = Variable<bool>(supportsTools.value);
@@ -1508,6 +1570,7 @@ class ModelsCompanion extends UpdateCompanion<ModelRow> {
           ..write('displayName: $displayName, ')
           ..write('enabled: $enabled, ')
           ..write('supportsReasoning: $supportsReasoning, ')
+          ..write('reasoningEffortsJson: $reasoningEffortsJson, ')
           ..write('supportsTools: $supportsTools, ')
           ..write('supportsImages: $supportsImages, ')
           ..write('supportsAudio: $supportsAudio, ')
@@ -25483,6 +25546,7 @@ typedef $$ModelsTableCreateCompanionBuilder = ModelsCompanion Function({
   Value<String?> displayName,
   Value<bool> enabled,
   Value<bool> supportsReasoning,
+  Value<String?> reasoningEffortsJson,
   Value<bool> supportsTools,
   Value<bool> supportsImages,
   Value<bool> supportsAudio,
@@ -25500,6 +25564,7 @@ typedef $$ModelsTableUpdateCompanionBuilder = ModelsCompanion Function({
   Value<String?> displayName,
   Value<bool> enabled,
   Value<bool> supportsReasoning,
+  Value<String?> reasoningEffortsJson,
   Value<bool> supportsTools,
   Value<bool> supportsImages,
   Value<bool> supportsAudio,
@@ -25561,6 +25626,11 @@ class $$ModelsTableFilterComposer
 
   ColumnFilters<bool> get supportsReasoning => $composableBuilder(
     column: $table.supportsReasoning,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reasoningEffortsJson => $composableBuilder(
+    column: $table.reasoningEffortsJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -25662,6 +25732,11 @@ class $$ModelsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get reasoningEffortsJson => $composableBuilder(
+    column: $table.reasoningEffortsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get supportsTools => $composableBuilder(
     column: $table.supportsTools,
     builder: (column) => ColumnOrderings(column),
@@ -25753,6 +25828,11 @@ class $$ModelsTableAnnotationComposer
 
   GeneratedColumn<bool> get supportsReasoning => $composableBuilder(
     column: $table.supportsReasoning,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reasoningEffortsJson => $composableBuilder(
+    column: $table.reasoningEffortsJson,
     builder: (column) => column,
   );
 
@@ -25856,6 +25936,7 @@ class $$ModelsTableTableManager
                 Value<String?> displayName = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<bool> supportsReasoning = const Value.absent(),
+                Value<String?> reasoningEffortsJson = const Value.absent(),
                 Value<bool> supportsTools = const Value.absent(),
                 Value<bool> supportsImages = const Value.absent(),
                 Value<bool> supportsAudio = const Value.absent(),
@@ -25872,6 +25953,7 @@ class $$ModelsTableTableManager
                 displayName: displayName,
                 enabled: enabled,
                 supportsReasoning: supportsReasoning,
+                reasoningEffortsJson: reasoningEffortsJson,
                 supportsTools: supportsTools,
                 supportsImages: supportsImages,
                 supportsAudio: supportsAudio,
@@ -25890,6 +25972,7 @@ class $$ModelsTableTableManager
                 Value<String?> displayName = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<bool> supportsReasoning = const Value.absent(),
+                Value<String?> reasoningEffortsJson = const Value.absent(),
                 Value<bool> supportsTools = const Value.absent(),
                 Value<bool> supportsImages = const Value.absent(),
                 Value<bool> supportsAudio = const Value.absent(),
@@ -25906,6 +25989,7 @@ class $$ModelsTableTableManager
                 displayName: displayName,
                 enabled: enabled,
                 supportsReasoning: supportsReasoning,
+                reasoningEffortsJson: reasoningEffortsJson,
                 supportsTools: supportsTools,
                 supportsImages: supportsImages,
                 supportsAudio: supportsAudio,

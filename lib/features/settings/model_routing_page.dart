@@ -20,6 +20,7 @@ import '../../core/widgets/app_snack_bar.dart';
 import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../core/widgets/settings_list_motion.dart';
+import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/models/api_protocol.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/models/memory_vector_codec.dart';
@@ -193,17 +194,18 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
     }
     final profile = chosen.profile!;
     final model = chosen.model!;
+    final catalog = ref.read(modelCatalogProvider).value;
     final described = describeChatModelSelection(
       profile: profile,
       model: model.id,
       effort: current?.reasoningEffort ?? ReasoningEffort.off,
+      catalog: catalog,
     );
-    // 整理槽位及不支持推理的模型，思考强度一律归零。
-    final clampedEffort =
-        (role == ModelRoutingRole.memoryConsolidation ||
-            !described.supportsReasoning)
-        ? ReasoningEffort.off
-        : described.effort;
+    // 不支持推理的模型思考强度归零；支持推理的模型按目标模型支持范围夹逼，
+    // 避免向目录声明不支持关闭思考的模型落入非法 off。
+    final clampedEffort = described.supportsReasoning
+        ? described.effort
+        : ReasoningEffort.off;
     await _saveRole(
       role,
       ModelSelection(
@@ -438,13 +440,17 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
   Future<void> _openEffortPicker(
     ModelRoutingRole role,
     ModelSelection binding,
+    ChatModelSelection selection,
   ) async {
+    final supportedEfforts = selection.supportedReasoningEfforts;
+    if (supportedEfforts.isEmpty) return;
     final chosen = await showAppOptionSheet<ReasoningEffort>(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => _ReasoningEffortSheet(
         title: '${role.label}思考强度',
-        current: binding.reasoningEffort,
+        current: selection.effort,
+        supportedEfforts: supportedEfforts,
       ),
     );
     if (chosen == null || !mounted) return;
@@ -508,6 +514,7 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
 
     final routing = ref.watch(modelRoutingControllerProvider);
     final profiles = ref.watch(providerProfilesProvider).value ?? const [];
+    final catalog = ref.watch(modelCatalogProvider).value;
     final personalization =
         ref.watch(personalizationSettingsProvider).value ??
         const GlobalPersonalizationSettings();
@@ -517,21 +524,25 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
       role: ModelRoutingRole.summaryAndTitle,
       routing: routing,
       profiles: profiles,
+      catalog: catalog,
     );
     final subagentResolved = resolveModelRole(
       role: ModelRoutingRole.subagent,
       routing: routing,
       profiles: profiles,
+      catalog: catalog,
     );
     final consolidationResolved = resolveModelRole(
       role: ModelRoutingRole.memoryConsolidation,
       routing: routing,
       profiles: profiles,
+      catalog: catalog,
     );
     final embeddingResolved = resolveModelRole(
       role: ModelRoutingRole.memoryEmbedding,
       routing: routing,
       profiles: profiles,
+      catalog: catalog,
     );
 
     final currentEmbeddingSignature = _embeddingSignature(routing);
@@ -569,8 +580,12 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
                 profiles,
               ),
             ),
-            onPickEffort: (binding) => unawaited(
-              _openEffortPicker(ModelRoutingRole.summaryAndTitle, binding),
+            onPickEffort: (binding, selection) => unawaited(
+              _openEffortPicker(
+                ModelRoutingRole.summaryAndTitle,
+                binding,
+                selection,
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -593,8 +608,8 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
             onPickModel: () => unawaited(
               _openModelPicker(ModelRoutingRole.subagent, routing, profiles),
             ),
-            onPickEffort: (binding) => unawaited(
-              _openEffortPicker(ModelRoutingRole.subagent, binding),
+            onPickEffort: (binding, selection) => unawaited(
+              _openEffortPicker(ModelRoutingRole.subagent, binding, selection),
             ),
             extraRows: [
               QiaoyueSettingsRow(
@@ -628,7 +643,6 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
             icon: QiaoyueIcons.memory,
             resolved: consolidationResolved,
             saving: _saving,
-            allowReasoningConfig: false,
             onPickModel: () => unawaited(
               _openModelPicker(
                 ModelRoutingRole.memoryConsolidation,
@@ -636,7 +650,13 @@ class _ModelRoutingPageState extends ConsumerState<ModelRoutingPage> {
                 profiles,
               ),
             ),
-            onPickEffort: (_) {},
+            onPickEffort: (binding, selection) => unawaited(
+              _openEffortPicker(
+                ModelRoutingRole.memoryConsolidation,
+                binding,
+                selection,
+              ),
+            ),
           ),
           const SizedBox(height: 20),
           const QiaoyueSectionHeader(title: '记忆向量'),
@@ -684,7 +704,6 @@ class _RoleRoutingCard extends StatelessWidget {
     required this.onPickModel,
     required this.onPickEffort,
     this.showToolCapabilityWarning = false,
-    this.allowReasoningConfig = true,
     this.extraRows = const [],
   });
 
@@ -693,9 +712,9 @@ class _RoleRoutingCard extends StatelessWidget {
   final ResolvedModelRole resolved;
   final bool saving;
   final VoidCallback onPickModel;
-  final ValueChanged<ModelSelection> onPickEffort;
+  final void Function(ModelSelection binding, ChatModelSelection selection)
+  onPickEffort;
   final bool showToolCapabilityWarning;
-  final bool allowReasoningConfig;
   final List<Widget> extraRows;
 
   @override
@@ -734,10 +753,10 @@ class _RoleRoutingCard extends StatelessWidget {
     }
 
     final showReasoningRow =
-        allowReasoningConfig &&
         resolved.isResolved &&
         selection != null &&
         selection.supportsReasoning &&
+        selection.supportedReasoningEfforts.isNotEmpty &&
         binding != null;
 
     final showToolsWarning =
@@ -871,8 +890,11 @@ class _RoleRoutingCard extends StatelessWidget {
             icon: QiaoyueIcons.reasoning,
             title: '思考强度',
             subtitle: '按目标模型能力单独配置',
-            trailingText: binding.reasoningEffort.label,
-            onTap: saving ? null : () => onPickEffort(binding),
+            trailingText: selection.effort.label,
+            showChevron: selection.supportedReasoningEfforts.length > 1,
+            onTap: saving || selection.supportedReasoningEfforts.length <= 1
+                ? null
+                : () => onPickEffort(binding, selection),
           ),
         ...extraRows,
       ],
@@ -2106,10 +2128,15 @@ class _ModelOptionRow extends StatelessWidget {
 }
 
 class _ReasoningEffortSheet extends StatelessWidget {
-  const _ReasoningEffortSheet({required this.title, required this.current});
+  const _ReasoningEffortSheet({
+    required this.title,
+    required this.current,
+    required this.supportedEfforts,
+  });
 
   final String title;
   final ReasoningEffort current;
+  final List<ReasoningEffort> supportedEfforts;
 
   @override
   Widget build(BuildContext context) {
@@ -2120,7 +2147,7 @@ class _ReasoningEffortSheet extends StatelessWidget {
       fitContent: true,
       child: QiaoyueGroupedCard(
         children: [
-          for (final effort in ReasoningEffort.values)
+          for (final effort in supportedEfforts)
             QiaoyueSettingsRow(
               key: ValueKey('routing-effort-option-${effort.name}'),
               icon: QiaoyueIcons.reasoning,

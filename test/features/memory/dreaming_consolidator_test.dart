@@ -11,6 +11,7 @@ import 'package:phase/core/error/provider_error.dart';
 import 'package:phase/core/utils/id.dart';
 import 'package:phase/data/datasources/local/app_database.dart';
 import 'package:phase/data/datasources/local/secure_key_storage.dart';
+import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/assistant.dart';
@@ -21,13 +22,17 @@ import 'package:phase/data/models/context_summary.dart';
 import 'package:phase/data/models/memory_consolidation.dart';
 import 'package:phase/data/models/memory_entry.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/model_request_record.dart';
+import 'package:phase/data/models/model_routing.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/personalization.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_gateway.dart';
 import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/models/token_usage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/agent_run_repository.dart';
@@ -192,6 +197,8 @@ void main() {
   MemoryConsolidator makeConsolidator(
     AiProvider provider, {
     DateTime Function()? clock,
+    SettingsStorage? settings,
+    ModelCatalog? catalog,
   }) => MemoryConsolidator(
     conversations: conversations,
     assistants: assistants,
@@ -201,6 +208,8 @@ void main() {
     requests: requests,
     profiles: profiles,
     keys: keys,
+    settings: settings,
+    loadModelCatalog: catalog == null ? null : () async => catalog,
     buildProvider: (_, _) => provider,
     clock: clock ?? DateTime.now,
   );
@@ -228,14 +237,16 @@ void main() {
   Future<({String convId, String lastMessageId})> seedConversation({
     required bool isTemporary,
     int messageCount = 6,
+    String sourceProfileId = 'p-main',
+    String sourceModelId = 'chat-main',
   }) async {
     final conv = await conversations.createConversation(
       title: isTemporary ? '临时讨论' : '常规技术讨论',
       assistantId: 'a1',
       isTemporary: isTemporary,
-      modelSelectionOverride: const ModelSelection(
-        profileId: 'p-main',
-        modelId: 'chat-main',
+      modelSelectionOverride: ModelSelection(
+        profileId: sourceProfileId,
+        modelId: sourceModelId,
       ),
     );
     String? parent;
@@ -3471,4 +3482,157 @@ void main() {
       expect(cp!.messageCount, 2);
     }
   });
+
+  test(
+    '记忆整理遵循模型推理等级范围：GPT 不发 off（自动收敛 low），显式路由思考强度生效且支持关闭的模型跟随仍为 off',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = SettingsStorage(prefs);
+
+      final openAiProfile = await profiles.createProfile(
+        name: 'OpenAI 整理测试',
+        baseUrl: 'https://api.openai.com/v1',
+        protocol: ApiProtocol.openaiResponses,
+        defaultModel: 'gpt-5',
+        models: const [
+          ProfileModel(id: 'gpt-5', enabled: true, supportsReasoning: true),
+          ProfileModel(
+            id: 'claude-sonnet-4',
+            enabled: true,
+            supportsReasoning: true,
+          ),
+        ],
+      );
+      await keys.write(openAiProfile.id, 'sk-test-gpt');
+      await personalization.save(
+        const GlobalPersonalizationSettings(
+          memoryWriteApproval: ToolPolicy.allow,
+          dreaming: DreamingConfig(
+            enabled: true,
+            messageThreshold: 2,
+            writePolicy: DreamingWritePolicy.autoWrite,
+            allowCrossProvider: true,
+          ),
+        ),
+      );
+
+      final captured = <ChatRequest>[];
+      final provider = _ScriptedProvider((req) async {
+        captured.add(req);
+        return jsonEncode({'operations': const <Object>[]});
+      });
+
+      // 1. 路由配置里绑定 gpt-5 且历史存了 off：按目录自动夹逼为 low，绝不下发 off。
+      const catalog = ModelCatalog(
+        providers: {
+          'openai': {
+            'gpt-5': ModelCatalogEntry(
+              reasoningEfforts: [
+                ReasoningEffort.low,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+              ],
+            ),
+          },
+          'anthropic': {
+            'claude-sonnet-4': ModelCatalogEntry(
+              reasoningEfforts: [
+                ReasoningEffort.off,
+                ReasoningEffort.low,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+                ReasoningEffort.max,
+              ],
+            ),
+          },
+        },
+      );
+      await settings.writeModelRouting(
+        ModelRoutingConfig(
+          memoryConsolidation: ModelSelection(
+            profileId: openAiProfile.id,
+            modelId: 'gpt-5',
+            reasoningEffort: ReasoningEffort.off,
+          ),
+          memoryConsolidationMigrated: true,
+        ),
+      );
+      final conv1 = await seedConversation(isTemporary: false, messageCount: 2);
+      final c1 = makeConsolidator(
+        provider,
+        settings: settings,
+        catalog: catalog,
+      );
+      final j1 = (await c1.enqueueConversationIfEligible(
+        conv1.convId,
+        ignoreThreshold: true,
+      ))!;
+      final r1 = (await c1.runJob(j1.id))!;
+      expect(r1.status, ConsolidationJobStatus.completed);
+      expect(captured.last.reasoningEffort, ReasoningEffort.low);
+      expect(captured.last.maxOutputTokens, 4096);
+
+      // 2. 路由显式配置记忆整理思考强度为 medium：按 medium 下发并预留充足输出预算。
+      await settings.writeModelRouting(
+        ModelRoutingConfig(
+          memoryConsolidation: ModelSelection(
+            profileId: openAiProfile.id,
+            modelId: 'gpt-5',
+            reasoningEffort: ReasoningEffort.medium,
+          ),
+          memoryConsolidationMigrated: true,
+        ),
+      );
+      final conv2 = await seedConversation(isTemporary: false, messageCount: 2);
+      final j2 = (await c1.enqueueConversationIfEligible(
+        conv2.convId,
+        ignoreThreshold: true,
+      ))!;
+      final r2 = (await c1.runJob(j2.id))!;
+      expect(r2.status, ConsolidationJobStatus.completed);
+      expect(captured.last.reasoningEffort, ReasoningEffort.medium);
+      expect(captured.last.maxOutputTokens, 8192);
+
+      // 3. 路由绑定支持关闭思考的 claude-sonnet-4 且设为 off：保持 off 与紧凑预算 2048。
+      await settings.writeModelRouting(
+        ModelRoutingConfig(
+          memoryConsolidation: ModelSelection(
+            profileId: openAiProfile.id,
+            modelId: 'claude-sonnet-4',
+            reasoningEffort: ReasoningEffort.off,
+          ),
+          memoryConsolidationMigrated: true,
+        ),
+      );
+      final conv3 = await seedConversation(isTemporary: false, messageCount: 2);
+      final j3 = (await c1.enqueueConversationIfEligible(
+        conv3.convId,
+        ignoreThreshold: true,
+      ))!;
+      final r3 = (await c1.runJob(j3.id))!;
+      expect(r3.status, ConsolidationJobStatus.completed);
+      expect(captured.last.reasoningEffort, ReasoningEffort.off);
+      expect(captured.last.maxOutputTokens, 2048);
+
+      // 4. 跟随模式（未单独绑定记忆整理模型）且会话模型为不支持 off 的 gpt-5：自动收敛为 low，绝不下发 off。
+      await settings.writeModelRouting(
+        const ModelRoutingConfig(memoryConsolidationMigrated: true),
+      );
+      final conv4 = await seedConversation(
+        isTemporary: false,
+        messageCount: 2,
+        sourceProfileId: openAiProfile.id,
+        sourceModelId: 'gpt-5',
+      );
+      final j4 = (await c1.enqueueConversationIfEligible(
+        conv4.convId,
+        ignoreThreshold: true,
+      ))!;
+      final r4 = (await c1.runJob(j4.id))!;
+      expect(r4.status, ConsolidationJobStatus.completed);
+      expect(captured.last.modelId, 'gpt-5');
+      expect(captured.last.reasoningEffort, ReasoningEffort.low);
+    },
+  );
 }

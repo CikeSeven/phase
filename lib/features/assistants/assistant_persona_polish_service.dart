@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/error/failure.dart';
 import '../../core/utils/id.dart';
+import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/chat_request.dart';
 import '../../data/models/model_selection.dart' as model;
@@ -70,6 +71,12 @@ abstract final class AssistantPersonaPolishService {
         else
           '当前草稿为空，请根据助手名称与简介起草一段简洁的身份与人格设定。',
       ];
+      final polishEffort = target.supportsReasoning
+          ? clampReasoningEffort(
+              ReasoningEffort.off,
+              target.supportedReasoningEfforts,
+            )
+          : ReasoningEffort.off;
       final request = ChatRequest(
         modelId: target.model,
         systemPrompt: _systemPrompt,
@@ -79,9 +86,9 @@ abstract final class AssistantPersonaPolishService {
             parts: [ResolvedText(userLines.join('\n'))],
           ),
         ],
-        reasoningEffort: ReasoningEffort.off,
+        reasoningEffort: polishEffort,
         temperature: 0.4,
-        maxOutputTokens: 512,
+        maxOutputTokens: polishEffort == ReasoningEffort.off ? 512 : 1024,
         cacheScope: 'polish:${generateId()}',
       );
       final response = await requestSummary(provider, request, cancellation);
@@ -106,12 +113,14 @@ abstract final class AssistantPersonaPolishService {
   ) async {
     if (preferred != null) {
       final profiles = await ref.read(providerProfilesProvider.future);
+      final catalog = ref.read(modelCatalogProvider).value;
       for (final profile in profiles) {
         if (profile.id == preferred.profileId) {
           return describeChatModelSelection(
             profile: profile,
             model: preferred.modelId,
             effort: ReasoningEffort.off,
+            catalog: catalog,
           );
         }
       }

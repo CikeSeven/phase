@@ -1,47 +1,127 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/theme/app_spacing.dart';
-import '../../../core/theme/qiaoyue_colors.dart';
-import '../../../core/widgets/app_dialog.dart';
-import '../../../core/widgets/app_icon_badge.dart';
-import '../../../core/widgets/qiaoyue_primitives.dart';
-import '../../../data/models/profile_model.dart';
-import 'provider_ui.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/qiaoyue_colors.dart';
+import '../../core/widgets/app_dialog.dart';
+import '../../core/widgets/app_icon_badge.dart';
 import '../../core/widgets/icons/icons.dart';
+import '../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/datasources/local/model_catalog_cache.dart';
+import '../../data/models/model_catalog.dart';
+import '../../data/models/profile_model.dart';
+import '../../data/models/reasoning_effort.dart';
+import 'model_reasoning_dialog.dart';
+import 'provider_ui.dart';
 
 /// 添加模型草稿；重复校验读取当前列表，兼容弹窗期间完成的模型拉取。
-class ProviderModelDialog extends StatefulWidget {
-  const ProviderModelDialog({required this.containsId, super.key});
+class ProviderModelDialog extends ConsumerStatefulWidget {
+  const ProviderModelDialog({
+    required this.containsId,
+    this.presetId = 'custom',
+    super.key,
+  });
 
   final bool Function(String id) containsId;
+  final String presetId;
 
   @override
-  State<ProviderModelDialog> createState() => _ProviderModelDialogState();
+  ConsumerState<ProviderModelDialog> createState() =>
+      _ProviderModelDialogState();
 }
 
-class _ProviderModelDialogState extends State<ProviderModelDialog> {
+class _ProviderModelDialogState extends ConsumerState<ProviderModelDialog> {
   final _formKey = GlobalKey<FormState>();
   final _idController = TextEditingController();
   bool _supportsReasoning = true;
+  Set<ReasoningEffort>? _customReasoningEfforts;
+  String? _reasoningError;
   bool _supportsTools = true;
   bool _supportsImages = true;
   bool _supportsAudio = false;
   bool _supportsVideo = false;
   bool _submitted = false;
 
+  List<ReasoningEffort> _defaultsFor(ModelCatalog? catalog, String modelId) {
+    final trimmed = modelId.trim();
+    if (trimmed.isEmpty) return ReasoningEffort.values;
+    return catalog?.lookupReasoningEfforts(widget.presetId, trimmed) ??
+        ReasoningEffort.values;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _idController.addListener(_onModelIdChanged);
+  }
+
   @override
   void dispose() {
+    _idController.removeListener(_onModelIdChanged);
     _idController.dispose();
     super.dispose();
   }
 
+  void _onModelIdChanged() {
+    if (_customReasoningEfforts == null) {
+      setState(() {});
+    }
+  }
+
+  void _toggleReasoningEffort(
+    ReasoningEffort effort,
+    List<ReasoningEffort> defaults,
+  ) {
+    final current = _customReasoningEfforts ?? defaults.toSet();
+    setState(() {
+      if (current.contains(effort)) {
+        if (current.length <= 1) {
+          _reasoningError = '至少保留一个推理等级';
+          return;
+        }
+        final next = {...current}..remove(effort);
+        _customReasoningEfforts =
+            sameReasoningEfforts(normalizeReasoningEfforts(next), defaults)
+            ? null
+            : next;
+      } else {
+        final next = {...current, effort};
+        _customReasoningEfforts =
+            sameReasoningEfforts(normalizeReasoningEfforts(next), defaults)
+            ? null
+            : next;
+      }
+      _reasoningError = null;
+    });
+  }
+
+  void _resetReasoningEfforts() {
+    setState(() {
+      _customReasoningEfforts = null;
+      _reasoningError = null;
+    });
+  }
+
   void _submit() {
     if (_submitted || !_formKey.currentState!.validate()) return;
+    final id = _idController.text.trim();
+    final defaults = _defaultsFor(ref.read(modelCatalogProvider).value, id);
+    final selected = _customReasoningEfforts ?? defaults.toSet();
+    final normalizedEfforts = normalizeReasoningEfforts(selected);
+    if (_supportsReasoning && normalizedEfforts.isEmpty) {
+      setState(() => _reasoningError = '至少保留一个推理等级');
+      return;
+    }
+    final customEfforts =
+        !_supportsReasoning || sameReasoningEfforts(normalizedEfforts, defaults)
+        ? null
+        : normalizedEfforts;
     _submitted = true;
     Navigator.of(context).pop(
       ProfileModel(
-        id: _idController.text.trim(),
+        id: id,
         supportsReasoning: _supportsReasoning,
+        reasoningEfforts: customEfforts,
         supportsTools: _supportsTools,
         supportsImages: _supportsImages,
         supportsAudio: _supportsAudio,
@@ -53,6 +133,15 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
+    final defaults = _defaultsFor(
+      ref.watch(modelCatalogProvider).value,
+      _idController.text,
+    );
+    final selectedEfforts = _customReasoningEfforts ?? defaults.toSet();
+    final canResetEfforts = !sameReasoningEfforts(
+      normalizeReasoningEfforts(selectedEfforts),
+      defaults,
+    );
     return AppDialog(
       title: '添加模型',
       icon: QiaoyueIcons.add,
@@ -100,6 +189,7 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
                   selected: _supportsReasoning,
                   onSelected: (value) => setState(() {
                     _supportsReasoning = value;
+                    if (!value) _reasoningError = null;
                   }),
                 ),
                 CapabilityChip(
@@ -144,6 +234,18 @@ class _ProviderModelDialogState extends State<ProviderModelDialog> {
                 ),
               ],
             ),
+            if (_supportsReasoning) ...[
+              const SizedBox(height: AppSpacing.l),
+              ReasoningEffortsSelector(
+                selected: selectedEfforts,
+                canReset: canResetEfforts,
+                onToggle: (effort) => _toggleReasoningEffort(effort, defaults),
+                onReset: _resetReasoningEfforts,
+                error: _reasoningError,
+                optionKeyPrefix: 'new-model-reasoning-effort',
+                resetKey: const ValueKey('new-model-reset-reasoning-efforts'),
+              ),
+            ],
           ],
         ),
       ),

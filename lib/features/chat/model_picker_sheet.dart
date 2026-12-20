@@ -18,6 +18,8 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_motion.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/datasources/local/model_catalog_cache.dart';
+import '../../data/models/model_catalog.dart';
 import '../../../data/models/assistant.dart';
 import '../../../data/models/conversation_mode.dart';
 import '../../../data/models/profile_model.dart';
@@ -122,8 +124,10 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
         ref.watch(assistantsProvider).value ?? const <Assistant>[];
     final currentAssistant = ref.watch(currentAssistantProvider(active));
     final conversationMode = ref.watch(conversationModeProvider).value;
+    final catalog = ref.watch(modelCatalogProvider).value;
     final entries = _entriesFor(profiles.value ?? const []);
     final selected = _selectedEntry(entries);
+    final selectedEfforts = _effortsFor(selected, catalog);
 
     return AppSheet(
       title: '选择助手和模型',
@@ -146,8 +150,8 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       footer:
           _initialized &&
               !profiles.hasError &&
-              (selected?.model?.supportsReasoning == true || _saveError != null)
-          ? _buildFooter(selected)
+              (selectedEfforts.isNotEmpty || _saveError != null)
+          ? _buildFooter(selectedEfforts)
           : null,
       footerMaxHeightFactor: 0.42,
       child: profiles.when(
@@ -199,6 +203,11 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
             ProfileModel(
               id: initial.model,
               supportsReasoning: initial.supportsReasoning,
+              reasoningEfforts:
+                  initial.supportsReasoning &&
+                      initial.supportedReasoningEfforts.isNotEmpty
+                  ? initial.supportedReasoningEfforts
+                  : null,
               supportsImages: initial.supportsImages,
               supportsAudio: initial.supportsAudio,
               supportsVideo: initial.supportsVideo,
@@ -542,15 +551,33 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     );
   }
 
-  Widget _buildFooter(_PickerEntry? selected) {
+  List<ReasoningEffort> _effortsFor(
+    _PickerEntry? entry,
+    ModelCatalog? catalog,
+  ) {
+    final model = entry?.model;
+    if (model == null) return const <ReasoningEffort>[];
+    return model.effectiveReasoningEfforts(
+      catalogEfforts: catalog?.lookupReasoningEfforts(
+        entry!.profile.presetId,
+        model.id,
+      ),
+    );
+  }
+
+  Widget _buildFooter(List<ReasoningEffort> supportedEfforts) {
     final qy = context.qy;
-    final supportsReasoning = selected?.model?.supportsReasoning == true;
+    final showReasoning = supportedEfforts.isNotEmpty;
+    final effectiveEffort = clampReasoningEffort(
+      _selectedEffort,
+      supportedEfforts,
+    );
     return Column(
       key: const ValueKey('model-picker-footer'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (supportsReasoning) ...[
+        if (showReasoning) ...[
           Row(
             children: [
               Text(
@@ -563,7 +590,7 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
               ),
               const Spacer(),
               Text(
-                _selectedEffort.label,
+                effectiveEffort.label,
                 key: const ValueKey('reasoning-effort-label'),
                 style: TextStyle(
                   fontSize: 12.5,
@@ -577,16 +604,16 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
           QiaoyueSegmentedControl<ReasoningEffort>(
             key: const ValueKey('reasoning-effort-slider'),
             height: 40,
-            value: _selectedEffort,
+            value: effectiveEffort,
             options: [
-              for (final effort in ReasoningEffort.values)
+              for (final effort in supportedEfforts)
                 (value: effort, label: effort.label),
             ],
             onChanged: _chooseEffort,
           ),
         ],
         if (_saveError != null) ...[
-          if (supportsReasoning) const SizedBox(height: 8),
+          if (showReasoning) const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -666,9 +693,13 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
     FocusScope.of(context).unfocus();
     final profileId = entry.profile.id;
     final modelId = entry.model!.id;
-    final effort = ref
+    final storedEffort = ref
         .read(modelSelectionProvider.notifier)
         .effortFor(profileId: profileId, modelId: modelId);
+    final effort = clampReasoningEffort(
+      storedEffort,
+      _effortsFor(entry, ref.read(modelCatalogProvider).value),
+    );
     // 切换模型时递增推理修订号，丢弃前一个模型尚未完成的推理保存错误提示。
     _effortRevision++;
     setState(() {

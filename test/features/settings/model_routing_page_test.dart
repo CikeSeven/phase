@@ -325,6 +325,13 @@ void main() {
               supportsReasoning: true,
             ),
             ProfileModel(
+              id: 'gpt-5',
+              displayName: 'GPT-5',
+              supportsTools: true,
+              supportsImages: true,
+              supportsReasoning: true,
+            ),
+            ProfileModel(
               id: 'text-only',
               displayName: 'Text Only',
               supportsTools: false,
@@ -390,7 +397,19 @@ void main() {
               appDatabaseProvider.overrideWith((ref) => db),
               secureKeyStorageProvider.overrideWith((ref) => keys),
               modelCatalogProvider.overrideWith(
-                (_) async => ModelCatalog.empty,
+                (_) async => const ModelCatalog(
+                  providers: {
+                    'openai': {
+                      'gpt-5': ModelCatalogEntry(
+                        reasoningEfforts: [
+                          ReasoningEffort.low,
+                          ReasoningEffort.medium,
+                          ReasoningEffort.high,
+                        ],
+                      ),
+                    },
+                  },
+                ),
               ),
               embeddingProviderFactoryProvider.overrideWithValue(
                 (profile, _) => _RecordingEmbeddingProvider(
@@ -415,7 +434,8 @@ void main() {
           await closeDatabaseInWidgetTest(tester, db);
         });
 
-        // 1. 「记忆整理」槽位：绑定支持推理的模型后，思考强度自动归零且不展示思考强度行。
+        // 1. 「记忆整理」槽位：绑定支持关闭思考的推理模型时默认关并支持调整思考强度；
+        // 绑定不支持关闭思考的 GPT-5 时自动收敛为「低」，选项不含「关」与「最高」。
         final consolidationRow = find.byKey(
           const ValueKey('routing-role-memoryConsolidation'),
         );
@@ -430,15 +450,103 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final consolidationBinding = container
+        var consolidationBinding = container
             .read(modelRoutingControllerProvider)
             .memoryConsolidation;
         expect(consolidationBinding?.profileId, 'p-openai');
         expect(consolidationBinding?.modelId, 'fast-reason');
         expect(consolidationBinding?.reasoningEffort, ReasoningEffort.off);
+        final consolidationEffortRow = find.byKey(
+          const ValueKey('routing-effort-memoryConsolidation'),
+        );
+        expect(consolidationEffortRow, findsOneWidget);
+
+        await _scrollRoutingTo(tester, consolidationEffortRow);
+        await tester.tap(consolidationEffortRow);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('routing-effort-option-medium')),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pumpAndSettle();
         expect(
-          find.byKey(const ValueKey('routing-effort-memoryConsolidation')),
+          container
+              .read(modelRoutingControllerProvider)
+              .memoryConsolidation
+              ?.reasoningEffort,
+          ReasoningEffort.medium,
+        );
+
+        // 切换记忆整理模型为 GPT-5（先恢复关再切，验证不支持 off 时自动落到 low）。
+        await _scrollRoutingTo(tester, consolidationEffortRow);
+        await tester.tap(consolidationEffortRow);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('routing-effort-option-off')),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pumpAndSettle();
+
+        await _scrollRoutingTo(tester, consolidationRow);
+        await tester.tap(consolidationRow);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('routing-option-p-openai-gpt-5')),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pumpAndSettle();
+        consolidationBinding = container
+            .read(modelRoutingControllerProvider)
+            .memoryConsolidation;
+        expect(consolidationBinding?.modelId, 'gpt-5');
+        expect(consolidationBinding?.reasoningEffort, ReasoningEffort.low);
+
+        await _scrollRoutingTo(tester, consolidationEffortRow);
+        await tester.tap(consolidationEffortRow);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-off')),
           findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-xhigh')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-max')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-low')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-medium')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('routing-effort-option-high')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('routing-effort-option-high')),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          container
+              .read(modelRoutingControllerProvider)
+              .memoryConsolidation
+              ?.reasoningEffort,
+          ReasoningEffort.high,
         );
 
         // 2. 「记忆向量」槽位：Anthropic 标注不支持向量接口并禁用不可选；自定义模型 ID 与输出维度保存并递增版本。

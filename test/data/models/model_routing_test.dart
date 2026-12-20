@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/datasources/local/settings_storage.dart';
 import 'package:phase/data/models/api_protocol.dart';
+import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/model_routing.dart';
 import 'package:phase/data/models/model_selection.dart';
 import 'package:phase/data/models/profile_model.dart';
@@ -180,6 +181,73 @@ void main() {
       expect(disabledModel.isUnavailable, isTrue);
       expect(disabledModel.selection, isNull);
       expect(disabledModel.unavailableReason, contains('停用'));
+    });
+
+    test('记忆整理槽位尊重配置的思考强度，且按目录对不支持 off 的模型自动收敛至最低支持档位', () {
+      final openAiProfile = ProviderProfile(
+        id: 'p-gpt',
+        name: 'OpenAI',
+        protocol: ApiProtocol.openaiResponses,
+        baseUrl: 'https://api.openai.com/v1',
+        presetId: 'openai',
+        models: const [
+          ProfileModel(id: 'gpt-5', supportsReasoning: true),
+          ProfileModel(
+            id: 'gpt-5-custom',
+            supportsReasoning: true,
+            reasoningEfforts: [ReasoningEffort.medium, ReasoningEffort.high],
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 1),
+      );
+      const catalog = ModelCatalog(
+        providers: {
+          'openai': {
+            'gpt-5': ModelCatalogEntry(
+              reasoningEfforts: [
+                ReasoningEffort.low,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+              ],
+            ),
+          },
+        },
+      );
+
+      final clampedGpt = resolveModelRole(
+        role: ModelRoutingRole.memoryConsolidation,
+        routing: const ModelRoutingConfig(
+          memoryConsolidation: ModelSelection(
+            profileId: 'p-gpt',
+            modelId: 'gpt-5',
+            reasoningEffort: ReasoningEffort.off,
+          ),
+        ),
+        profiles: [openAiProfile],
+        catalog: catalog,
+      );
+      expect(clampedGpt.isResolved, isTrue);
+      expect(clampedGpt.selection?.effort, ReasoningEffort.low);
+      expect(clampedGpt.selection?.supportedReasoningEfforts, const [
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ]);
+
+      final configuredCustom = resolveModelRole(
+        role: ModelRoutingRole.memoryConsolidation,
+        routing: const ModelRoutingConfig(
+          memoryConsolidation: ModelSelection(
+            profileId: 'p-gpt',
+            modelId: 'gpt-5-custom',
+            reasoningEffort: ReasoningEffort.high,
+          ),
+        ),
+        profiles: [openAiProfile],
+        catalog: catalog,
+      );
+      expect(configuredCustom.isResolved, isTrue);
+      expect(configuredCustom.selection?.effort, ReasoningEffort.high);
     });
   });
 }

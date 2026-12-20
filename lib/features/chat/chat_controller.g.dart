@@ -87,16 +87,17 @@ final class ChatControllerProvider
       ModelSelectionProvider.$allTransitiveDependencies5;
   static final $allTransitiveDependencies7 =
       ModelSelectionProvider.$allTransitiveDependencies6;
-  static final $allTransitiveDependencies8 = currentAssistantProvider;
+  static final $allTransitiveDependencies8 =
+      ModelSelectionProvider.$allTransitiveDependencies7;
   static final $allTransitiveDependencies9 =
+      ModelSelectionProvider.$allTransitiveDependencies8;
+  static final $allTransitiveDependencies10 = currentAssistantProvider;
+  static final $allTransitiveDependencies11 =
       defaultConversationModeControllerProvider;
-  static final $allTransitiveDependencies10 =
+  static final $allTransitiveDependencies12 =
       defaultPermissionModeControllerProvider;
-  static final $allTransitiveDependencies11 = secureKeyStorageProvider;
-  static final $allTransitiveDependencies12 = aiProviderFactoryProvider;
-  static final $allTransitiveDependencies13 = modelCatalogProvider;
-  static final $allTransitiveDependencies14 =
-      ModelCatalogProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies13 = secureKeyStorageProvider;
+  static final $allTransitiveDependencies14 = aiProviderFactoryProvider;
   static final $allTransitiveDependencies15 = chatRunFactoryProvider;
   static final $allTransitiveDependencies16 =
       ChatRunFactoryProvider.$allTransitiveDependencies0;
@@ -134,7 +135,7 @@ final class ChatControllerProvider
   }
 }
 
-String _$chatControllerHash() => r'a43843752201fdc752fc72df58a47c3942a0e9c9';
+String _$chatControllerHash() => r'd13d4c2e87b0777f0e8567271ccf9280e5134743';
 
 /// 页面操作入口和展示投影；循环、流缓冲及资源生命周期由本次驱动持有。
 

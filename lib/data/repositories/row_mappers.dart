@@ -21,6 +21,7 @@ import '../models/openai_compat.dart';
 import '../models/profile_model.dart';
 import '../models/provider_gateway.dart';
 import '../models/provider_profile.dart';
+import '../models/reasoning_effort.dart';
 import '../models/token_usage.dart';
 import '../models/tool_call_record.dart';
 import '../models/tool_arguments_json.dart';
@@ -202,6 +203,7 @@ ProfileModel profileModelFromRow(ModelRow row) => ProfileModel(
   displayName: row.displayName,
   enabled: row.enabled,
   supportsReasoning: row.supportsReasoning,
+  reasoningEfforts: _decodeReasoningEfforts(row.reasoningEffortsJson),
   supportsTools: row.supportsTools,
   supportsImages: row.supportsImages,
   supportsAudio: row.supportsAudio,
@@ -212,6 +214,15 @@ ProfileModel profileModelFromRow(ModelRow row) => ProfileModel(
   topP: row.topP,
   extraBody: _decodeExtraBody(row.extraBodyJson),
 );
+
+List<ReasoningEffort>? _decodeReasoningEfforts(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    return parseReasoningEffortsJson(jsonDecode(raw));
+  } on FormatException {
+    return null;
+  }
+}
 
 Map<String, dynamic>? _decodeExtraBody(String? raw) {
   if (raw == null || raw.isEmpty) return null;
@@ -224,27 +235,32 @@ Map<String, dynamic>? _decodeExtraBody(String? raw) {
 
 // --- companion 构造 ---
 
-ModelsCompanion modelCompanion(String profileId, ProfileModel model) =>
-    ModelsCompanion(
-      profileId: Value(profileId),
-      modelId: Value(model.id),
-      displayName: Value(model.displayName),
-      enabled: Value(model.enabled),
-      supportsReasoning: Value(model.supportsReasoning),
-      supportsTools: Value(model.supportsTools),
-      supportsImages: Value(model.supportsImages),
-      supportsAudio: Value(model.supportsAudio),
-      supportsVideo: Value(model.supportsVideo),
-      contextWindow: Value(model.contextWindow),
-      maxOutputTokens: Value(model.maxOutputTokens),
-      temperature: Value(model.temperature),
-      topP: Value(model.topP),
-      extraBodyJson: Value(
-        model.extraBody == null || model.extraBody!.isEmpty
-            ? null
-            : jsonEncode(model.extraBody),
-      ),
-    );
+ModelsCompanion modelCompanion(String profileId, ProfileModel model) {
+  final encodedEfforts = encodeReasoningEffortsJson(model.reasoningEfforts);
+  return ModelsCompanion(
+    profileId: Value(profileId),
+    modelId: Value(model.id),
+    displayName: Value(model.displayName),
+    enabled: Value(model.enabled),
+    supportsReasoning: Value(model.supportsReasoning),
+    reasoningEffortsJson: Value(
+      encodedEfforts == null ? null : jsonEncode(encodedEfforts),
+    ),
+    supportsTools: Value(model.supportsTools),
+    supportsImages: Value(model.supportsImages),
+    supportsAudio: Value(model.supportsAudio),
+    supportsVideo: Value(model.supportsVideo),
+    contextWindow: Value(model.contextWindow),
+    maxOutputTokens: Value(model.maxOutputTokens),
+    temperature: Value(model.temperature),
+    topP: Value(model.topP),
+    extraBodyJson: Value(
+      model.extraBody == null || model.extraBody!.isEmpty
+          ? null
+          : jsonEncode(model.extraBody),
+    ),
+  );
+}
 
 ConversationsCompanion conversationCompanion(Conversation conversation) =>
     ConversationsCompanion(

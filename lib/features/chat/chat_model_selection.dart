@@ -1,9 +1,10 @@
+import '../../data/models/model_catalog.dart';
 import '../../data/models/provider_profile.dart';
 import '../../data/models/reasoning_effort.dart';
 
 /// 当前生效的「服务商 × 模型 × 推理等级」组合。
 class ChatModelSelection {
-  const ChatModelSelection({
+  ChatModelSelection({
     required this.profile,
     required this.model,
     required this.supportsReasoning,
@@ -12,13 +13,31 @@ class ChatModelSelection {
     this.supportsVideo = false,
     required this.supportsTools,
     required this.effort,
-  });
+    List<ReasoningEffort>? supportedReasoningEfforts,
+    ModelCatalog? catalog,
+  }) : supportedReasoningEfforts =
+           supportedReasoningEfforts ??
+           (supportsReasoning
+               ? resolveCatalogReasoningEfforts(
+                   presetId: profile.presetId,
+                   modelId: model,
+                   supportsReasoning: true,
+                   userReasoningEfforts: profile.models
+                       .where((candidate) => candidate.id == model)
+                       .firstOrNull
+                       ?.reasoningEfforts,
+                   catalog: catalog,
+                 )
+               : const []);
 
   final ProviderProfile profile;
   final String model;
 
   /// 当前模型是否声明支持推理；false 时 effort 不下发。
   final bool supportsReasoning;
+
+  /// 当前模型可选的推理等级范围；不支持推理时为空列表。
+  final List<ReasoningEffort> supportedReasoningEfforts;
 
   /// 当前模型是否声明支持工具调用；false 时不下发工具定义。
   final bool supportsTools;
@@ -39,15 +58,28 @@ ChatModelSelection describeChatModelSelection({
   required ProviderProfile profile,
   required String model,
   required ReasoningEffort effort,
+  ModelCatalog? catalog,
 }) {
   final configured = profile.models
       .where((candidate) => candidate.id == model)
       .firstOrNull;
+  final supportsReasoning = configured?.supportsReasoning ?? true;
+  final supportedEfforts = resolveCatalogReasoningEfforts(
+    presetId: profile.presetId,
+    modelId: model,
+    supportsReasoning: supportsReasoning,
+    userReasoningEfforts: configured?.reasoningEfforts,
+    catalog: catalog,
+  );
+  final effectiveEffort = supportedEfforts.isEmpty
+      ? ReasoningEffort.off
+      : clampReasoningEffort(effort, supportedEfforts);
   return ChatModelSelection(
     profile: profile,
     model: model,
-    effort: effort,
-    supportsReasoning: configured?.supportsReasoning ?? true,
+    effort: effectiveEffort,
+    supportsReasoning: supportsReasoning,
+    supportedReasoningEfforts: supportedEfforts,
     supportsImages: configured?.supportsImages ?? true,
     supportsAudio: configured?.supportsAudio ?? false,
     supportsVideo: configured?.supportsVideo ?? false,

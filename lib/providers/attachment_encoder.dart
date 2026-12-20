@@ -4,7 +4,10 @@ import 'dart:io';
 
 import '../core/media/media_input_spec.dart';
 import '../data/models/attachment.dart';
+import '../data/models/chat_request.dart';
+import '../data/models/model_catalog.dart';
 import '../data/models/provider_profile.dart';
+import '../data/models/reasoning_effort.dart';
 
 /// 编码后的附件负载：图片 / 音频 / 视频为无前缀 base64，文档与降级占位为内联文本。
 class AttachmentPayload {
@@ -441,4 +444,49 @@ bool modelSupportsReasoning(ProviderProfile profile, String modelId) {
     }
   }
   return true;
+}
+
+/// 解析模型生效的可选推理等级列表；不支持推理时返回空列表。
+///
+/// 优先级：模型自定义范围 > models.dev 目录 > 本地统一默认（全部档位）。
+List<ReasoningEffort> modelSupportedReasoningEfforts(
+  ProviderProfile profile,
+  String modelId, {
+  ModelCatalog? catalog,
+}) {
+  for (final model in profile.models) {
+    if (model.id == modelId) {
+      return resolveCatalogReasoningEfforts(
+        presetId: profile.presetId,
+        modelId: modelId,
+        supportsReasoning: model.supportsReasoning,
+        userReasoningEfforts: model.reasoningEfforts,
+        catalog: catalog,
+      );
+    }
+  }
+  return resolveCatalogReasoningEfforts(
+    presetId: profile.presetId,
+    modelId: modelId,
+    supportsReasoning: true,
+    userReasoningEfforts: null,
+    catalog: catalog,
+  );
+}
+
+/// 在协议请求出口按目标模型支持范围收敛推理等级；避免向不支持 `off` 等档位的模型发非法参数。
+ChatRequest normalizeRequestReasoningEffort(
+  ProviderProfile profile,
+  ChatRequest request, {
+  ModelCatalog? catalog,
+}) {
+  final supported = modelSupportedReasoningEfforts(
+    profile,
+    request.modelId,
+    catalog: catalog,
+  );
+  if (supported.isEmpty) return request;
+  final effective = clampReasoningEffort(request.reasoningEffort, supported);
+  if (effective == request.reasoningEffort) return request;
+  return request.copyWith(reasoningEffort: effective);
 }

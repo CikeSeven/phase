@@ -12,7 +12,9 @@ import '../../core/widgets/qiaoyue_primitives.dart';
 import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/models/model_catalog.dart';
 import '../../data/models/profile_model.dart';
+import '../../data/models/reasoning_effort.dart';
 import 'model_budget_dialog.dart';
+import 'model_reasoning_dialog.dart';
 
 /// 单行持有参数弹窗状态，模型修改交给编辑页。列表回收行时一并释放控件。
 class ProviderModelRow extends StatefulWidget {
@@ -39,6 +41,37 @@ class ProviderModelRow extends StatefulWidget {
 
 class _ProviderModelRowState extends State<ProviderModelRow> {
   bool _editing = false;
+
+  Future<void> _editReasoningEfforts() async {
+    if (_editing || !widget.enabled) return;
+    _editing = true;
+    try {
+      final draft = await showAppDialog<ModelReasoningOverride>(
+        context: context,
+        builder: (context) => ModelReasoningDialog(
+          presetId: widget.presetId,
+          model: widget.model,
+        ),
+      );
+      if (!mounted || !widget.enabled || draft == null) return;
+      final model = widget.model;
+      final next = draft.reasoningEfforts;
+      final unchanged =
+          (model.reasoningEfforts == null && next == null) ||
+          (model.reasoningEfforts != null &&
+              next != null &&
+              sameReasoningEfforts(model.reasoningEfforts!, next));
+      if (unchanged) return;
+      widget.onModelChanged(
+        model.withSettings(
+          reasoningEfforts: next,
+          clearReasoningEfforts: next == null,
+        ),
+      );
+    } finally {
+      _editing = false;
+    }
+  }
 
   Future<void> _editLimits() async {
     if (_editing || !widget.enabled) return;
@@ -181,13 +214,19 @@ class _ProviderModelRowState extends State<ProviderModelRow> {
                                 ),
                               ),
                             ),
-                            if (model.supportsReasoning)
-                              const _MiniToggleTag(
-                                label: '推理',
-                                active: true,
-                                enabled: false,
-                                onTap: null,
+                            _MiniToggleTag(
+                              key: ValueKey('reasoning-${model.id}'),
+                              label: '推理',
+                              active: model.supportsReasoning,
+                              enabled: widget.enabled,
+                              onTap: () => widget.onModelChanged(
+                                model.withSettings(
+                                  supportsReasoning: !model.supportsReasoning,
+                                ),
                               ),
+                            ),
+                            if (model.supportsReasoning)
+                              _buildReasoningRangeButton(context),
                             _buildLimitsButton(context),
                           ],
                         ),
@@ -223,6 +262,39 @@ class _ProviderModelRowState extends State<ProviderModelRow> {
     );
   }
 
+  Widget _buildReasoningRangeButton(BuildContext context) {
+    final model = widget.model;
+    final qy = context.qy;
+    return InkWell(
+      key: ValueKey('model-reasoning-efforts-${model.id}'),
+      onTap: widget.enabled ? _editReasoningEfforts : null,
+      borderRadius: AppRadius.tagAll,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 22),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: qy.tag,
+          borderRadius: AppRadius.tagAll,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: _ReasoningRangeLabel(
+                presetId: widget.presetId,
+                model: model,
+              ),
+            ),
+            if (widget.enabled) ...[
+              const SizedBox(width: 3),
+              QiaoyueIcon(QiaoyueIcons.reasoning, size: 11, color: qy.ink2),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLimitsButton(BuildContext context) {
     final model = widget.model;
     final qy = context.qy;
@@ -250,6 +322,37 @@ class _ProviderModelRowState extends State<ProviderModelRow> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ReasoningRangeLabel extends ConsumerWidget {
+  const _ReasoningRangeLabel({required this.presetId, required this.model});
+
+  final String presetId;
+  final ProfileModel model;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 自定义范围不订阅目录；跟随目录时仅在摘要变化时重绘。
+    final summary = model.hasCustomReasoningEfforts
+        ? formatReasoningEffortsSummary(model.effectiveReasoningEfforts())
+        : ref.watch<String>(
+            modelCatalogProvider.select((catalog) {
+              final catalogEfforts = catalog.value?.lookupReasoningEfforts(
+                presetId,
+                model.id,
+              );
+              return formatReasoningEffortsSummary(
+                model.effectiveReasoningEfforts(catalogEfforts: catalogEfforts),
+              );
+            }),
+          );
+    return Text(
+      summary,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 11, color: context.qy.ink3),
     );
   }
 }

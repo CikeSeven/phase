@@ -13,6 +13,7 @@ import '../../../data/models/permission_mode.dart';
 import '../../../data/models/personalization.dart';
 import '../../../data/models/profile_model.dart';
 import '../../../data/models/provider_profile.dart';
+import '../../../data/models/reasoning_effort.dart';
 import '../../../data/models/skill_installation.dart';
 import '../../../data/models/workspace.dart';
 import '../../../data/repositories/agent_run_repository.dart';
@@ -120,6 +121,18 @@ class ChatRunFactory {
     final config = selection.profile.models
         .where((m) => m.id == selection.model)
         .firstOrNull;
+    final supportedReasoningEfforts = !selection.supportsReasoning
+        ? const <ReasoningEffort>[]
+        : config?.reasoningEfforts != null
+        ? normalizeReasoningEfforts(config!.reasoningEfforts!)
+        : modelCatalog.lookupReasoningEfforts(
+                selection.profile.presetId,
+                selection.model,
+              ) ??
+              selection.supportedReasoningEfforts;
+    final effectiveEffort = selection.supportsReasoning
+        ? clampReasoningEffort(selection.effort, supportedReasoningEfforts)
+        : ReasoningEffort.off;
     final limits = resolveContextLimits(
       presetId: selection.profile.presetId,
       modelId: selection.model,
@@ -197,7 +210,7 @@ class ChatRunFactory {
         modelSelection: model.ModelSelection(
           profileId: selection.profile.id,
           modelId: selection.model,
-          reasoningEffort: selection.effort,
+          reasoningEffort: effectiveEffort,
           temperature: config?.temperature,
           topP: config?.topP,
           maxOutputTokens: config?.maxOutputTokens,
@@ -215,6 +228,7 @@ class ChatRunFactory {
         toolPolicies: catalog.policies,
         permissionRules: catalog.permissionRules,
         supportsReasoning: selection.supportsReasoning,
+        supportedReasoningEfforts: supportedReasoningEfforts,
         supportsImages: selection.supportsImages,
         supportsAudio: selection.supportsAudio,
         supportsVideo: selection.supportsVideo,
@@ -350,39 +364,36 @@ ChatModelSelection selectionForRun(AgentRun run) {
       .where((p) => p.name == config.connection.protocol)
       .firstOrNull;
   if (protocol == null) throw const OperationFailure('运行的协议配置无效');
-  return ChatModelSelection(
-    profile: ProviderProfile(
-      id: config.connection.profileId,
-      name: '运行配置',
-      protocol: protocol,
-      baseUrl: config.connection.baseUrl,
-      requiresKey: config.connection.requiresKey,
-      presetId: config.connection.presetId,
-      compatOverrides: config.compatOverrides,
-      gatewayConfig: config.connection.gatewayConfig,
-      createdAt: run.createdAt,
-      models: [
-        ProfileModel(
-          id: model.modelId,
-          supportsReasoning: config.supportsReasoning,
-          supportsImages: config.supportsImages,
-          supportsAudio: config.supportsAudio,
-          supportsVideo: config.supportsVideo,
-          supportsTools: config.supportsTools,
-          temperature: model.temperature,
-          topP: model.topP,
-          maxOutputTokens: model.maxOutputTokens,
-          extraBody: model.extraBody,
-          contextWindow: config.contextWindow,
-        ),
-      ],
-    ),
+  final profile = ProviderProfile(
+    id: config.connection.profileId,
+    name: '运行配置',
+    protocol: protocol,
+    baseUrl: config.connection.baseUrl,
+    requiresKey: config.connection.requiresKey,
+    presetId: config.connection.presetId,
+    compatOverrides: config.compatOverrides,
+    gatewayConfig: config.connection.gatewayConfig,
+    createdAt: run.createdAt,
+    models: [
+      ProfileModel(
+        id: model.modelId,
+        supportsReasoning: config.supportsReasoning,
+        reasoningEfforts: config.supportedReasoningEfforts,
+        supportsImages: config.supportsImages,
+        supportsAudio: config.supportsAudio,
+        supportsVideo: config.supportsVideo,
+        supportsTools: config.supportsTools,
+        temperature: model.temperature,
+        topP: model.topP,
+        maxOutputTokens: model.maxOutputTokens,
+        extraBody: model.extraBody,
+        contextWindow: config.contextWindow,
+      ),
+    ],
+  );
+  return describeChatModelSelection(
+    profile: profile,
     model: model.modelId,
-    supportsReasoning: config.supportsReasoning,
-    supportsImages: config.supportsImages,
-    supportsAudio: config.supportsAudio,
-    supportsVideo: config.supportsVideo,
-    supportsTools: config.supportsTools,
     effort: model.reasoningEffort,
   );
 }

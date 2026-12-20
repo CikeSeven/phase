@@ -262,11 +262,17 @@ class SubAgentRunner {
 
       // 2. 子代理模型解析：严格按配置解析并重算能力，失效时明确失败，不隐式降级。
       final allProfiles = await profiles.listProfiles();
+      final catalog =
+          modelCatalog ??
+          (loadModelCatalog != null
+              ? await loadModelCatalog!()
+              : ModelCatalog.empty);
       final resolvedRole = resolveModelRole(
         role: ModelRoutingRole.subagent,
         routing: routing,
         profiles: allProfiles,
         mainSelection: parentSelection,
+        catalog: catalog,
       );
       if (resolvedRole.isUnavailable || resolvedRole.selection == null) {
         throw OperationFailure(
@@ -278,11 +284,6 @@ class SubAgentRunner {
       final childModelConfig = childSelection.profile.models
           .where((m) => m.id == childSelection.model)
           .firstOrNull;
-      final catalog =
-          modelCatalog ??
-          (loadModelCatalog != null
-              ? await loadModelCatalog!()
-              : ModelCatalog.empty);
       final childLimits = resolveContextLimits(
         presetId: childSelection.profile.presetId,
         modelId: childSelection.model,
@@ -416,6 +417,7 @@ class SubAgentRunner {
         toolPolicies: childPolicies,
         permissionRules: parentConfig.permissionRules,
         supportsReasoning: childSelection.supportsReasoning,
+        supportedReasoningEfforts: childSelection.supportedReasoningEfforts,
         supportsImages: childSelection.supportsImages,
         supportsAudio: childSelection.supportsAudio,
         supportsVideo: childSelection.supportsVideo,

@@ -11,6 +11,7 @@ ProfileModel _$ProfileModelFromJson(Map<String, dynamic> json) => ProfileModel(
   displayName: json['displayName'] as String?,
   enabled: json['enabled'] as bool? ?? true,
   supportsReasoning: json['supportsReasoning'] as bool? ?? false,
+  reasoningEfforts: parseReasoningEffortsJson(json['reasoningEfforts']),
   supportsTools: json['supportsTools'] as bool? ?? true,
   supportsImages: json['supportsImages'] as bool? ?? true,
   supportsAudio: json['supportsAudio'] as bool? ?? false,
@@ -22,19 +23,21 @@ ProfileModel _$ProfileModelFromJson(Map<String, dynamic> json) => ProfileModel(
   extraBody: json['extraBody'] as Map<String, dynamic>?,
 );
 
-Map<String, dynamic> _$ProfileModelToJson(ProfileModel instance) =>
-    <String, dynamic>{
-      'id': instance.id,
-      'displayName': instance.displayName,
-      'enabled': instance.enabled,
-      'supportsReasoning': instance.supportsReasoning,
-      'supportsTools': instance.supportsTools,
-      'supportsImages': instance.supportsImages,
-      'supportsAudio': instance.supportsAudio,
-      'supportsVideo': instance.supportsVideo,
-      'contextWindow': instance.contextWindow,
-      'maxOutputTokens': instance.maxOutputTokens,
-      'temperature': instance.temperature,
-      'topP': instance.topP,
-      'extraBody': instance.extraBody,
-    };
+Map<String, dynamic> _$ProfileModelToJson(
+  ProfileModel instance,
+) => <String, dynamic>{
+  'id': instance.id,
+  'displayName': instance.displayName,
+  'enabled': instance.enabled,
+  'supportsReasoning': instance.supportsReasoning,
+  'reasoningEfforts': ?encodeReasoningEffortsJson(instance.reasoningEfforts),
+  'supportsTools': instance.supportsTools,
+  'supportsImages': instance.supportsImages,
+  'supportsAudio': instance.supportsAudio,
+  'supportsVideo': instance.supportsVideo,
+  'contextWindow': instance.contextWindow,
+  'maxOutputTokens': instance.maxOutputTokens,
+  'temperature': instance.temperature,
+  'topP': instance.topP,
+  'extraBody': instance.extraBody,
+};

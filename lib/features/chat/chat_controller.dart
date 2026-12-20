@@ -16,6 +16,7 @@ import '../../data/models/behavior_template_config.dart';
 import '../../data/models/chat_message.dart';
 import '../../data/models/memory_entry.dart';
 import '../../data/models/message_part.dart';
+import '../../data/models/model_catalog.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/permission_mode.dart';
 import '../../data/models/personalization.dart';
@@ -2486,6 +2487,9 @@ class ChatController extends _$ChatController {
     final profiles = await (await ref.read(
       providerProfileRepositoryProvider.future,
     )).listProfiles();
+    final catalog = await ref
+        .read(modelCatalogProvider.future)
+        .catchError((Object _) => ModelCatalog.empty);
     final settings = ref.read(settingsStorageProvider);
     for (final selected in [
       conversation.modelSelectionOverride,
@@ -2503,6 +2507,7 @@ class ChatController extends _$ChatController {
           profileId: profile.id,
           model: selected.modelId,
         ),
+        catalog: catalog,
       );
     }
     if (profiles.isEmpty) return null;
@@ -2524,6 +2529,7 @@ class ChatController extends _$ChatController {
         profileId: profile.id,
         model: modelId,
       ),
+      catalog: catalog,
     );
   }
 
@@ -2973,6 +2979,9 @@ class ChatController extends _$ChatController {
         ? null
         : await (await ref.read(agentRunRepositoryProvider.future))
               .getById(task.runId!);
+    final catalog = await ref
+        .read(modelCatalogProvider.future)
+        .catchError((Object _) => ModelCatalog.empty);
     for (final selected in [
       conversation.modelSelectionOverride,
       assistant?.defaultModelSelection,
@@ -2990,6 +2999,7 @@ class ChatController extends _$ChatController {
           profileId: profile.id,
           model: selected.modelId,
         ),
+        catalog: catalog,
       );
     }
     if (task.runId == null && profiles.isNotEmpty) {
@@ -3011,6 +3021,7 @@ class ChatController extends _$ChatController {
             profileId: profile.id,
             model: modelId,
           ),
+          catalog: catalog,
         );
       }
     }

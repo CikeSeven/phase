@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../data/datasources/local/settings_storage.dart';
+import '../../data/models/model_catalog.dart';
 import '../../data/models/model_selection.dart' as model;
 import '../../data/models/provider_profile.dart';
 import '../../data/models/reasoning_effort.dart';
@@ -27,6 +29,7 @@ part 'model_selection.g.dart';
     assistants,
     conversationThread,
     ActiveConversation,
+    modelCatalog,
   ],
 )
 class ModelSelection extends _$ModelSelection {
@@ -58,6 +61,7 @@ class ModelSelection extends _$ModelSelection {
       return null;
     }
     final settings = ref.watch(settingsStorageProvider);
+    final catalog = ref.watch(modelCatalogProvider).value;
     final lastProfileId = settings.readLastProfileId();
     final lastModel = settings.readLastModel();
 
@@ -112,6 +116,7 @@ class ModelSelection extends _$ModelSelection {
               profileId: candidate.id,
               model: selection.modelId,
             ),
+            catalog: catalog,
           );
         }
       }
@@ -154,6 +159,7 @@ class ModelSelection extends _$ModelSelection {
         profileId: profile.id,
         model: model,
       ),
+      catalog: catalog,
     );
   }
 
@@ -165,10 +171,12 @@ class ModelSelection extends _$ModelSelection {
     required ProviderProfile profile,
     required String model,
     required ReasoningEffort effort,
+    ModelCatalog? catalog,
   }) => describeChatModelSelection(
     profile: profile,
     model: model,
     effort: effort,
+    catalog: catalog,
   );
 
   /// 切换当前会话（或新会话草稿）使用的模型，不覆盖目标模型绑定的推理等级。

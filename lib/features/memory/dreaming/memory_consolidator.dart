@@ -42,6 +42,7 @@ import '../../../data/repositories/provider_credential_resolver.dart';
 import '../../../data/repositories/provider_profile_repository.dart';
 import '../../../providers/ai_provider.dart';
 import '../../../providers/provider_factory.dart';
+import '../../chat/chat_model_selection.dart';
 import '../../tools/memory_history_redaction.dart';
 import '../memory_embedding_service.dart';
 import 'consolidation_context_selector.dart';
@@ -526,6 +527,7 @@ class MemoryConsolidator {
     final String effectiveVersionHash;
     final ProviderProfile targetProfile;
     final String targetModelId;
+    final ReasoningEffort targetReasoningEffort;
     var existingMemories = const <MemoryEntry>[];
     var readableWritableScope = MemoryAccessScope.none;
     try {
@@ -643,6 +645,7 @@ class MemoryConsolidator {
 
       targetProfile = resolvedModel.profile!;
       targetModelId = resolvedModel.modelId!;
+      targetReasoningEffort = resolvedModel.reasoningEffort;
 
       job = job.copyWith(
         status: ConsolidationJobStatus.running,
@@ -825,8 +828,10 @@ class MemoryConsolidator {
       final targetModelConfig = targetProfile.models
           .where((m) => m.id == targetModelId)
           .firstOrNull;
-      final effectiveMaxOutput = (targetModelConfig?.maxOutputTokens ?? 2048)
-          .clamp(256, 4096);
+      final effectiveMaxOutput = _consolidationMaxOutputTokens(
+        targetModelConfig?.maxOutputTokens,
+        targetReasoningEffort,
+      );
       final chatRequest = ChatRequest(
         modelId: targetModelId,
         systemPrompt: _systemPrompt,
@@ -836,7 +841,7 @@ class MemoryConsolidator {
             parts: [ResolvedText(promptPayload)],
           ),
         ],
-        reasoningEffort: ReasoningEffort.off,
+        reasoningEffort: targetReasoningEffort,
         maxOutputTokens: effectiveMaxOutput,
         extraBody: targetModelConfig?.extraBody,
         cacheScope: 'memory:${job.id}',
@@ -1663,7 +1668,14 @@ class MemoryConsolidator {
     return null;
   }
 
-  Future<({ProviderProfile? profile, String? modelId, String? error})>
+  Future<
+    ({
+      ProviderProfile? profile,
+      String? modelId,
+      ReasoningEffort reasoningEffort,
+      String? error,
+    })
+  >
   _resolveConsolidationModel({
     required GlobalPersonalizationSettings global,
     required ConversationThread thread,
@@ -1672,7 +1684,12 @@ class MemoryConsolidator {
   }) async {
     final allProfiles = await profiles.listProfiles();
     if (allProfiles.isEmpty) {
-      return (profile: null, modelId: null, error: '尚未配置可用模型服务商');
+      return (
+        profile: null,
+        modelId: null,
+        reasoningEffort: ReasoningEffort.off,
+        error: '尚未配置可用模型服务商',
+      );
     }
     final byId = {for (final p in allProfiles) p.id: p};
 
@@ -1688,6 +1705,7 @@ class MemoryConsolidator {
         return (
           profile: null,
           modelId: null,
+          reasoningEffort: ReasoningEffort.off,
           error: '本批对话涉及多个模型服务商，未开启跨服务商传输授权',
         );
       }
@@ -1695,6 +1713,7 @@ class MemoryConsolidator {
         return (
           profile: null,
           modelId: null,
+          reasoningEffort: ReasoningEffort.off,
           error: '批次中存在无法确认来源服务商的消息，未开启跨服务商传输授权',
         );
       }
@@ -1722,15 +1741,25 @@ class MemoryConsolidator {
       routing = migrated;
     }
 
+    ModelCatalog? catalog;
+    if (loadModelCatalog != null) {
+      try {
+        catalog = await loadModelCatalog!();
+      } on Object {
+        catalog = null;
+      }
+    }
     final resolvedRole = resolveModelRole(
       role: ModelRoutingRole.memoryConsolidation,
       routing: routing,
       profiles: allProfiles,
+      catalog: catalog,
     );
     if (resolvedRole.isUnavailable) {
       return (
         profile: null,
         modelId: null,
+        reasoningEffort: ReasoningEffort.off,
         error: resolvedRole.unavailableReason ?? '指定的整理模型不可用',
       );
     }
@@ -1743,10 +1772,16 @@ class MemoryConsolidator {
         return (
           profile: null,
           modelId: null,
+          reasoningEffort: ReasoningEffort.off,
           error: '整理模型与原会话属于不同服务商，未开启跨服务商传输授权',
         );
       }
-      return (profile: target, modelId: modelId, error: null);
+      return (
+        profile: target,
+        modelId: modelId,
+        reasoningEffort: resolvedRole.selection!.effort,
+        error: null,
+      );
     }
 
     bool isModelUsable(ProviderProfile profile, String modelId) {
@@ -1770,35 +1805,89 @@ class MemoryConsolidator {
       return profile.models.where((m) => m.enabled).firstOrNull?.id;
     }
 
+    // 跟随模式下优先关闭思考以节省开销；若目标模型目录声明不支持关闭，自动收敛至其最低支持档位。
+    ReasoningEffort fallbackEffortFor(ProviderProfile profile, String modelId) {
+      final described = describeChatModelSelection(
+        profile: profile,
+        model: modelId,
+        effort: ReasoningEffort.off,
+        catalog: catalog,
+      );
+      return described.supportsReasoning
+          ? described.effort
+          : ReasoningEffort.off;
+    }
+
     // 未独立指定整理模型时，优先沿用同服务商的默认或会话模型；未开启跨服务商授权时禁止跨商回退。
     if (requiredProfileId != null) {
       final sameProfile = byId[requiredProfileId];
       if (sameProfile != null) {
         final modelId = pickModelFor(sameProfile);
         if (modelId != null && modelId.isNotEmpty) {
-          return (profile: sameProfile, modelId: modelId, error: null);
+          return (
+            profile: sameProfile,
+            modelId: modelId,
+            reasoningEffort: fallbackEffortFor(sameProfile, modelId),
+            error: null,
+          );
         }
       }
       if (!global.dreaming.allowCrossProvider) {
         return (
           profile: null,
           modelId: null,
+          reasoningEffort: ReasoningEffort.off,
           error: '原会话服务商不可用，未开启跨服务商传输授权，无法回退到其他服务商',
         );
       }
     }
 
     if (!global.dreaming.allowCrossProvider) {
-      return (profile: null, modelId: null, error: '无法确认原会话服务商，未开启跨服务商传输授权');
+      return (
+        profile: null,
+        modelId: null,
+        reasoningEffort: ReasoningEffort.off,
+        error: '无法确认原会话服务商，未开启跨服务商传输授权',
+      );
     }
 
     for (final candidate in allProfiles) {
       final modelId = pickModelFor(candidate);
       if (modelId != null && modelId.isNotEmpty) {
-        return (profile: candidate, modelId: modelId, error: null);
+        return (
+          profile: candidate,
+          modelId: modelId,
+          reasoningEffort: fallbackEffortFor(candidate, modelId),
+          error: null,
+        );
       }
     }
-    return (profile: null, modelId: null, error: '缺少可用的整理模型');
+    return (
+      profile: null,
+      modelId: null,
+      reasoningEffort: ReasoningEffort.off,
+      error: '缺少可用的整理模型',
+    );
+  }
+
+  /// 记忆整理的输出 token 预算：关闭思考时沿用原紧凑上限（默认 2048，上限 4096）；
+  /// 开启思考时为内部推理预留预算，防止结构化 JSON 输出被思考截断。
+  int _consolidationMaxOutputTokens(
+    int? configuredMaxOutput,
+    ReasoningEffort effort,
+  ) {
+    if (effort == ReasoningEffort.off) {
+      return (configuredMaxOutput ?? 2048).clamp(256, 4096);
+    }
+    final defaultBudget = switch (effort) {
+      ReasoningEffort.off => 2048,
+      ReasoningEffort.low => 4096,
+      ReasoningEffort.medium => 8192,
+      ReasoningEffort.high ||
+      ReasoningEffort.xhigh ||
+      ReasoningEffort.max => 16384,
+    };
+    return (configuredMaxOutput ?? defaultBudget).clamp(256, 16384);
   }
 
   /// 仅筛选当前分支中已完成、非临时（`wasTemporary == false`）且位于检查点之后的有效对话消息。

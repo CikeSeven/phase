@@ -10,6 +10,7 @@ import 'package:phase/core/widgets/app_dropdown.dart';
 import 'package:phase/data/datasources/local/model_catalog_cache.dart';
 import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/features/providers_config/provider_model_dialog.dart';
 import 'package:phase/features/providers_config/provider_model_editor.dart';
 
@@ -415,25 +416,33 @@ void main() {
 
         ProfileModel? created;
         await tester.pumpWidget(
-          MaterialApp(
-            theme: dark ? AppTheme.dark() : AppTheme.light(),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(textScaler: const TextScaler.linear(2)),
-              child: child!,
-            ),
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: FilledButton(
-                    onPressed: () async {
-                      created = await showAppDialog<ProfileModel>(
-                        context: context,
-                        builder: (_) =>
-                            ProviderModelDialog(containsId: (_) => false),
-                      );
-                    },
-                    child: const Text('open'),
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              modelCatalogProvider.overrideWith(
+                (_) async => ModelCatalog.empty,
+              ),
+            ],
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2)),
+                child: child!,
+              ),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () async {
+                        created = await showAppDialog<ProfileModel>(
+                          context: context,
+                          builder: (_) =>
+                              ProviderModelDialog(containsId: (_) => false),
+                        );
+                      },
+                      child: const Text('open'),
+                    ),
                   ),
                 ),
               ),
@@ -459,6 +468,157 @@ void main() {
         expect(created?.id, 'gemini-2.5-flash');
         expect(created?.supportsAudio, isTrue);
         expect(created?.supportsVideo, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '推理开关与推理等级范围编辑（含目录默认、至少保留一档、恢复默认与长非连续范围）在 320dp / 2x 字号 ${dark ? '深色' : '浅色'} 下无溢出',
+      (tester) async {
+        const testCatalog = ModelCatalog(
+          providers: {
+            'openai': {
+              'gpt-5': ModelCatalogEntry(
+                reasoningEfforts: [
+                  ReasoningEffort.low,
+                  ReasoningEffort.medium,
+                  ReasoningEffort.high,
+                ],
+              ),
+              'gpt-5-mini': ModelCatalogEntry(
+                reasoningEfforts: [
+                  ReasoningEffort.low,
+                  ReasoningEffort.medium,
+                  ReasoningEffort.high,
+                ],
+              ),
+            },
+          },
+        );
+        var models = const [
+          ProfileModel(
+            id: 'gpt-5',
+            supportsReasoning: true,
+            reasoningEfforts: [
+              ReasoningEffort.off,
+              ReasoningEffort.low,
+              ReasoningEffort.high,
+              ReasoningEffort.xhigh,
+              ReasoningEffort.max,
+            ],
+          ),
+        ];
+        await pumpEditor(
+          tester,
+          presetId: 'openai',
+          catalog: testCatalog,
+          models: models,
+          size: const Size(320, 720),
+          scale: 2,
+          theme: dark ? AppTheme.dark() : AppTheme.light(),
+          onModelChanged: (updated) => models = [updated],
+        );
+
+        // 非连续长摘要「关/低/高/超高/最高」在窄屏大字号下无溢出。
+        expect(find.text('关/低/高/超高/最高'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 打开推理等级范围弹窗：先恢复目录默认（低/中/高），再验证至少保留一档拦截。
+        final rangeButton = keyed('model-reasoning-efforts-gpt-5');
+        await tester.ensureVisible(rangeButton);
+        await tester.tap(rangeButton);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(keyed('reset-reasoning-efforts'));
+        await tester.tap(keyed('reset-reasoning-efforts'));
+        await tester.pumpAndSettle();
+        // 恢复默认后「恢复默认」按钮收起；取消低/中仅留高，再点高触发至少保留一档校验。
+        expect(keyed('reset-reasoning-efforts'), findsNothing);
+        for (final name in const ['low', 'medium']) {
+          final chip = keyed('reasoning-effort-option-$name');
+          await tester.ensureVisible(chip);
+          await tester.tap(chip);
+          await tester.pump();
+        }
+        final highChip = keyed('reasoning-effort-option-high');
+        await tester.ensureVisible(highChip);
+        await tester.tap(highChip);
+        await tester.pump();
+        expect(find.text('至少保留一个推理等级'), findsOneWidget);
+
+        await tester.ensureVisible(keyed('confirm-reasoning-efforts'));
+        await tester.tap(keyed('confirm-reasoning-efforts'));
+        await tester.pumpAndSettle();
+        expect(models.single.reasoningEfforts, const [ReasoningEffort.high]);
+
+        // 关闭再开启推理能力开关。
+        final reasoningTag = keyed('reasoning-gpt-5');
+        await tester.ensureVisible(reasoningTag);
+        await tester.tap(reasoningTag);
+        await tester.pump();
+        expect(models.single.supportsReasoning, isFalse);
+
+        // 添加模型弹窗输入 gpt-5-mini 自动应用目录推理范围（低/中/高），未修改提交时存 null。
+        ProfileModel? created;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              modelCatalogProvider.overrideWith((_) async => testCatalog),
+            ],
+            child: MaterialApp(
+              theme: dark ? AppTheme.dark() : AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2)),
+                child: child!,
+              ),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () async {
+                        created = await showAppDialog<ProfileModel>(
+                          context: context,
+                          builder: (_) => ProviderModelDialog(
+                            presetId: 'openai',
+                            containsId: (_) => false,
+                          ),
+                        );
+                      },
+                      child: const Text('open-gpt'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('open-gpt'));
+        await tester.pumpAndSettle();
+        await tester.enterText(keyed('new-model-id'), 'gpt-5-mini');
+        await tester.pump();
+        // 未自定义修改直接提交：应保持跟随目录默认（reasoningEfforts == null）。
+        final confirm = keyed('confirm-add-model');
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(created?.id, 'gpt-5-mini');
+        expect(created?.reasoningEfforts, isNull);
+        expect(
+          created?.effectiveReasoningEfforts(
+            catalogEfforts: testCatalog.lookupReasoningEfforts(
+              'openai',
+              'gpt-5-mini',
+            ),
+          ),
+          const [
+            ReasoningEffort.low,
+            ReasoningEffort.medium,
+            ReasoningEffort.high,
+          ],
+        );
         expect(tester.takeException(), isNull);
       },
     );

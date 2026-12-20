@@ -2,13 +2,18 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/message_part.dart';
+import 'package:phase/data/models/model_catalog.dart';
+import 'package:phase/data/models/profile_model.dart';
+import 'package:phase/data/models/provider_profile.dart';
 import 'package:phase/data/models/reasoning_effort.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/providers/openai_responses/responses_decoder.dart';
+import 'package:phase/providers/request_plan.dart';
 
 void main() {
   ChatRequest request({
@@ -75,6 +80,65 @@ void main() {
         supportsReasoning: false,
       );
       expect(unsupported.containsKey('reasoning'), isFalse);
+    });
+
+    test('planRequest 按目录收敛非法 off/max，仅在自定义允许 off 时发 none', () async {
+      final defaultProfile = ProviderProfile(
+        id: 'p-openai',
+        name: 'OpenAI',
+        protocol: ApiProtocol.openaiResponses,
+        baseUrl: 'https://api.openai.com/v1',
+        presetId: 'openai',
+        models: const [ProfileModel(id: 'gpt-5', supportsReasoning: true)],
+        createdAt: DateTime(2026),
+      );
+      const catalog = ModelCatalog(
+        providers: {
+          'openai': {
+            'gpt-5': ModelCatalogEntry(
+              reasoningEfforts: [
+                ReasoningEffort.low,
+                ReasoningEffort.medium,
+                ReasoningEffort.high,
+              ],
+            ),
+          },
+        },
+      );
+      final clampedOff = await planRequest(
+        defaultProfile,
+        request(effort: ReasoningEffort.off),
+        catalog: catalog,
+      );
+      expect(clampedOff.payload['reasoning'], {
+        'effort': 'low',
+        'summary': 'auto',
+      });
+      final clampedMax = await planRequest(
+        defaultProfile,
+        request(effort: ReasoningEffort.max),
+        catalog: catalog,
+      );
+      expect(clampedMax.payload['reasoning'], {
+        'effort': 'high',
+        'summary': 'auto',
+      });
+
+      final customProfile = defaultProfile.copyWith(
+        models: const [
+          ProfileModel(
+            id: 'gpt-5',
+            supportsReasoning: true,
+            reasoningEfforts: [ReasoningEffort.off, ReasoningEffort.medium],
+          ),
+        ],
+      );
+      final allowedOff = await planRequest(
+        customProfile,
+        request(effort: ReasoningEffort.off),
+        catalog: catalog,
+      );
+      expect(allowedOff.payload['reasoning'], {'effort': 'none'});
     });
 
     test('未开放工具时不下发工具定义', () async {

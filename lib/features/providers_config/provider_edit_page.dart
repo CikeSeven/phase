@@ -16,6 +16,7 @@ import '../../../core/widgets/app_option_sheet.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/datasources/local/model_catalog_cache.dart';
 import '../../../data/models/api_protocol.dart';
 import '../../../data/models/openai_compat.dart';
 import '../../../data/models/profile_model.dart';
@@ -487,6 +488,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
       () => showAppDialog<ProfileModel>(
         context: context,
         builder: (_) => ProviderModelDialog(
+          presetId: _presetId,
           containsId: (id) => _models.any((model) => model.id == id),
         ),
       ),
@@ -668,6 +670,7 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
           .map((model) => model.id)
           .where((id) => id.trim().isNotEmpty)
           .toSet();
+      final catalog = ref.read(modelCatalogProvider).value;
       setState(() {
         final merged = {for (final model in _models) model.id: model};
         for (final id in ids) {
@@ -676,7 +679,8 @@ class _ProviderEditPageState extends ConsumerState<ProviderEditPage> {
             () => ProfileModel(
               id: id,
               enabled: false,
-              supportsReasoning: true,
+              supportsReasoning:
+                  catalog?.lookupSupportsReasoning(_presetId, id) ?? true,
               supportsTools: true,
               supportsImages: true,
             ),

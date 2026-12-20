@@ -666,12 +666,15 @@ final class ConversationTitleGeneratorProvider
           settingsStorageProvider,
           secureKeyStorageProvider,
           aiProviderFactoryProvider,
+          modelCatalogProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ConversationTitleGeneratorProvider.$allTransitiveDependencies0,
           ConversationTitleGeneratorProvider.$allTransitiveDependencies1,
           ConversationTitleGeneratorProvider.$allTransitiveDependencies2,
           ConversationTitleGeneratorProvider.$allTransitiveDependencies3,
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies4,
+          ConversationTitleGeneratorProvider.$allTransitiveDependencies5,
         },
       );
 
@@ -680,6 +683,9 @@ final class ConversationTitleGeneratorProvider
       SettingsStorageProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 = secureKeyStorageProvider;
   static final $allTransitiveDependencies3 = aiProviderFactoryProvider;
+  static final $allTransitiveDependencies4 = modelCatalogProvider;
+  static final $allTransitiveDependencies5 =
+      ModelCatalogProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$conversationTitleGeneratorHash();
@@ -697,7 +703,7 @@ final class ConversationTitleGeneratorProvider
 }
 
 String _$conversationTitleGeneratorHash() =>
-    r'2df419c5aef91501cef8c9f5a6eac28a31839490';
+    r'ffaa7ffc4895e0baf270987542ef06190a27b1bc';
 
 /// 主会话显式记忆工具变更轻提示通道（供聊天页展示快速撤销 / 查看入口）。
 

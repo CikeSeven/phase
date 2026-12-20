@@ -8,6 +8,7 @@ import '../../../data/datasources/local/settings_storage.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/chat_message.dart';
 import '../../../data/models/chat_request.dart';
+import '../../../data/models/model_catalog.dart';
 import '../../../data/models/model_request_record.dart';
 import '../../../data/models/model_routing.dart';
 import '../../../data/models/provider_profile.dart';
@@ -32,6 +33,7 @@ class ConversationTitleGenerator {
     this.credentials,
     this.settings,
     this.profiles,
+    this.loadModelCatalog,
   });
 
   final ConversationRepository conversations;
@@ -40,6 +42,7 @@ class ConversationTitleGenerator {
   final ProviderCredentialResolver? credentials;
   final SettingsStorage? settings;
   final ProviderProfileRepository? profiles;
+  final Future<ModelCatalog> Function()? loadModelCatalog;
   final AiProvider Function(ProviderProfile profile, String apiKey)
   buildProvider;
 
@@ -65,6 +68,14 @@ class ConversationTitleGenerator {
       );
       if (thread.conversation.title != expectedTitle) return;
 
+      ModelCatalog? catalog;
+      if (loadModelCatalog != null) {
+        try {
+          catalog = await loadModelCatalog!();
+        } on Object {
+          catalog = null;
+        }
+      }
       var targetSelection = selection;
       if (settings != null && profiles != null) {
         final routing = settings!.readModelRouting();
@@ -75,6 +86,7 @@ class ConversationTitleGenerator {
             routing: routing,
             profiles: allProfiles,
             mainSelection: selection,
+            catalog: catalog,
           );
           if (routed.isUnavailable) {
             AppLogger.warning(
@@ -97,6 +109,21 @@ class ConversationTitleGenerator {
         resolved,
       );
       final requestId = generateId();
+      final catalogEfforts = catalog?.lookupReasoningEfforts(
+        targetSelection.profile.presetId,
+        targetSelection.model,
+      );
+      final modelConfig = targetSelection.profile.models
+          .where((m) => m.id == targetSelection.model)
+          .firstOrNull;
+      final supportedEfforts = !targetSelection.supportsReasoning
+          ? const <ReasoningEffort>[]
+          : modelConfig?.reasoningEfforts != null
+          ? normalizeReasoningEfforts(modelConfig!.reasoningEfforts!)
+          : catalogEfforts ?? targetSelection.supportedReasoningEfforts;
+      final titleEffort = targetSelection.supportsReasoning
+          ? clampReasoningEffort(ReasoningEffort.off, supportedEfforts)
+          : ReasoningEffort.off;
       final request = ChatRequest(
         modelId: targetSelection.model,
         systemPrompt:
@@ -115,9 +142,10 @@ class ConversationTitleGenerator {
             ],
           ),
         ],
-        reasoningEffort: ReasoningEffort.off,
+        reasoningEffort: titleEffort,
         temperature: 0.2,
-        maxOutputTokens: 96,
+        // 不支持关闭思考的模型需要为推理过程预留额外输出预算，避免 96 token 被思考耗尽。
+        maxOutputTokens: titleEffort == ReasoningEffort.off ? 96 : 512,
         cacheScope: 'title:${run.conversationId}',
       );
       await requests.prepare(

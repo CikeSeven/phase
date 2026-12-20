@@ -324,7 +324,12 @@ Future<ModelTurnRunnerFactory> modelTurnRunnerFactory(Ref ref) async {
 /// 首轮完成后的自动会话标题生成器；测试可覆写为 null 以避免后台请求干扰。
 @Riverpod(
   keepAlive: true,
-  dependencies: [settingsStorage, secureKeyStorage, aiProviderFactory],
+  dependencies: [
+    settingsStorage,
+    secureKeyStorage,
+    aiProviderFactory,
+    modelCatalog,
+  ],
 )
 Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
   return ConversationTitleGenerator(
@@ -335,6 +340,7 @@ Future<ConversationTitleGenerator?> conversationTitleGenerator(Ref ref) async {
     settings: ref.watch(settingsStorageProvider),
     profiles: await ref.watch(providerProfileRepositoryProvider.future),
     buildProvider: ref.watch(aiProviderFactoryProvider),
+    loadModelCatalog: () => ref.read(modelCatalogProvider.future),
   );
 }
 

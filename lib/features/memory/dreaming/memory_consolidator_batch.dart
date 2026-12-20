@@ -12,6 +12,7 @@ class _PreparedBatchMember {
     required this.versionHash,
     required this.targetProfile,
     required this.targetModelId,
+    required this.targetReasoningEffort,
     required this.priorContext,
     this.compactionReuse,
   });
@@ -25,12 +26,14 @@ class _PreparedBatchMember {
   final String versionHash;
   final ProviderProfile targetProfile;
   final String targetModelId;
+  final ReasoningEffort targetReasoningEffort;
   final List<PriorContextSnippet> priorContext;
   final CompactionSummaryReuse? compactionReuse;
 
   String get strictBatchKey =>
       '${job.assistantId ?? ''}|${job.projectId ?? ''}|'
-      '${policy.authorizationFingerprint}|${targetProfile.id}|$targetModelId';
+      '${policy.authorizationFingerprint}|${targetProfile.id}|'
+      '$targetModelId|${targetReasoningEffort.name}';
 }
 
 extension _MemoryConsolidatorBatchX on MemoryConsolidator {
@@ -259,6 +262,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
 
         final targetProfile = resolvedModel.profile!;
         final targetModelId = resolvedModel.modelId!;
+        final targetReasoningEffort = resolvedModel.reasoningEffort;
         job = job.copyWith(
           status: ConsolidationJobStatus.running,
           modelProfileId: targetProfile.id,
@@ -306,6 +310,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
             versionHash: versionHash,
             targetProfile: targetProfile,
             targetModelId: targetModelId,
+            targetReasoningEffort: targetReasoningEffort,
             priorContext: priorContext,
             compactionReuse: compactionReuse,
           ),
@@ -367,6 +372,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
     final leader = members.first;
     final targetProfile = leader.targetProfile;
     final targetModelId = leader.targetModelId;
+    final targetReasoningEffort = leader.targetReasoningEffort;
 
     AiProvider? provider;
     ProviderRuntimeCredentials? creds;
@@ -540,8 +546,10 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
       final targetModelConfig = targetProfile.models
           .where((m) => m.id == targetModelId)
           .firstOrNull;
-      final effectiveMaxOutput = (targetModelConfig?.maxOutputTokens ?? 2048)
-          .clamp(256, 4096);
+      final effectiveMaxOutput = _consolidationMaxOutputTokens(
+        targetModelConfig?.maxOutputTokens,
+        targetReasoningEffort,
+      );
       final chatRequest = ChatRequest(
         modelId: targetModelId,
         systemPrompt: MemoryConsolidator._systemPrompt,
@@ -551,7 +559,7 @@ extension _MemoryConsolidatorBatchX on MemoryConsolidator {
             parts: [ResolvedText(promptPayload)],
           ),
         ],
-        reasoningEffort: ReasoningEffort.off,
+        reasoningEffort: targetReasoningEffort,
         maxOutputTokens: effectiveMaxOutput,
         extraBody: targetModelConfig?.extraBody,
         cacheScope: 'memory-batch:${leader.job.id}',
