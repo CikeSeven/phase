@@ -459,13 +459,18 @@ class SubAgentLoopHost implements AgentLoopHost {
     final images = <Attachment>[];
     final audios = <Attachment>[];
     final videos = <Attachment>[];
+    final protocol = selection.profile.protocol;
+    final effectiveAudio =
+        selection.supportsAudio && protocol.supportsNativeAudio;
+    final effectiveVideo =
+        selection.supportsVideo && protocol.supportsNativeVideo;
     for (final item in all) {
       if (!wanted.contains(item.id)) continue;
       if (selection.supportsImages && item.isImage) {
         images.add(item);
-      } else if (selection.supportsAudio && item.isAudio) {
+      } else if (effectiveAudio && item.isAudio) {
         audios.add(item);
-      } else if (selection.supportsVideo && item.isVideo) {
+      } else if (effectiveVideo && item.isVideo) {
         videos.add(item);
       }
     }

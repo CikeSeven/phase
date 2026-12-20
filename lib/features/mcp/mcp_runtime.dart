@@ -1,5 +1,6 @@
 import '../../../core/error/failure.dart';
 import '../../../data/models/agent_run.dart';
+import '../../../data/models/api_protocol.dart';
 import '../../../data/models/mcp_capabilities.dart';
 import '../../../data/models/mcp_server_profile.dart';
 import '../../../data/models/tool_policy.dart';
@@ -199,14 +200,19 @@ class McpRunRuntime {
             source: snapshot.source,
           );
         }
+        final protocol = apiProtocolFromName(
+          run.configuration.connection.protocol,
+        );
         result.add(
           McpTool(
             definition: snapshot,
             serverName: entry.profile.name,
             transport: entry.profile.transport,
             supportsImages: run.configuration.supportsImages,
-            supportsAudio: run.configuration.supportsAudio,
-            supportsVideo: run.configuration.supportsVideo,
+            supportsAudio:
+                run.configuration.supportsAudio && protocol.supportsNativeAudio,
+            supportsVideo:
+                run.configuration.supportsVideo && protocol.supportsNativeVideo,
             invoke: (arguments, cancellation, context) => _invokeSnapshot(
               entry.profile,
               snapshot,
@@ -258,13 +264,16 @@ class McpRunRuntime {
       );
     }
     final (entry, snapshot) = resolved;
+    final protocol = apiProtocolFromName(run.configuration.connection.protocol);
     final mcpTool = McpTool(
       definition: snapshot,
       serverName: entry.profile.name,
       transport: entry.profile.transport,
       supportsImages: run.configuration.supportsImages,
-      supportsAudio: run.configuration.supportsAudio,
-      supportsVideo: run.configuration.supportsVideo,
+      supportsAudio:
+          run.configuration.supportsAudio && protocol.supportsNativeAudio,
+      supportsVideo:
+          run.configuration.supportsVideo && protocol.supportsNativeVideo,
       invoke: (args, cancel, ctx) =>
           _invokeSnapshot(entry.profile, snapshot, args, cancel, ctx),
     );

@@ -343,6 +343,7 @@ class SubAgentRunner {
             ReadFileTool(
               supportsAudio: childSelection.supportsAudio,
               supportsVideo: childSelection.supportsVideo,
+              protocol: childSelection.profile.protocol,
             ),
           );
         } else {

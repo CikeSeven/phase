@@ -13,7 +13,23 @@ enum ApiProtocol {
   anthropicMessages,
 
   /// Google Generative AI（/v1beta models:streamGenerateContent）。
-  googleGenerativeAi,
+  googleGenerativeAi;
+
+  /// 面向日志与提示文案的标准协议名称。
+  String get displayLabel => switch (this) {
+    ApiProtocol.openaiCompletions => 'OpenAI Chat Completions',
+    ApiProtocol.openaiResponses => 'OpenAI Responses',
+    ApiProtocol.anthropicMessages => 'Anthropic Messages',
+    ApiProtocol.googleGenerativeAi => 'Google Generative AI',
+  };
+
+  /// 协议是否支持原生内联音频块（Anthropic Messages 暂不支持原生音频输入）。
+  bool get supportsNativeAudio => this != ApiProtocol.anthropicMessages;
+
+  /// 协议是否支持原生内联视频块（OpenAI Responses 与 Anthropic Messages 不支持直接内联视频）。
+  bool get supportsNativeVideo =>
+      this == ApiProtocol.openaiCompletions ||
+      this == ApiProtocol.googleGenerativeAi;
 }
 
 /// 从持久化的 name 还原协议，未知值回退到 OpenAI 兼容（老数据行为）。

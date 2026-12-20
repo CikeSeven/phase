@@ -197,6 +197,15 @@ Future<List<Map<String, dynamic>>> _completionsMessages(
         if (payload.isAudio && payload.audioFormat != null) {
           if (payload.metadataTag case final tag?) blocks.add(tag);
           blocks.add(payload);
+        } else if (payload.isAudio) {
+          // 未映射至 OpenAI Chat Completions input_audio.format 的音频保留路径标签并明确提示，避免静默丢弃。
+          final notice =
+              '[音频已省略：OpenAI Chat Completions 协议不支持该音频格式（${payload.mimeType}）]';
+          blocks.add(
+            payload.metadataTag == null
+                ? notice
+                : '${payload.metadataTag}\n$notice',
+          );
         } else {
           final text = payload.text ?? '';
           if (text.isNotEmpty) blocks.add(text);

@@ -303,6 +303,7 @@ void main() {
         builtIn('write_file', 'workspace', '写入 UTF-8 文件，不存在则创建'),
         builtIn('edit_file', 'workspace', '用精确文本替换编辑文件，支持多处修改一次提交'),
         builtIn('grep', 'workspace', '按正则或字面文本搜索当前环境中的文件内容'),
+        builtIn('shell', 'workspace', '在工作区终端执行命令'),
         builtIn('delete_memory', 'memory', '删除指定的长期记忆条目，可选记录遗忘抑制'),
         builtIn('update_memory', 'memory', '修改既有长期记忆的内容、分类或有效期'),
         ToolCatalogEntry(
@@ -329,6 +330,7 @@ void main() {
 
       final cases = <(String, String)>[
         ('读取工作区文件', 'read_file'),
+        ('查看图片', 'read_file'),
         ('修改代码文件 替换文本', 'edit_file'),
         ('在项目里全文正则搜索关键词', 'grep'),
         ('彻底删除遗忘长期记忆', 'delete_memory'),
@@ -351,6 +353,15 @@ void main() {
           reason: 'query="$query" top-1 should be $expectedTop',
         );
       }
+
+      // 组合词「终端命令 查看图片」可同时召回 shell 与 read_file
+      final combo = ToolCatalogSearchEngine.search(
+        entries: catalog,
+        query: '终端命令 查看图片',
+      );
+      expect([
+        for (final item in combo.items) item['toolName'],
+      ], containsAll(['shell', 'read_file']));
 
       // 与目录完全无关的纯中文闲聊查询不得误召回
       final unrelated = ToolCatalogSearchEngine.search(

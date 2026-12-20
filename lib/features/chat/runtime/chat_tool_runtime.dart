@@ -688,6 +688,7 @@ class ChatToolRuntimeFactory {
           ReadFileTool(
             supportsAudio: supportsAudio,
             supportsVideo: supportsVideo,
+            protocol: providerProfile?.protocol,
           )
         else
           tool,
@@ -1156,6 +1157,7 @@ class ChatToolRuntimeFactory {
             ReadFileTool(
               supportsAudio: config.supportsAudio,
               supportsVideo: config.supportsVideo,
+              protocol: apiProtocolFromName(config.connection.protocol),
             )
           else
             tool,

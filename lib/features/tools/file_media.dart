@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../core/media/media_input_spec.dart';
+import '../../../data/models/api_protocol.dart';
 import 'file_text.dart';
 import 'tool.dart';
 
@@ -20,6 +21,7 @@ Future<ToolOutcome?> readMediaFileOnDisk(
   RunCancellation cancellation, {
   required bool supportsAudio,
   required bool supportsVideo,
+  ApiProtocol? protocol,
   String? mimeTypeHint,
 }) async {
   final handle = await file.open();
@@ -41,6 +43,12 @@ Future<ToolOutcome?> readMediaFileOnDisk(
         '当前模型未开启音频输入能力，无法直接读取音频文件（可在模型设置中开启「音频」能力，或通过命令行工具处理）',
       );
     }
+    if (protocol != null && !protocol.supportsNativeAudio) {
+      throw FileToolException(
+        'audioProtocolNotSupported',
+        '当前 ${protocol.displayLabel} 协议不支持通过 read_file 直接内联返回音频内容，请改用命令行工具处理或切换到支持原生音频的协议',
+      );
+    }
     return _readAudioFile(file, name, audioMime, context, cancellation);
   }
   final videoMime = detectVideoMimeType(
@@ -53,6 +61,12 @@ Future<ToolOutcome?> readMediaFileOnDisk(
       throw const FileToolException(
         'videoNotSupported',
         '当前模型未开启视频输入能力，无法直接读取视频文件（可在模型设置中开启「视频」能力，或通过命令行工具处理）',
+      );
+    }
+    if (protocol != null && !protocol.supportsNativeVideo) {
+      throw FileToolException(
+        'videoProtocolNotSupported',
+        '当前 ${protocol.displayLabel} 协议不支持通过 read_file 直接内联返回视频内容，请改用命令行工具（如 ffmpeg 抽帧）或切换到支持原生视频的协议处理',
       );
     }
     return _readVideoFile(file, name, videoMime, context, cancellation);

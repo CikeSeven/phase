@@ -9,10 +9,14 @@ import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
+import 'package:phase/data/models/model_catalog.dart';
 import 'package:phase/data/models/openai_compat.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/provider_profile.dart';
+import 'package:phase/data/models/reasoning_effort.dart';
+import 'package:phase/features/chat/chat_model_selection.dart';
 import 'package:phase/providers/anthropic_messages/anthropic_decoder.dart';
+import 'package:phase/providers/attachment_encoder.dart';
 import 'package:phase/providers/google_generative_ai/google_decoder.dart';
 import 'package:phase/providers/openai_completions/openai_completions_provider.dart';
 import 'package:phase/providers/openai_responses/responses_decoder.dart';
@@ -318,6 +322,174 @@ void main() {
             equals({
               'type': 'video_url',
               'video_url': {'url': 'data:video/mp4;base64,$mp4Base64'},
+            }),
+          ),
+        );
+      },
+    );
+
+    test(
+      'OpenAI Chat Completions 正确编码 OGG 音频，遇到不支持的音频格式时保留路径标签并明确提示',
+      () async {
+        final oggBytes = Uint8List.fromList([
+          ...ascii.encode('OggS'),
+          0x00,
+          0x02,
+          0x00,
+          0x00,
+        ]);
+        final oggFile = await File('${temp.path}/voice.ogg')
+            .writeAsBytes(oggBytes);
+        final oggAttachment = Attachment(
+          id: 'att-audio-ogg',
+          kind: AttachmentKind.audio,
+          name: 'voice.ogg',
+          mimeType: 'audio/ogg',
+          size: oggBytes.length,
+          localPath: oggFile.path,
+          createdAt: DateTime(2026),
+        );
+        final amrFile = await File('${temp.path}/legacy.amr')
+            .writeAsBytes(const [0x23, 0x21, 0x41, 0x4D, 0x52, 0x0A]);
+        final amrAttachment = Attachment(
+          id: 'att-audio-amr',
+          kind: AttachmentKind.audio,
+          name: 'legacy.amr',
+          mimeType: 'audio/amr',
+          size: 6,
+          localPath: amrFile.path,
+          createdAt: DateTime(2026),
+        );
+        final payload = await buildCompletionsPayload(
+          ChatRequest(
+            modelId: 'gpt-4o-audio-preview',
+            messages: [
+              ResolvedMessage(
+                role: ChatRole.user,
+                parts: [
+                  const ResolvedText('听一下这两段语音'),
+                  ResolvedAudio(oggAttachment),
+                  ResolvedAudio(amrAttachment),
+                ],
+              ),
+            ],
+          ),
+          compat: const OpenAiCompat(),
+          supportsAudio: true,
+        );
+        final messages = payload['messages'] as List;
+        final parts = (messages.first as Map)['content'] as List;
+        expect(
+          parts,
+          contains(
+            equals({
+              'type': 'input_audio',
+              'input_audio': {'data': base64Encode(oggBytes), 'format': 'ogg'},
+            }),
+          ),
+        );
+        final joinedText = parts
+            .whereType<Map>()
+            .where((item) => item['type'] == 'text')
+            .map((item) => item['text']?.toString() ?? '')
+            .join('\n');
+        expect(joinedText, contains('legacy.amr'));
+        expect(joinedText, contains('不支持的音频格式'));
+      },
+    );
+
+    test(
+      '未登记模型在 describeChatModelSelection 与 planRequest 中按目录自动回退多模态能力',
+      () async {
+        const catalog = ModelCatalog(
+          providers: {
+            'google': {
+              'gemini-2.5-pro': ModelCatalogEntry(
+                inputModalities: ModelInputModalities(
+                  image: true,
+                  audio: true,
+                  video: true,
+                ),
+              ),
+            },
+            'deepseek': {
+              'deepseek-v4-pro': ModelCatalogEntry(
+                inputModalities: ModelInputModalities(
+                  image: false,
+                  audio: false,
+                  video: false,
+                ),
+              ),
+            },
+          },
+        );
+        final googleProfile = ProviderProfile(
+          id: 'p-google',
+          name: 'Google',
+          protocol: ApiProtocol.googleGenerativeAi,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          presetId: 'google',
+          models: const [],
+          createdAt: DateTime(2026),
+        );
+        final deepseekProfile = ProviderProfile(
+          id: 'p-ds',
+          name: 'DeepSeek',
+          protocol: ApiProtocol.openaiCompletions,
+          baseUrl: 'https://api.deepseek.com/v1',
+          presetId: 'deepseek',
+          models: const [],
+          createdAt: DateTime(2026),
+        );
+
+        expect(
+          modelSupportsAudio(googleProfile, 'gemini-2.5-pro', catalog: catalog),
+          isTrue,
+        );
+        expect(
+          modelSupportsVideo(googleProfile, 'gemini-2.5-pro', catalog: catalog),
+          isTrue,
+        );
+        expect(
+          modelSupportsImages(
+            deepseekProfile,
+            'deepseek-v4-pro',
+            catalog: catalog,
+          ),
+          isFalse,
+        );
+
+        final selected = describeChatModelSelection(
+          profile: googleProfile,
+          model: 'gemini-2.5-pro',
+          effort: ReasoningEffort.off,
+          catalog: catalog,
+        );
+        expect(selected.supportsImages, isTrue);
+        expect(selected.supportsAudio, isTrue);
+        expect(selected.supportsVideo, isTrue);
+
+        final plan = await planRequest(
+          googleProfile,
+          ChatRequest(
+            modelId: 'gemini-2.5-pro',
+            messages: [
+              ResolvedMessage(
+                role: ChatRole.user,
+                parts: [const ResolvedText('看视频'), ResolvedVideo(userVideo)],
+              ),
+            ],
+          ),
+          catalog: catalog,
+        );
+        expect(plan.configurationSnapshot['supportsVideo'], isTrue);
+        final contents = plan.payload['contents'] as List;
+        final parts = (contents.first as Map)['parts'] as List;
+        expect(
+          parts,
+          contains(
+            equals({
+              'inline_data': {'mime_type': 'video/mp4', 'data': mp4Base64},
             }),
           ),
         );

@@ -135,7 +135,7 @@ void main() {
         'root_display',
       };
 
-      // Chat 空闲态：仅核心 T1 暴露，文件/终端/浏览器/设备操控全部沉入 T3
+      // Chat 空闲态：核心 T1（含 read_file）首轮直出，写入/终端/浏览器/设备操控沉入 T3
       final chatIdle = ToolDiscoveryLayers.partitionBuiltIns(
         authorizedBuiltInNames: authorized,
         conversationMode: ConversationMode.chat,
@@ -147,13 +147,14 @@ void main() {
           'web_search',
           'read_history',
           'read_memory',
+          'read_file',
           'ask_question',
         ]),
       );
       expect(
         chatIdle.deferredNames,
         containsAll([
-          'read_file',
+          'edit_file',
           'shell',
           'browser',
           'http_request',
@@ -162,6 +163,7 @@ void main() {
           'delegate_task',
         ]),
       );
+      expect(chatIdle.deferredNames, isNot(contains('read_file')));
 
       // Agent 常规态：工作区核心文件与搜索/终端处于 T1，重型低频（browser/device/http/manage_*）处于 T3
       final agentBase = ToolDiscoveryLayers.partitionBuiltIns(
@@ -450,29 +452,34 @@ void main() {
         await h.controller().setConversationMode(ConversationMode.chat);
 
         h.provider.turns.addAll([
-          // 第 1 轮用户消息触发记忆线索 + 纯中文搜索读取工作区文件（仅激活 read_file，不误拉入其他工作区工具）
+          // 第 1 轮用户消息触发记忆线索 + 纯中文搜索编辑文件（仅激活 edit_file，且 read_file 已在首轮暴露）
           toolTurn(
             callId: 'cn_discover',
             toolName: ToolSearchTool.toolName,
-            arguments: jsonEncode({'query': '读取工作区文件'}),
+            arguments: jsonEncode({'query': '修改代码文件 替换文本'}),
           ),
-          textTurn('已记住你的偏好并定位到 read_file。'),
+          textTurn('已记住你的偏好并定位到 edit_file。'),
           // 第 2 轮普通追问（本身不含记忆线索词）
           textTurn('你刚才说的新代号是星云。'),
         ]);
 
-        await h.controller().send('记住：我的新代号叫星云，另外帮我找读取工作区文件的工具');
+        await h.controller().send('记住：我的新代号叫星云，另外帮我找修改代码文件的工具');
         await h.controller().send('请问我刚才说的新代号是什么？');
 
         expect(h.provider.requests, hasLength(3));
+        // read_file 在 Chat 首轮即已暴露，无需先走 tool_search
+        expect(
+          h.provider.requests.first.tools.map((t) => t.name),
+          contains(const ReadFileTool().name),
+        );
         final records = await h.recordsByCall();
         final discoverPayload =
             jsonDecode(records['cn_discover']!.result!) as Map<String, dynamic>;
         expect(discoverPayload['activatedBuiltInTools'], [
-          const ReadFileTool().name,
+          const EditFileTool().name,
         ]);
 
-        // 第 1 轮步 2 与第 2 轮步 1 的工具列表必须字节级一致（均包含 T2 记忆工具与尾部 T4 read_file）
+        // 第 1 轮步 2 与第 2 轮步 1 的工具列表必须字节级一致（均包含 T2 记忆工具与尾部 T4 edit_file）
         final turn1Step2Tools = h.provider.requests[1].tools
             .map((t) => t.name)
             .toList();
@@ -481,9 +488,9 @@ void main() {
             .toList();
         expect(
           turn1Step2Tools,
-          containsAll(['update_memory', 'delete_memory']),
+          containsAll(['update_memory', 'delete_memory', 'read_file']),
         );
-        expect(turn1Step2Tools.last, 'read_file');
+        expect(turn1Step2Tools.last, 'edit_file');
         expect(turn2Step1Tools, turn1Step2Tools);
       },
     );

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
 import '../../../core/media/media_input_spec.dart';
+import '../../../data/models/api_protocol.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_policy.dart';
 import 'file_image.dart';
@@ -20,10 +21,21 @@ const fileToolPathDescription = '文件路径（相对路径或绝对路径，�
 const _maxDocumentExtractBytes = 20 * 1024 * 1024;
 
 class ReadFileTool extends Tool {
-  const ReadFileTool({this.supportsAudio = false, this.supportsVideo = false});
+  const ReadFileTool({
+    this.supportsAudio = false,
+    this.supportsVideo = false,
+    this.protocol,
+  });
 
   final bool supportsAudio;
   final bool supportsVideo;
+  final ApiProtocol? protocol;
+
+  bool get _effectiveSupportsAudio =>
+      supportsAudio && (protocol?.supportsNativeAudio ?? true);
+
+  bool get _effectiveSupportsVideo =>
+      supportsVideo && (protocol?.supportsNativeVideo ?? true);
 
   @override
   String get name => 'read_file';
@@ -31,13 +43,14 @@ class ReadFileTool extends Tool {
   String get description {
     final media = <String>[
       '图片（JPEG、PNG、GIF、WebP、BMP）',
-      if (supportsAudio) '音频（WAV、MP3、M4A、WebM、OGG、FLAC、AAC）',
-      if (supportsVideo) '视频（MP4、WebM、MOV、MPEG、AVI、MKV 等，单文件上限 20 MiB）',
+      if (_effectiveSupportsAudio) '音频（WAV、MP3、M4A、WebM、OGG、FLAC、AAC）',
+      if (_effectiveSupportsVideo)
+        '视频（MP4、WebM、MOV、MPEG、AVI、MKV 等，单文件上限 20 MiB）',
     ];
     final returned = <String>[
       '图片',
-      if (supportsAudio) '音频',
-      if (supportsVideo) '视频',
+      if (_effectiveSupportsAudio) '音频',
+      if (_effectiveSupportsVideo) '视频',
     ];
     return '读取文件内容，支持 UTF-8 文本、PDF/DOCX 文档文本抽取及${media.join('、')}。'
         '${returned.join('与')}作为原生媒体内容返回；文本与文档最多返回 2000 行或 50 KiB，大文件使用 offset/limit 分页续读。';
@@ -47,7 +60,10 @@ class ReadFileTool extends Tool {
   String get promptSnippet => '读取文件内容';
   @override
   List<String> get promptGuidelines {
-    final extras = [if (supportsAudio) '音频', if (supportsVideo) '视频'];
+    final extras = [
+      if (_effectiveSupportsAudio) '音频',
+      if (_effectiveSupportsVideo) '视频',
+    ];
     final suffix = extras.isEmpty ? '或图片' : '、图片、${extras.join('或')}';
     return ['查看文本、PDF/DOCX 文档$suffix使用 read_file；优先使用相对路径；大文件按 offset 续读。'];
   }
@@ -132,10 +148,26 @@ class ReadFileTool extends Tool {
             '当前模型未开启音频输入能力，无法直接读取音频文件（可在模型设置中开启「音频」能力，或通过命令行工具处理）',
           );
         }
+        if (audioMime != null &&
+            protocol != null &&
+            !protocol!.supportsNativeAudio) {
+          throw FileToolException(
+            'audioProtocolNotSupported',
+            '当前 ${protocol!.displayLabel} 协议不支持通过 read_file 直接内联返回音频内容，请改用命令行工具处理或切换到支持原生音频的协议',
+          );
+        }
         if (videoMime != null && !supportsVideo) {
           throw const FileToolException(
             'videoNotSupported',
             '当前模型未开启视频输入能力，无法直接读取视频文件（可在模型设置中开启「视频」能力，或通过命令行工具处理）',
+          );
+        }
+        if (videoMime != null &&
+            protocol != null &&
+            !protocol!.supportsNativeVideo) {
+          throw FileToolException(
+            'videoProtocolNotSupported',
+            '当前 ${protocol!.displayLabel} 协议不支持通过 read_file 直接内联返回视频内容，请改用命令行工具（如 ffmpeg 抽帧）或切换到支持原生视频的协议处理',
           );
         }
         final limit = audioMime != null
@@ -159,6 +191,7 @@ class ReadFileTool extends Tool {
             cancellation,
             supportsAudio: supportsAudio,
             supportsVideo: supportsVideo,
+            protocol: protocol,
             mimeTypeHint: audioMime ?? videoMime,
           );
           if (media != null) return media;
@@ -203,6 +236,7 @@ class ReadFileTool extends Tool {
         cancellation,
         supportsAudio: supportsAudio,
         supportsVideo: supportsVideo,
+        protocol: protocol,
         mimeTypeHint: attachment.mimeType,
       );
       if (media != null) return media;

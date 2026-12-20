@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:phase/core/theme/app_theme.dart';
 import 'package:phase/data/datasources/local/artifact_storage.dart';
+import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
@@ -157,6 +158,67 @@ void main() {
       );
       expect(out.ok, isTrue);
       expect(out.artifacts, hasLength(1));
+    });
+
+    test('按当前协议能力裁剪工具描述并在不支持的协议上零拷贝拒绝音视频读取', () async {
+      await File(p.join(workspace.path, 'bgm.wav')).writeAsBytes(_wavBytes());
+      await File(p.join(workspace.path, 'demo.mp4')).writeAsBytes(_mp4Bytes());
+
+      // OpenAI Responses 支持音频但不支持原生视频内联。
+      const responsesTool = ReadFileTool(
+        supportsAudio: true,
+        supportsVideo: true,
+        protocol: ApiProtocol.openaiResponses,
+      );
+      expect(responsesTool.description, contains('音频'));
+      expect(responsesTool.description, isNot(contains('视频')));
+      expect(responsesTool.promptGuidelines.single, contains('音频'));
+      expect(responsesTool.promptGuidelines.single, isNot(contains('视频')));
+
+      final respVideo = await responsesTool.execute(
+        {'path': 'demo.mp4'},
+        makeContext(),
+        cancellation,
+      );
+      expect(respVideo.ok, isFalse);
+      expect(respVideo.errorCode, 'videoProtocolNotSupported');
+      expect(respVideo.artifacts, isEmpty);
+      expect(attachments, isEmpty);
+
+      final respAudio = await responsesTool.execute(
+        {'path': 'bgm.wav'},
+        makeContext(),
+        cancellation,
+      );
+      expect(respAudio.ok, isTrue);
+      expect(respAudio.artifacts, hasLength(1));
+
+      // Anthropic Messages 同时不支持原生音频与原生视频内联。
+      const anthropicTool = ReadFileTool(
+        supportsAudio: true,
+        supportsVideo: true,
+        protocol: ApiProtocol.anthropicMessages,
+      );
+      expect(anthropicTool.description, isNot(contains('音频')));
+      expect(anthropicTool.description, isNot(contains('视频')));
+
+      final anthAudio = await anthropicTool.execute(
+        {'path': 'bgm.wav'},
+        makeContext(),
+        cancellation,
+      );
+      expect(anthAudio.ok, isFalse);
+      expect(anthAudio.errorCode, 'audioProtocolNotSupported');
+      expect(anthAudio.artifacts, isEmpty);
+
+      final anthVideo = await anthropicTool.execute(
+        {'path': 'demo.mp4'},
+        makeContext(),
+        cancellation,
+      );
+      expect(anthVideo.ok, isFalse);
+      expect(anthVideo.errorCode, 'videoProtocolNotSupported');
+      expect(anthVideo.artifacts, isEmpty);
     });
   });
 
