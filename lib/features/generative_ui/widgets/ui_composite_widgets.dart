@@ -11,6 +11,7 @@ import '../../../core/widgets/icons/icons.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
 import '../models/ui_node.dart';
 import '../state/ui_block_controller.dart';
+import 'ui_color_resolver.dart';
 import 'ui_layout_widgets.dart';
 import 'ui_node_renderer.dart';
 
@@ -51,11 +52,15 @@ class UiCompositeNodeWidget extends StatelessWidget {
       case 'Carousel':
         return _UiCarouselWidget(node: node, buildChild: buildChild);
       case 'DatePicker' || 'DateRangePicker':
+        final disabled =
+            readOnly ||
+            controller.submitted ||
+            controller.evalBool(node.attr('disabled'), extra: extraScope);
         return _UiCalendarPickerWidget(
           node: node,
           controller: controller,
           isRange: node.type == 'DateRangePicker' || node.literalBool('range'),
-          readOnly: readOnly || controller.submitted,
+          readOnly: disabled,
           extraScope: extraScope,
         );
       case 'Tooltip' || 'Popover':
@@ -72,6 +77,147 @@ class UiCompositeNodeWidget extends StatelessWidget {
 
   Widget _buildAccordion(BuildContext context) {
     final qy = context.qy;
+    final rawItems = controller.evalAttr(node.attr('items'), extra: extraScope);
+    if (node.type == 'Accordion' && rawItems is List && rawItems.isNotEmpty) {
+      final sections = <({String title, String summary, String content})>[];
+      for (var i = 0; i < rawItems.length; i++) {
+        final item = rawItems[i];
+        if (item is Map) {
+          sections.add((
+            title: (item['title'] ?? item['label'] ?? '项目 ${i + 1}').toString(),
+            summary: (item['summary'] ?? '').toString(),
+            content: (item['content'] ?? item['body'] ?? item['text'] ?? '')
+                .toString(),
+          ));
+        }
+      }
+      if (sections.isNotEmpty) {
+        final defaultOpen =
+            node.literalBool('defaultOpen') || node.literalBool('expanded');
+        final multiple = controller.evalBool(
+          node.attr('multiple'),
+          fallback: true,
+          extra: extraScope,
+        );
+        return Container(
+          decoration: BoxDecoration(
+            color: qy.bg,
+            borderRadius: AppRadius.controlAll,
+            border: Border.all(color: qy.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < sections.length; i++) ...[
+                if (i > 0) const QiaoyueDashedDivider(),
+                Builder(
+                  builder: (context) {
+                    final secKey = '${node.key}#item_$i';
+                    final open = controller.accordionOpenOf(
+                      secKey,
+                      fallback: defaultOpen && i == 0,
+                    );
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        InkWell(
+                          onTap: () {
+                            if (!multiple && !open) {
+                              for (var j = 0; j < sections.length; j++) {
+                                final otherKey = '${node.key}#item_$j';
+                                if (j != i &&
+                                    controller.accordionOpenOf(
+                                      otherKey,
+                                      fallback: defaultOpen && j == 0,
+                                    )) {
+                                  controller.toggleAccordion(
+                                    otherKey,
+                                    fallback: defaultOpen && j == 0,
+                                  );
+                                }
+                              }
+                            }
+                            controller.toggleAccordion(
+                              secKey,
+                              fallback: defaultOpen && i == 0,
+                            );
+                          },
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  AppExpansionArrow(
+                                    expanded: open,
+                                    color: qy.ink2,
+                                    size: 15,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      sections[i].title,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        height: 18 / 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: qy.ink,
+                                      ),
+                                    ),
+                                  ),
+                                  if (sections[i].summary.isNotEmpty) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      sections[i].summary,
+                                      style: QiaoyueTypography.mono(
+                                        fontSize: 11,
+                                        height: 16,
+                                        color: qy.ink2,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        AppExpansionBody(
+                          expanded: open,
+                          builder: (context) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const QiaoyueDashedDivider(),
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Text(
+                                  sections[i].content,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 20 / 13,
+                                    color: qy.ink,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        );
+      }
+    }
+
     final title = controller.evalString(
       node.attr('title') ?? node.attr('label'),
       fallback: '详情',
@@ -84,6 +230,11 @@ class UiCompositeNodeWidget extends StatelessWidget {
     final defaultOpen =
         node.literalBool('defaultOpen') || node.literalBool('expanded');
     final open = controller.accordionOpenOf(node.key, fallback: defaultOpen);
+    final visibleChildren = UiNodeRenderer.expandChildren(
+      node.children,
+      controller,
+      extraScope: extraScope,
+    );
 
     return Container(
       decoration: BoxDecoration(
@@ -148,9 +299,9 @@ class UiCompositeNodeWidget extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (var i = 0; i < node.children.length; i++) ...[
+                      for (var i = 0; i < visibleChildren.length; i++) ...[
                         if (i > 0) const SizedBox(height: 10),
-                        buildChild(node.children[i]),
+                        buildChild(visibleChildren[i]),
                       ],
                     ],
                   ),
@@ -166,12 +317,34 @@ class UiCompositeNodeWidget extends StatelessWidget {
   Widget _buildTabs(BuildContext context) {
     final tabs = [
       for (final c in node.children)
-        if (c.type == 'Tab') c,
+        if (c.type == 'Tab' &&
+            UiNodeRenderer.isNodeVisible(c, controller, extraScope: extraScope))
+          c,
     ];
     if (tabs.isEmpty) return const SizedBox.shrink();
 
+    final defaultTab = controller
+        .evalString(node.attr('defaultTab'), extra: extraScope)
+        .trim();
+    var defaultIdx = 0;
+    if (defaultTab.isNotEmpty) {
+      final matchedDefault = tabs.indexWhere(
+        (t) =>
+            (t.literalString('value') ?? t.literalString('label')) ==
+            defaultTab,
+      );
+      if (matchedDefault >= 0) {
+        defaultIdx = matchedDefault;
+      } else {
+        final parsedIdx = int.tryParse(defaultTab);
+        if (parsedIdx != null && parsedIdx >= 0 && parsedIdx < tabs.length) {
+          defaultIdx = parsedIdx;
+        }
+      }
+    }
+
     final bind = node.literalString('bind');
-    int activeIdx = controller.tabIndexOf(node.key);
+    int activeIdx = controller.tabIndexOf(node.key, fallback: defaultIdx);
     if (bind != null && bind.isNotEmpty) {
       final boundVal = controller.values[bind]?.toString();
       final match = tabs.indexWhere(
@@ -367,8 +540,33 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
   @override
   void initState() {
     super.initState();
+    final explicitYear = widget.node.literalNum('year')?.round();
+    final explicitMonth = widget.node.literalNum('month')?.round();
     final initial = _readSelected().start ?? DateTime.now();
-    _month = DateTime(initial.year, initial.month);
+    _month = DateTime(
+      explicitYear ?? initial.year,
+      explicitMonth?.clamp(1, 12) ?? initial.month,
+    );
+  }
+
+  DateTime? _minDate() => _parseDate(
+    widget.controller.evalString(
+      widget.node.attr('minDate'),
+      extra: widget.extraScope,
+    ),
+  );
+
+  DateTime? _maxDate() => _parseDate(
+    widget.controller.evalString(
+      widget.node.attr('maxDate'),
+      extra: widget.extraScope,
+    ),
+  );
+
+  bool _isOutOfBounds(DateTime dt, DateTime? minDate, DateTime? maxDate) {
+    if (minDate != null && dt.isBefore(minDate)) return true;
+    if (maxDate != null && dt.isAfter(maxDate)) return true;
+    return false;
   }
 
   ({DateTime? start, DateTime? end}) _readSelected() {
@@ -474,6 +672,27 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
       widget.node.attr('label'),
       extra: widget.extraScope,
     );
+    final requiredField = widget.node.literalBool('required');
+    final primaryBind = widget.isRange
+        ? (widget.node.literalString('bindStart') ??
+              widget.node.literalString('startBind') ??
+              widget.node.literalString('bind') ??
+              '')
+        : (widget.node.literalString('bind') ?? '');
+    if (primaryBind.isNotEmpty && requiredField) {
+      widget.controller.registerValidationRule(
+        UiFieldValidationRule(
+          name: primaryBind,
+          label: label,
+          requiredField: true,
+        ),
+      );
+    }
+    final err = primaryBind.isEmpty
+        ? null
+        : widget.controller.fieldErrors[primaryBind];
+    final minDate = _minDate();
+    final maxDate = _maxDate();
     final sel = _readSelected();
     final firstDay = DateTime(_month.year, _month.month, 1);
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
@@ -501,14 +720,32 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
               children: [
                 if (label.isNotEmpty)
                   Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 18 / 13,
-                        fontWeight: FontWeight.w500,
-                        color: qy.ink2,
-                      ),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 18 / 13,
+                              fontWeight: FontWeight.w500,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ),
+                        if (requiredField) ...[
+                          const SizedBox(width: 3),
+                          Text(
+                            '*',
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 18 / 13,
+                              fontWeight: FontWeight.w600,
+                              color: qy.accent,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 if (rangeSummary.isNotEmpty)
@@ -529,7 +766,7 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
           decoration: BoxDecoration(
             color: qy.bg,
             borderRadius: AppRadius.controlAll,
-            border: Border.all(color: qy.line),
+            border: Border.all(color: err != null ? qy.errBorder : qy.line),
           ),
           child: Column(
             children: [
@@ -602,6 +839,8 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
                           r * 7 + c - leadingBlanks + 1,
                           daysInMonth,
                           sel,
+                          minDate,
+                          maxDate,
                         ),
                       ),
                   ],
@@ -609,6 +848,14 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
             ],
           ),
         ),
+        if (err != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              err,
+              style: TextStyle(fontSize: 12, height: 16 / 12, color: qy.err),
+            ),
+          ),
       ],
     );
   }
@@ -618,11 +865,14 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
     int dayNum,
     int daysInMonth,
     ({DateTime? start, DateTime? end}) sel,
+    DateTime? minDate,
+    DateTime? maxDate,
   ) {
     if (dayNum < 1 || dayNum > daysInMonth) {
       return const SizedBox(height: 34);
     }
     final dt = DateTime(_month.year, _month.month, dayNum);
+    final disabledDay = widget.readOnly || _isOutOfBounds(dt, minDate, maxDate);
     final isStart = sel.start != null && dt.isAtSameMomentAs(sel.start!);
     final isEnd = sel.end != null && dt.isAtSameMomentAs(sel.end!);
     final inRange =
@@ -636,11 +886,11 @@ class _UiCalendarPickerWidgetState extends State<_UiCalendarPickerWidget> {
         : (inRange ? qy.sel : Colors.transparent);
     final fg = isStart || isEnd
         ? qy.onInkBtn
-        : (widget.readOnly ? qy.disFg : qy.ink);
+        : (disabledDay ? qy.disFg : qy.ink);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.readOnly ? null : () => _selectDay(dt),
+      onTap: disabledDay ? null : () => _selectDay(dt),
       child: Container(
         height: 34,
         margin: const EdgeInsets.all(1),
@@ -691,11 +941,22 @@ class _UiPopoverWidgetState extends State<_UiPopoverWidget> {
       fallback: '说明',
       extra: widget.extraScope,
     );
+    final title = widget.controller
+        .evalString(widget.node.attr('title'), extra: widget.extraScope)
+        .trim();
     final content = widget.controller.evalString(
-      widget.node.attr('content') ?? widget.node.attr('text'),
+      widget.node.attr('tip') ??
+          widget.node.attr('content') ??
+          widget.node.attr('text'),
       fallback: widget.node.textContent ?? '',
       extra: widget.extraScope,
     );
+    final iconName = widget.controller
+        .evalString(widget.node.attr('icon'), extra: widget.extraScope)
+        .trim();
+    final iconData = iconName.isEmpty
+        ? QiaoyueIcons.note
+        : UiIconResolver.resolve(iconName);
 
     return AppMenuAnchor(
       controller: _menuCtrl,
@@ -704,16 +965,26 @@ class _UiPopoverWidgetState extends State<_UiPopoverWidget> {
           padding: const EdgeInsets.all(12),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 260),
-            child: widget.node.children.isNotEmpty
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final c in widget.node.children)
-                        widget.buildChild(c),
-                    ],
-                  )
-                : Text(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title.isNotEmpty) ...[
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: FontWeight.w600,
+                      color: qy.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                if (widget.node.children.isNotEmpty)
+                  for (final c in widget.node.children) widget.buildChild(c)
+                else
+                  Text(
                     content,
                     style: TextStyle(
                       fontSize: 13,
@@ -721,6 +992,8 @@ class _UiPopoverWidgetState extends State<_UiPopoverWidget> {
                       color: qy.ink,
                     ),
                   ),
+              ],
+            ),
           ),
         ),
       ],
@@ -734,7 +1007,7 @@ class _UiPopoverWidgetState extends State<_UiPopoverWidget> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              QiaoyueIcon(QiaoyueIcons.note, size: 14, color: qy.ink2),
+              QiaoyueIcon(iconData, size: 14, color: qy.ink2),
               const SizedBox(width: 4),
               Text(
                 trigger,

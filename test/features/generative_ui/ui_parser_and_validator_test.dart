@@ -245,6 +245,8 @@ void main() {
       expect(promptNoTool, contains('Slider('));
       expect(promptNoTool, contains('Segmented('));
       expect(promptNoTool, contains('<phase-ui'));
+      expect(promptNoTool, contains('labels='));
+      expect(promptNoTool, contains('horizontal'));
 
       // 3. 常驻示例与 read_ui_spec 全部主题示例均零错误、零未知属性警告
       final validator = UiValidator();

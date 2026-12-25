@@ -53,6 +53,9 @@ class UiDataTableWidget extends StatelessWidget {
       node.attr('rows') ?? node.attr('data') ?? node.attr('items'),
       extra: extraScope,
     );
+    final emptyText = controller
+        .evalString(node.attr('emptyText'), fallback: '暂无数据', extra: extraScope)
+        .trim();
     if (rawRows is! List || rawRows.isEmpty) {
       return Container(
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
@@ -62,7 +65,7 @@ class UiDataTableWidget extends StatelessWidget {
           border: Border.all(color: qy.line),
         ),
         child: Text(
-          '暂无数据',
+          emptyText.isEmpty ? '暂无数据' : emptyText,
           style: TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2),
         ),
       );
@@ -154,7 +157,11 @@ class UiDataTableWidget extends StatelessWidget {
                     onChanged: (v) => controller.setTableFilter(node.key, v),
                     style: TextStyle(fontSize: 13, color: qy.ink),
                     decoration: InputDecoration(
-                      hintText: '筛选 ${rows.length} 条记录',
+                      hintText: controller.evalString(
+                        node.attr('filterPlaceholder'),
+                        fallback: '筛选 ${rows.length} 条记录',
+                        extra: extraScope,
+                      ),
                       hintStyle: TextStyle(fontSize: 12, color: qy.ink2),
                       prefixIcon: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -587,9 +594,16 @@ class UiDataTableWidget extends StatelessWidget {
     List<_TableColumn> cols,
     Map<String, Object?> row,
   ) {
-    final text = cols
-        .map((c) => '${c.label}: ${UiBlockController.formatValue(row[c.key])}')
-        .join(' · ');
+    final copyField = node.literalString('copyRowField')?.trim();
+    final text =
+        copyField != null && copyField.isNotEmpty && row.containsKey(copyField)
+        ? UiBlockController.formatValue(row[copyField])
+        : cols
+              .map(
+                (c) =>
+                    '${c.label}: ${UiBlockController.formatValue(row[c.key])}',
+              )
+              .join(' · ');
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context)
         .showSnackBar(buildAppSnackBar(content: const Text('已复制当前行')));

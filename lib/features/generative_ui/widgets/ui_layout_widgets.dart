@@ -84,6 +84,31 @@ class UiLayoutNodeWidget extends StatelessWidget {
     return raw.clamp(0.0, 40.0);
   }
 
+  static EdgeInsets? _resolvePadding(UiNode node) {
+    final raw = node.literalNum('padding');
+    if (raw == null) return null;
+    final px = (raw >= 1 && raw <= 4) ? raw * 4.0 : raw.clamp(0.0, 32.0);
+    return EdgeInsets.all(px);
+  }
+
+  static int? _growFlex(UiNode child) {
+    final raw = child.attr('grow') ?? child.attr('flex');
+    if (raw == null) return null;
+    if (raw is UiLiteralValue) {
+      final v = raw.value;
+      if (v is bool) return v ? 1 : null;
+      if (v is num) return v > 0 ? v.round().clamp(1, 12) : null;
+      if (v is String) {
+        final t = v.trim().toLowerCase();
+        if (t == 'true') return 1;
+        if (t == 'false') return null;
+        final n = double.tryParse(t);
+        if (n != null && n > 0) return n.round().clamp(1, 12);
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     return uiGuardBuild(
@@ -101,11 +126,13 @@ class UiLayoutNodeWidget extends StatelessWidget {
 
     switch (node.type) {
       case 'Column':
-        return Column(
+        final col = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: _crossAxis(node.literalString('align')),
           children: _withVerticalGap(visibleChildren, gap),
         );
+        final pad = _resolvePadding(node);
+        return pad == null ? col : Padding(padding: pad, child: col);
 
       case 'Row':
         final isPair = node.literalBool('pair');
@@ -115,7 +142,8 @@ class UiLayoutNodeWidget extends StatelessWidget {
           node.literalString('align'),
           fallback: CrossAxisAlignment.center,
         );
-        return LayoutBuilder(
+        final rowPad = _resolvePadding(node);
+        final rowWidget = LayoutBuilder(
           builder: (context, constraints) {
             final metrics = UiLayoutMetrics.of(context, constraints.maxWidth);
             if (isPair && metrics.shouldStackPair) {
@@ -135,7 +163,7 @@ class UiLayoutNodeWidget extends StatelessWidget {
             }
             final hasFlex = visibleChildren.any(
               (c) =>
-                  c.literalNum('flex') != null ||
+                  _growFlex(c) != null ||
                   c.type == 'Spacer' ||
                   isPair ||
                   c.type == 'Stat' ||
@@ -155,9 +183,7 @@ class UiLayoutNodeWidget extends StatelessWidget {
                   else if (hasFlex &&
                       _shouldExpandInRow(visibleChildren[i], isPair))
                     Expanded(
-                      flex:
-                          (visibleChildren[i].literalNum('flex')?.round() ?? 1)
-                              .clamp(1, 12),
+                      flex: _growFlex(visibleChildren[i]) ?? 1,
                       child: buildChild(visibleChildren[i]),
                     )
                   else
@@ -170,6 +196,9 @@ class UiLayoutNodeWidget extends StatelessWidget {
             );
           },
         );
+        return rowPad == null
+            ? rowWidget
+            : Padding(padding: rowPad, child: rowWidget);
 
       case 'Wrap':
         final runGap = _resolveGap(node.literalNum('runGap'), fallback: gap);
@@ -186,6 +215,7 @@ class UiLayoutNodeWidget extends StatelessWidget {
                 .clamp(72.0, 360.0);
         final explicitCols =
             (node.literalNum('cols') ?? node.literalNum('columns'))?.round();
+        final maxCols = (node.literalNum('maxCols')?.round() ?? 4).clamp(1, 6);
         return LayoutBuilder(
           builder: (context, constraints) {
             final metrics = UiLayoutMetrics.of(context, constraints.maxWidth);
@@ -193,6 +223,7 @@ class UiLayoutNodeWidget extends StatelessWidget {
               minItemWidth: minItem,
               gap: gap,
               explicitCols: explicitCols,
+              maxCols: maxCols,
             );
             final children = visibleChildren;
             final rowCount = (children.length / cols).ceil();
@@ -227,6 +258,10 @@ class UiLayoutNodeWidget extends StatelessWidget {
           node.attr('title'),
           extra: extraScope,
         );
+        final variant = (node.literalString('variant') ?? '')
+            .trim()
+            .toLowerCase();
+        final cardPad = _resolvePadding(node) ?? const EdgeInsets.all(12);
         final inner = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -256,19 +291,25 @@ class UiLayoutNodeWidget extends StatelessWidget {
             child: inner,
           );
         }
+        final (bg, borderColor) = switch (variant) {
+          'code' => (qy.code, qy.line),
+          'outlined' => (Colors.transparent, qy.outline),
+          _ => (qy.bg, qy.line),
+        };
         return Container(
-          padding: const EdgeInsets.all(12),
+          padding: cardPad,
           decoration: BoxDecoration(
-            color: qy.bg,
+            color: bg,
             borderRadius: AppRadius.controlAll,
-            border: Border.all(color: qy.line),
+            border: Border.all(color: borderColor),
           ),
           child: inner,
         );
 
       case 'Divider':
+        final margin = _resolveGap(node.literalNum('margin'), fallback: 4);
         return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: margin),
           child: const QiaoyueDashedDivider(),
         );
 
@@ -311,7 +352,7 @@ class UiLayoutNodeWidget extends StatelessWidget {
   ];
 
   static bool _shouldExpandInRow(UiNode child, bool isPair) {
-    if (child.literalNum('flex') != null) return true;
+    if (_growFlex(child) != null) return true;
     if (isPair) return true;
     return switch (child.type) {
       'Stat' ||

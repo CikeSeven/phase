@@ -108,6 +108,15 @@ class UiNodeRenderer extends StatelessWidget {
     final out = <UiNode>[];
     for (var i = 0; i < nodes.length; i++) {
       final n = nodes[i];
+      if (!isNodeVisible(n, controller, extraScope: extraScope)) {
+        // If 自身被 visible=false 隐藏时跳过紧随其后的 Else
+        if (n.type == 'If' &&
+            i + 1 < nodes.length &&
+            nodes[i + 1].type == 'Else') {
+          i++;
+        }
+        continue;
+      }
       if (n.type == 'If') {
         bool ok;
         try {
@@ -148,7 +157,27 @@ class UiNodeRenderer extends StatelessWidget {
     return out;
   }
 
+  /// 求值节点公共 `visible` 属性；未声明时默认可见，求值出错时保持可见交由节点边界处理。
+  static bool isNodeVisible(
+    UiNode node,
+    UiBlockController controller, {
+    Map<String, Object?> extraScope = const {},
+  }) {
+    final attr = node.attr('visible');
+    if (attr == null) return true;
+    try {
+      return controller.evalBool(attr, fallback: true, extra: extraScope);
+    } on UiExprException {
+      return true;
+    } on Object {
+      return true;
+    }
+  }
+
   Widget _dispatch(BuildContext context) {
+    if (!isNodeVisible(node, controller, extraScope: extraScope)) {
+      return const SizedBox.shrink();
+    }
     switch (node.type) {
       case 'If':
         final ok = controller.evalBool(

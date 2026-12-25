@@ -1,17 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/theme/app_theme.dart';
+import 'package:phase/core/theme/qiaoyue_colors.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_policy.dart';
 import 'package:phase/features/chat/tool_confirmation_sheet.dart';
 import 'package:phase/features/generative_ui/engine/ui_branch_topology.dart';
+import 'package:phase/features/generative_ui/engine/ui_parser.dart';
 import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
+import 'package:phase/features/generative_ui/engine/ui_validator.dart';
 import 'package:phase/features/generative_ui/models/ui_action.dart';
 import 'package:phase/features/generative_ui/models/ui_state_record.dart';
 import 'package:phase/features/generative_ui/state/ui_block_controller.dart';
 import 'package:phase/features/generative_ui/widgets/ui_block_host.dart';
+import 'package:phase/features/generative_ui/widgets/ui_chart_data.dart';
 import 'package:phase/features/generative_ui/widgets/ui_perception_chip.dart';
 import 'package:phase/features/tools/tool_executor.dart';
 
@@ -189,8 +193,233 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('季度看板'), findsOneWidget);
+        expect(find.text('暂无图表数据'), findsNothing);
+        expect(find.text('暂无趋势数据'), findsNothing);
+        expect(find.text('月度营收'), findsOneWidget);
+        expect(find.text('趋势对比'), findsOneWidget);
+        expect(find.text('本年'), findsOneWidget);
+        expect(find.text('去年'), findsOneWidget);
         expect(find.text('其他'), findsOneWidget);
         expect(find.text('华东'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final dark in [false, true]) {
+      testWidgets(
+        '${dark ? "墨纸深色" : "素绢浅色"}：labels+series 动态柱图、横排条形图、面积折线图与热力图正常渲染且窄屏大字零溢出',
+        (tester) async {
+          const dashboardXml = '''
+<phase-ui version="1" id="ops-charts" form="card" title="服务监控看板">
+  <state name="mode" type="string" initial="amount"/>
+  <Column gap="3">
+    <Segmented bind="mode" options={[{label:"余额分布",value:"amount"},{label:"人数分布",value:"count"}]}/>
+    <BarChart
+      labels={["0～1","1～5","5～10","10～20","20～50","50～100","100～200","200～500","500+"]}
+      series={[{name:mode=="amount"?"余额合计":"用户数量",values:mode=="amount"?[50.99,986.31,5070.75,3608.39,3811.67,4210.52,1493.95,1280.11,1245.56]:[100,343,746,267,121,60,10,5,2]}]}
+      horizontal={true}
+      unit={mode=="amount"?"额度":"人"}
+      height={305}/>
+    <BarChart
+      labels={["A","B","C"]}
+      series={[{name:"正向",values:[40,60,30]},{name:"回退",values:[-10,20,15]}]}
+      stacked={true}
+      unit="次"/>
+    <LineChart
+      labels={["<1MB","1-5MB","5-10MB","10-20MB","20-30MB","30MB+"]}
+      series={[{name:"12月21日",values:[4.97,8.08,15.19,26.68,38.91,67.03]},{name:"最近24小时",values:[7.49,9.33,11.23,14.99,20.99,26.10]}]}
+      area={true}
+      unit="秒"
+      height={210}
+      showLegend={true}/>
+    <PieChart
+      title="活跃分布"
+      data={[{label:"近7天活跃",value:6425.86},{label:"8～30天",value:2465.49},{label:"90天以上",value:7611.11}]}
+      unit="额度"
+      donut={true}/>
+    <Heatmap
+      title="时段负载"
+      rows={["周一","周二"]}
+      cols={["早","午","晚"]}
+      values={[[12,48,30],[25,80,62]]}
+      unit="%"/>
+  </Column>
+</phase-ui>''';
+          final validated = UiValidator().validate(
+            UiParser.parseDocument(dashboardXml),
+          );
+          expect(validated.hasFatalError, isFalse);
+          expect(validated.diagnostics, isEmpty);
+
+          await tester.pumpWidget(
+            _harness(
+              dark: dark,
+              width: 320,
+              textScale: 1.6,
+              child: const UiBlockHost(
+                part: GeneratedUiPart(
+                  partId: 'p-ops',
+                  blockId: 'blk-ops',
+                  uiId: 'ops-charts',
+                  title: '服务监控看板',
+                  form: 'card',
+                  rawSource: dashboardXml,
+                ),
+                conversationId: 'c1',
+                messageId: 'm1',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('暂无图表数据'), findsNothing);
+          expect(find.text('暂无趋势数据'), findsNothing);
+          expect(find.text('暂无占比数据'), findsNothing);
+          expect(find.text('暂无热力数据'), findsNothing);
+          expect(find.text('12月21日'), findsOneWidget);
+          expect(find.text('最近24小时'), findsOneWidget);
+          expect(find.text('活跃分布'), findsOneWidget);
+          expect(find.text('时段负载'), findsOneWidget);
+          expect(find.text('周一'), findsOneWidget);
+
+          // 点按横排条形图第 3 项（5～10），验证动态 unit=额度 正常显示，切换后变为人
+          final firstBar = find.byType(CustomPaint).first;
+          await tester.tapAt(tester.getCenter(firstBar));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('额度'), findsWidgets);
+
+          // 切换分段模式后动态 unit 与 series 正常刷新
+          await tester.tap(find.text('人数分布'));
+          await tester.pumpAndSettle();
+          expect(find.text('暂无图表数据'), findsNothing);
+          expect(find.textContaining('人'), findsWidgets);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets('read_ui_spec data 示例同时传 data 与 series.values 时正确提取真实数值而非全 0', (
+      tester,
+    ) async {
+      final dataExample =
+          UiPromptSpec.specPayload('data')['example']! as String;
+      final doc = UiValidator().validate(UiParser.parseDocument(dataExample));
+      expect(doc.diagnostics, isEmpty);
+
+      final toolCalls = {
+        'tc-sales': ToolCallRecord(
+          id: 'tc-sales',
+          runId: 'r1',
+          assistantMessageId: 'm0',
+          toolName: 'query_sales',
+          arguments: const {},
+          channel: ExecutionChannel.app,
+          defaultPolicy: ToolPolicy.allow,
+          status: ToolCallStatus.succeeded,
+          result: '{"rows":[{"month":"1月","revenue":120},{"month":"2月","revenue":185}]}',
+          createdAt: DateTime(2026, 12, 25),
+        ),
+      };
+      final controller = UiBlockController(
+        doc: doc,
+        conversationId: 'c1',
+        messageId: 'm1',
+        branchScopeKey: '',
+        blockId: 'blk-sales',
+        branchToolCalls: toolCalls,
+      );
+      addTearDown(controller.dispose);
+
+      final lineNode = doc.children.first.children.first;
+      final chartData = extractChartData(
+        lineNode,
+        controller,
+        const {},
+        AppTheme.light().extension<QiaoyueColors>()!,
+      );
+      expect(chartData.labels, ['1月', '2月']);
+      expect(chartData.series, hasLength(1));
+      expect(chartData.series.first.label, '收入');
+      expect(chartData.series.first.values, [120.0, 185.0]);
+    });
+
+    testWidgets(
+      '公共属性 visible、Choice followup、Checkbox 列表多选、Tabs defaultTab、KeyValue from 与 Input 区间校验均生效',
+      (tester) async {
+        String? followupPrompt;
+        const contractXml = '''
+<phase-ui version="1" id="contract" form="card" title="契约验收">
+  <state name="showHint" type="boolean" initial="false"/>
+  <state name="tags" type="list" initial="a"/>
+  <state name="age" type="number" initial="5"/>
+  <Column gap="2">
+    <Text value="应被隐藏" visible={showHint}/>
+    <Stat label="延迟降幅" value="61.1" unit="%" tone="success" filled={true}/>
+    <KeyValue label="P95" from="46.09" value="20.52" unit="秒" tone="success"/>
+    <Badge label="稳定" tone="positive" dot={true}/>
+    <Progress value={40} max={100} height={10} statusLabel="正常" showValue={false}/>
+    <Checkbox bind="tags" value="a" label="选项 A" description="说明 A" meta="默认"/>
+    <Checkbox bind="tags" value="b" label="选项 B" description="说明 B"/>
+    <Choice options={["继续分析"]} followup={true}/>
+    <Tabs defaultTab="second">
+      <Tab label="第一页" value="first"><Text value="页一正文"/></Tab>
+      <Tab label="第二页" value="second"><Text value="页二正文"/></Tab>
+    </Tabs>
+    <Input bind="age" label="年龄" inputType="number" unit="岁" min={18} max={120}/>
+    <Button label="提交校验" action="submit"/>
+  </Column>
+</phase-ui>''';
+        final doc = UiValidator().validate(UiParser.parseDocument(contractXml));
+        expect(doc.diagnostics, isEmpty);
+
+        await tester.pumpWidget(
+          _harness(
+            child: UiBlockHost(
+              part: const GeneratedUiPart(
+                partId: 'p-contract',
+                blockId: 'blk-contract',
+                uiId: 'contract',
+                title: '契约验收',
+                form: 'card',
+                rawSource: contractXml,
+              ),
+              conversationId: 'c1',
+              messageId: 'm1',
+              onFollowup: (p) => followupPrompt = p,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // visible=false 不渲染
+        expect(find.text('应被隐藏'), findsNothing);
+        // KeyValue from -> value 与 Progress statusLabel（showValue=false 不显示 40%）
+        expect(find.textContaining('46.09 秒 → 20.52 秒'), findsOneWidget);
+        expect(find.text('正常'), findsOneWidget);
+        expect(find.text('40%'), findsNothing);
+        // Checkbox description + meta
+        expect(find.text('说明 A'), findsOneWidget);
+        expect(find.text('默认'), findsOneWidget);
+        // Tabs defaultTab="second"
+        expect(find.text('页二正文'), findsOneWidget);
+
+        // Choice followup 触发回调
+        await tester.ensureVisible(find.text('继续分析'));
+        await tester.tap(find.text('继续分析'));
+        await tester.pump();
+        expect(followupPrompt, '继续分析');
+
+        // Checkbox 列表多选点击切换不报错
+        await tester.ensureVisible(find.text('选项 B'));
+        await tester.tap(find.text('选项 B'));
+        await tester.pumpAndSettle();
+
+        // Input min=18 校验拦截
+        await tester.ensureVisible(find.text('提交校验'));
+        await tester.tap(find.text('提交校验'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('不能小于 18'));
+        expect(find.text('不能小于 18'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

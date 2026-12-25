@@ -91,22 +91,28 @@ abstract final class UiPromptSpec {
   static String _buildCorePrompt({required bool includeSpecToolHint}) {
     final buf = StringBuffer()
       ..writeln(
-        '支持 `<phase-ui version="1" id="..." form="inline|panel|card" title="...">...</phase-ui>` 直接输出原生交互界面（计算器、调节器、表单、对比卡、基础图表）；纯问答直接用文字。',
+        '支持 `<phase-ui version="1" id="..." form="inline|panel|card" title="...">...</phase-ui>` 输出原生交互界面（计算器、参数调节、对比切换、交互图表、表单）；纯问答或简短静态表用文字。',
       )
-      ..writeln('语法与声明：')
+      ..writeln('语法：')
       ..writeln(
-        '- form：inline（无框）| panel（有框无头）| card（含标题与状态头）；跨轮修订同 id 递增 revision 并附 baseRevision，兼容 state 自动迁移；块末附 `<fallback>简明纯文本结论</fallback>`。',
-      )
-      ..writeln(
-        '- `<state name="x" type="number|string|boolean|list|object" initial="..." min="..." max="..." step="..." options="a,b" perceive="语义名" unit="..." required/>`；`<computed name="y" label="..." unit="..." perceive="..." expr="..."/>`。',
+        '- form：inline(无框)|panel(有框无头)|card(含标题栏)；修订同 id 递增 revision+baseRevision；块末附 `<fallback>简明结论</fallback>`。',
       )
       ..writeln(
-        '- 属性与表达式：双引号字符串支持 `{expr}` 插值；动态值用 `{expr}`（支持算术/比较/三元/`??`/数组/对象/箭头函数/反引号模板 `` `a=\${x}` ``）；`options` 支持 `"a,b"`、`["a","b"]` 或 `[{label:"显示",value:"值"}]`。',
+        '- 状态：`<state name type="number|string|boolean|list|object" initial min max step options perceive unit required/>`；`<computed name label unit perceive expr/>`。',
       )
       ..writeln(
-        '- 常用函数：abs/min/max/clamp/round/floor/ceil/sqrt/pow/sin/cos/tan/rad/deg/isFinite；pmt(r,nper,pv)/fv(r,nper,pmt,pv)/fixed(x,d)/formatNumber(x,d=0)/percent(x,d=1)/str/rgb/hex/hsl；range/sum/avg/count/filter/map/sortBy/take/join/at。',
+        '- 表达式：双引号支持 `{expr}` 插值，动态值用 `{expr}`（算术/比较/三元/`??`/数组/对象/箭头/反引号模板）；`options` 支持 `"a,b"`/`["a","b"]`/`[{label,value}]`。',
       )
-      ..writeln('基础组件与属性（公共属性 key/id/ariaLabel/visible/grow）：');
+      ..writeln(
+        '- 函数：abs/min/max/clamp/round/floor/ceil/sqrt/pow/sin/cos/tan/rad/deg/isFinite；pmt(r,nper,pv)/fv(r,nper,pmt,pv)/fixed(x,d)/formatNumber(x,d=0)/percent(x,d=1)/str/rgb/hex/hsl；range/sum/avg/count/filter/map/sortBy/take/join/at。',
+      )
+      ..writeln(
+        '- 图表与表：BarChart/LineChart 传 `labels={[...]}`+`series={[{name,values:[...]}]}`（或 `data={rows}`+`series={[{key,label}]}`），多分类或长标签优先 `horizontal`；PieChart 传 `data={[{label,value}]}`；Table 传 `rows`+`columns={[{key,label}]}`。',
+      )
+      ..writeln(
+        '- 语义：tone 取 neutral|secondary|success|warning|error|accent；Text.variant 取 title|heading|body|caption|stat|mono；Button.variant 取 primary|secondary|text|danger。',
+      )
+      ..writeln('基础组件（公共属性 key/id/ariaLabel/visible/grow）：');
 
     final coreSpecs = [
       ...UiComponentRegistry.byTier(UiComponentTier.structural),
@@ -126,7 +132,7 @@ abstract final class UiPromptSpec {
 
     buf
       ..writeln(
-        '基础动作：Button(action=...) 与 Action(kind=...) 支持 set(target,value) | reset | play(target,step,intervalMs,pauseLabel) | pause | step(target,step) | copy(value) | openUrl(url) | submit | followup(prompt)。',
+        '动作：Button(action)/Action(kind) 支持 set(target,value)|reset|play(target,step,intervalMs,pauseLabel)|pause|step(target,step)|copy(value)|openUrl(url)|submit|followup(prompt)。',
       )
       ..writeln('示例：')
       ..write(coreExample);
@@ -135,7 +141,7 @@ abstract final class UiPromptSpec {
       buf
         ..writeln()
         ..write(
-          '进阶按需读取：计算器、参数调节器、表单、基础图表请直接生成，无需调用 `read_ui_spec`；仅在需要矢量画布（canvas）、扩展复合组件（composite：Tabs/Collapsible/Accordion/DatePicker/Tooltip/Popover/Heatmap/Image 等）、工具数据绑定（data）或界面内工具调用（actions）时按需调 `read_ui_spec(topic)`，当前会话已有同主题有效规范时直接复用。',
+          '进阶按需读 `read_ui_spec(topic)`：基础计算/表单/图表直接生成；仅需矢量画布(canvas)、扩展复合组件(composite：Tabs/Accordion/DatePicker/Heatmap/Image 等)、工具数据绑定(data)或界面工具动作(actions)时调用并复用。',
         );
     }
     return buf.toString();
@@ -162,6 +168,8 @@ abstract final class UiPromptSpec {
         'components': _componentEntries(
           UiComponentRegistry.byTier(UiComponentTier.canvas),
         ),
+        'coordinates':
+            '左上角为 (0,0)，按 viewBox="0 0 W H" 等比适配；支持嵌套 If/Else 与 ForEach。',
         'helpers': [
           'samplePath(minX, maxX, steps, x => [px, py])',
           'polyline(list, item => [px, py])',
@@ -181,6 +189,11 @@ abstract final class UiPromptSpec {
       'data' || 'binding' || 'table' => {
         'topic': 'data',
         'declaration': '<data name="rows" source="tool:<toolCallId>" field="rows"/> 或 source="tool:latest:<toolName>" 或 source="artifact:<id>"',
+        'chartFormats': {
+          'BarChart/LineChart': 'labels={[...]} + series={[{name, values: [...], color?}]}，或 data={rows} + series={[{key, label?, color?}]}',
+          'PieChart': 'data={[{label, value}]}（可自定义 labelKey/valueKey）',
+          'Heatmap': 'values={[[...]]}，可选 rows={[...]} / cols={[...]} / color',
+        },
         'components': _componentEntries([
           UiComponentRegistry.lookup('DataTable')!,
           UiComponentRegistry.lookup('BarChart')!,
@@ -223,6 +236,14 @@ abstract final class UiPromptSpec {
           ...UiComponentRegistry.byTier(UiComponentTier.structural),
           ...UiComponentRegistry.byTier(UiComponentTier.core),
         ]),
+        'tones': [
+          'neutral',
+          'secondary',
+          'success',
+          'warning',
+          'error',
+          'accent',
+        ],
         'helpers': [
           'abs/min/max/clamp/round/floor/ceil/sqrt/pow/sin/cos/tan/rad/deg/isFinite',
           'pmt/fv/fixed(x,d)/formatNumber(x,d=0)/percent(x,d=1)/str/rgb/hex/hsl',

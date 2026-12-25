@@ -23,6 +23,8 @@ class UiFieldValidationRule {
     this.validationMessage,
     this.minLength,
     this.maxLength,
+    this.minValue,
+    this.maxValue,
   });
 
   final String name;
@@ -32,6 +34,8 @@ class UiFieldValidationRule {
   final String? validationMessage;
   final int? minLength;
   final int? maxLength;
+  final double? minValue;
+  final double? maxValue;
 }
 
 /// 界面内受控工具调用请求。
@@ -504,6 +508,8 @@ class UiBlockController extends ChangeNotifier {
         validationMessage: extra?.validationMessage ?? decl.validationMessage,
         minLength: extra?.minLength,
         maxLength: extra?.maxLength,
+        minValue: extra?.minValue ?? decl.min,
+        maxValue: extra?.maxValue ?? decl.max,
       );
       if (err != null) _fieldErrors[decl.name] = err;
     }
@@ -518,6 +524,8 @@ class UiBlockController extends ChangeNotifier {
         validationMessage: rule.validationMessage,
         minLength: rule.minLength,
         maxLength: rule.maxLength,
+        minValue: rule.minValue,
+        maxValue: rule.maxValue,
       );
       if (err != null) _fieldErrors[rule.name] = err;
     }
@@ -1134,6 +1142,8 @@ class UiBlockController extends ChangeNotifier {
     String? validationMessage,
     int? minLength,
     int? maxLength,
+    double? minValue,
+    double? maxValue,
   }) {
     final isEmpty =
         value == null ||
@@ -1143,6 +1153,19 @@ class UiBlockController extends ChangeNotifier {
       return validationMessage ?? '必填项';
     }
     if (isEmpty) return null;
+    if (minValue != null || maxValue != null) {
+      final numVal = value is num
+          ? value.toDouble()
+          : double.tryParse(value.toString().trim());
+      if (numVal != null && numVal.isFinite) {
+        if (minValue != null && numVal < minValue) {
+          return validationMessage ?? '不能小于 ${formatValue(minValue)}';
+        }
+        if (maxValue != null && numVal > maxValue) {
+          return validationMessage ?? '不能大于 ${formatValue(maxValue)}';
+        }
+      }
+    }
     final text = value.toString().trim();
     if (minLength != null && text.length < minLength) {
       return validationMessage ?? '至少 $minLength 个字符';

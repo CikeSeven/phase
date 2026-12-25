@@ -110,7 +110,10 @@ class UiCanvasWidget extends StatelessWidget {
           final maxW = constraints.maxWidth.isFinite
               ? constraints.maxWidth
               : resolvedW;
-          final aspect = resolvedW / resolvedH;
+          final explicitAspect = _parseAspectRatio(
+            controller.evalString(node.attr('aspectRatio'), extra: extraScope),
+          );
+          final aspect = explicitAspect ?? (resolvedW / resolvedH);
           final renderH = (maxW / aspect).clamp(110.0, 380.0);
 
           void handlePointer(Offset localPos, Size boxSize) {
@@ -210,13 +213,40 @@ class UiCanvasWidget extends StatelessWidget {
     );
   }
 
+  static double? _parseAspectRatio(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return null;
+    if (t.contains(':')) {
+      final parts = t.split(':');
+      if (parts.length == 2) {
+        final a = double.tryParse(parts[0].trim());
+        final b = double.tryParse(parts[1].trim());
+        if (a != null && b != null && a > 0 && b > 0) {
+          return (a / b).clamp(0.4, 3.0);
+        }
+      }
+      return null;
+    }
+    final v = double.tryParse(t);
+    return v != null && v > 0 ? v.clamp(0.4, 3.0) : null;
+  }
+
   void _collectCommands(
     List<UiNode> nodes,
     List<_CanvasCommand> out,
     QiaoyueColors qy,
     Map<String, Object?> scope,
   ) {
-    for (final child in nodes) {
+    for (var idx = 0; idx < nodes.length; idx++) {
+      final child = nodes[idx];
+      if (!UiNodeRenderer.isNodeVisible(child, controller, extraScope: scope)) {
+        if (child.type == 'If' &&
+            idx + 1 < nodes.length &&
+            nodes[idx + 1].type == 'Else') {
+          idx++;
+        }
+        continue;
+      }
       if (child.nodeError != null) {
         throw _CanvasGeometryError(child.nodeError!);
       }
@@ -225,9 +255,28 @@ class UiCanvasWidget extends StatelessWidget {
           child.attr('test') ?? child.attr('when') ?? child.attr('condition'),
           extra: scope,
         );
-        if (ok) _collectCommands(child.children, out, qy, scope);
+        final thenKids = <UiNode>[];
+        UiNode? nestedElse;
+        for (final c in child.children) {
+          if (c.type == 'Else') {
+            nestedElse = c;
+          } else {
+            thenKids.add(c);
+          }
+        }
+        UiNode? siblingElse;
+        if (idx + 1 < nodes.length && nodes[idx + 1].type == 'Else') {
+          siblingElse = nodes[++idx];
+        }
+        final branch = ok
+            ? thenKids
+            : (nestedElse?.children ??
+                  siblingElse?.children ??
+                  const <UiNode>[]);
+        _collectCommands(branch, out, qy, scope);
         continue;
       }
+      if (child.type == 'Else') continue;
       if (child.type == 'ForEach') {
         final rawItems = controller.evalAttr(child.attr('items'), extra: scope);
         if (rawItems is List) {
@@ -257,16 +306,22 @@ class UiCanvasWidget extends StatelessWidget {
         return v;
       }
 
-      final stroke = UiColorResolver.resolve(
-        controller.evalString(child.attr('stroke'), extra: scope),
-        qy,
-      );
+      final stroke =
+          UiColorResolver.resolve(
+            controller.evalString(child.attr('stroke'), extra: scope),
+            qy,
+          ) ??
+          UiColorResolver.resolve(
+            controller.evalString(child.attr('color'), extra: scope),
+            qy,
+          );
       final fill = UiColorResolver.resolve(
         controller.evalString(child.attr('fill'), extra: scope),
         qy,
       );
       final strokeWidth = reqNum('strokeWidth', 1.5).clamp(0.5, 24.0);
       final opacity = reqNum('opacity', 1.0).clamp(0.0, 1.0);
+      final fillOpacity = reqNum('fillOpacity', 1.0).clamp(0.0, 1.0);
       final dashed =
           child.literalBool('dashed') ||
           (controller.evalString(child.attr('dash'), extra: scope)).isNotEmpty;
@@ -337,6 +392,7 @@ class UiCanvasWidget extends StatelessWidget {
               _PolygonCmd(
                 points: pts,
                 fill: fill,
+                fillOpacity: fillOpacity,
                 stroke: stroke,
                 strokeWidth: strokeWidth,
                 opacity: opacity,
@@ -364,6 +420,7 @@ class UiCanvasWidget extends StatelessWidget {
               .evalString(child.attr('anchor'), fallback: 'start', extra: scope)
               .toLowerCase();
           final mono = child.literalBool('mono');
+          final bold = child.literalBool('bold');
           out.add(
             _TextCmd(
               x: reqNum('x', 0),
@@ -373,6 +430,7 @@ class UiCanvasWidget extends StatelessWidget {
               fontSize: fontSize,
               anchor: anchor,
               mono: mono,
+              bold: bold,
               opacity: opacity,
             ),
           );
@@ -637,6 +695,7 @@ class _PolygonCmd extends _CanvasCommand {
   const _PolygonCmd({
     required this.points,
     required this.fill,
+    required this.fillOpacity,
     required this.stroke,
     required this.strokeWidth,
     required this.opacity,
@@ -644,7 +703,7 @@ class _PolygonCmd extends _CanvasCommand {
 
   final List<Offset> points;
   final Color? fill, stroke;
-  final double strokeWidth, opacity;
+  final double strokeWidth, opacity, fillOpacity;
 }
 
 class _TextCmd extends _CanvasCommand {
@@ -656,13 +715,14 @@ class _TextCmd extends _CanvasCommand {
     required this.fontSize,
     required this.anchor,
     required this.mono,
+    required this.bold,
     required this.opacity,
   });
 
   final double x, y, fontSize, opacity;
   final String text, anchor;
   final Color color;
-  final bool mono;
+  final bool mono, bold;
 }
 
 class _UiVectorCanvasPainter extends CustomPainter {
@@ -803,7 +863,9 @@ class _UiVectorCanvasPainter extends CustomPainter {
             canvas.drawPath(
               p,
               Paint()
-                ..color = cmd.fill!.withValues(alpha: cmd.fill!.a * cmd.opacity)
+                ..color = cmd.fill!.withValues(
+                  alpha: cmd.fill!.a * cmd.opacity * cmd.fillOpacity,
+                )
                 ..style = PaintingStyle.fill,
             );
           }
@@ -825,11 +887,13 @@ class _UiVectorCanvasPainter extends CustomPainter {
               ? QiaoyueTypography.mono(
                   fontSize: cmd.fontSize,
                   height: cmd.fontSize * 1.3,
+                  fontWeight: cmd.bold ? FontWeight.w600 : FontWeight.w400,
                   color: cmd.color.withValues(alpha: cmd.color.a * cmd.opacity),
                 )
               : TextStyle(
                   fontSize: cmd.fontSize,
                   height: 1.3,
+                  fontWeight: cmd.bold ? FontWeight.w600 : FontWeight.w400,
                   color: cmd.color.withValues(alpha: cmd.color.a * cmd.opacity),
                 );
           final tp = TextPainter(

@@ -402,12 +402,14 @@ class UiInputNodeWidget extends StatelessWidget {
     final options = _parseOptions();
     if (options.isEmpty) return const SizedBox.shrink();
     final cur = _optionKey(controller.values[bind] ?? options.first.value);
-    final compact = node.literalString('size')?.toLowerCase() == 'sm';
+    final compact =
+        controller.evalBool(node.attr('compact'), extra: extraScope) ||
+        node.literalString('size')?.toLowerCase() == 'sm';
     final label = controller.evalString(node.attr('label'), extra: extraScope);
 
     final seg = QiaoyueSegmentedControl<String>(
       value: options.any((o) => o.value == cur) ? cur : options.first.value,
-      height: compact ? 32 : 40,
+      height: compact ? 34 : 40,
       options: [for (final o in options) (value: o.value, label: o.label)],
       onChanged: disabled || bind.isEmpty
           ? null
@@ -437,6 +439,7 @@ class UiInputNodeWidget extends StatelessWidget {
     final qy = context.qy;
     final bind = node.literalString('bind') ?? '';
     final isFollowup =
+        controller.evalBool(node.attr('followup'), extra: extraScope) ||
         node.literalString('action')?.toLowerCase() == 'followup' ||
         bind.isEmpty;
     final multi = node.literalBool('multiple') || node.literalBool('multi');
@@ -552,7 +555,37 @@ class UiInputNodeWidget extends StatelessWidget {
       fallback: node.textContent ?? bind,
       extra: extraScope,
     );
-    final checked = controller.values[bind] == true;
+    final description = controller
+        .evalString(node.attr('description'), extra: extraScope)
+        .trim();
+    final meta = controller
+        .evalString(node.attr('meta'), extra: extraScope)
+        .trim();
+    final itemValAttr = node.attr('value');
+    final itemVal = itemValAttr == null
+        ? null
+        : _optionKey(controller.evalAttr(itemValAttr, extra: extraScope));
+    final curRaw = controller.values[bind];
+    final isListMode = itemVal != null && itemVal.isNotEmpty;
+    final listItems = isListMode
+        ? <String>[
+            if (curRaw is List)
+              for (final e in curRaw) _optionKey(e)
+            else if (curRaw != null && curRaw.toString().isNotEmpty)
+              _optionKey(curRaw),
+          ]
+        : const <String>[];
+    final checked = isListMode ? listItems.contains(itemVal) : curRaw == true;
+
+    void handleToggle() {
+      if (isListMode) {
+        final next = List<String>.of(listItems);
+        if (!next.remove(itemVal)) next.add(itemVal);
+        controller.setField(bind, next);
+      } else {
+        controller.setField(bind, !checked);
+      }
+    }
 
     return Semantics(
       checked: checked,
@@ -560,46 +593,81 @@ class UiInputNodeWidget extends StatelessWidget {
       label: label,
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: disabled || bind.isEmpty
-            ? null
-            : () => controller.setField(bind, !checked),
+        onTap: disabled || bind.isEmpty ? null : handleToggle,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
-          child: Row(
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: checked ? qy.ink : qy.surface,
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(
-                    color: checked ? qy.ink : qy.outline,
-                    width: 1.5,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: description.isEmpty
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: description.isEmpty ? 0 : 2),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: checked ? qy.ink : qy.surface,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                        color: checked ? qy.ink : qy.outline,
+                        width: 1.5,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: checked
+                        ? QiaoyueIcon(
+                            QiaoyueIcons.confirm,
+                            size: 13,
+                            color: qy.onInkBtn,
+                          )
+                        : null,
                   ),
                 ),
-                alignment: Alignment.center,
-                child: checked
-                    ? QiaoyueIcon(
-                        QiaoyueIcons.confirm,
-                        size: 13,
-                        color: qy.onInkBtn,
-                      )
-                    : null,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 20 / 14,
-                    color: disabled ? qy.disFg : qy.ink,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 20 / 14,
+                          color: disabled ? qy.disFg : qy.ink,
+                        ),
+                      ),
+                      if (description.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          description,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 17 / 12,
+                            color: qy.ink2,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-              ),
-            ],
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    meta,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11,
+                      height: 16,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -614,6 +682,9 @@ class UiInputNodeWidget extends StatelessWidget {
       fallback: bind,
       extra: extraScope,
     );
+    final description = controller
+        .evalString(node.attr('description'), extra: extraScope)
+        .trim();
     final checked = controller.values[bind] == true;
 
     return ConstrainedBox(
@@ -621,13 +692,30 @@ class UiInputNodeWidget extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                height: 20 / 14,
-                color: disabled ? qy.disFg : qy.ink,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 20 / 14,
+                    color: disabled ? qy.disFg : qy.ink,
+                  ),
+                ),
+                if (description.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 17 / 12,
+                      color: qy.ink2,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           const SizedBox(width: 12),
@@ -914,7 +1002,15 @@ class _UiSelectControlState extends State<_UiSelectControl> {
                         ? menuController.close()
                         : menuController.open(),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 44),
+                constraints: BoxConstraints(
+                  minHeight:
+                      widget.controller.evalBool(
+                        widget.node.attr('compact'),
+                        extra: widget.extraScope,
+                      )
+                      ? 36
+                      : 44,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
@@ -1017,9 +1113,27 @@ class _UiTextInputControlState extends State<_UiTextInputControl> {
     final requiredField = widget.node.literalBool('required');
     final maxLen = widget.node.literalNum('maxLength')?.toInt();
     final minLen = widget.node.literalNum('minLength')?.toInt();
+    final minVal = widget.controller.evalNum(
+      widget.node.attr('min'),
+      extra: widget.extraScope,
+    );
+    final maxVal = widget.controller.evalNum(
+      widget.node.attr('max'),
+      extra: widget.extraScope,
+    );
     final pattern = widget.node.literalString('pattern');
-    final inputType = (widget.node.literalString('type') ?? 'text')
-        .toLowerCase();
+    final validationMessage = widget.node.literalString('validationMessage');
+    final unit = widget.controller
+        .evalString(widget.node.attr('unit'), extra: widget.extraScope)
+        .trim();
+    final hint = widget.controller
+        .evalString(widget.node.attr('hint'), extra: widget.extraScope)
+        .trim();
+    final inputType =
+        (widget.node.literalString('inputType') ??
+                widget.node.literalString('type') ??
+                'text')
+            .toLowerCase();
 
     if (_bind.isNotEmpty) {
       widget.controller.registerValidationRule(
@@ -1028,8 +1142,11 @@ class _UiTextInputControlState extends State<_UiTextInputControl> {
           label: label,
           requiredField: requiredField,
           pattern: pattern,
+          validationMessage: validationMessage,
           minLength: minLen,
           maxLength: maxLen,
+          minValue: minVal,
+          maxValue: maxVal,
         ),
       );
     }
@@ -1052,12 +1169,21 @@ class _UiTextInputControlState extends State<_UiTextInputControl> {
           keyboardType: widget.multiline
               ? TextInputType.multiline
               : (inputType == 'number'
-                    ? const TextInputType.numberWithOptions(decimal: true)
+                    ? const TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: true,
+                      )
                     : TextInputType.text),
-          style: TextStyle(fontSize: 14, height: 20 / 14, color: qy.ink),
+          style: inputType == 'number'
+              ? QiaoyueTypography.mono(fontSize: 14, height: 20, color: qy.ink)
+              : TextStyle(fontSize: 14, height: 20 / 14, color: qy.ink),
           decoration: InputDecoration(
             hintText: placeholder.isEmpty ? null : placeholder,
             hintStyle: TextStyle(fontSize: 13, color: qy.ink2),
+            suffixText: unit.isEmpty ? null : unit,
+            suffixStyle: TextStyle(fontSize: 12, color: qy.ink2),
+            helperText: hint.isEmpty ? null : hint,
+            helperStyle: TextStyle(fontSize: 11, color: qy.ink2),
             counterText: widget.multiline && maxLen != null
                 ? '${_textCtrl.text.length} / $maxLen'
                 : '',

@@ -67,6 +67,25 @@ abstract final class UiColorResolver {
     return _namedColors[key];
   }
 
+  /// 将组件 `tone` 语义名映射为前景语义色；`neutral` 或空值返回 null 由调用方取默认墨色。
+  static Color? resolveTone(String? raw, QiaoyueColors qy) {
+    final key = (raw ?? '').trim().toLowerCase();
+    if (key.isEmpty || key == 'neutral' || key == 'default') return null;
+    return switch (key) {
+      'secondary' || 'muted' || 'ink2' || 'subtle' => qy.ink2,
+      'success' || 'ready' || 'positive' || 'ok' || 'up' => qy.ready,
+      'warning' ||
+      'error' ||
+      'err' ||
+      'danger' ||
+      'negative' ||
+      'down' => qy.err,
+      'accent' || 'highlight' || 'live' => qy.accent,
+      'primary' || 'ink' => qy.ink,
+      _ => resolve(raw, qy),
+    };
+  }
+
   /// 按数据索引返回巧月数据色序（前 5 类用 c1..c5，第 6 类起回落 ink2）。
   static Color seriesColor(int index, QiaoyueColors qy) {
     final palette = qy.chartColors;
@@ -235,6 +254,10 @@ abstract final class UiIconResolver {
     'server': QiaoyueIcons.server,
     'cloud': QiaoyueIcons.cloud,
     'cpu': QiaoyueIcons.cpu,
+    'memory': QiaoyueIcons.memory,
+    'storage': QiaoyueIcons.storage,
+    'disk': QiaoyueIcons.storage,
+    'shield': QiaoyueIcons.permissionAlert,
     'battery': QiaoyueIcons.battery,
     'phone': QiaoyueIcons.phone,
     'camera': QiaoyueIcons.camera,

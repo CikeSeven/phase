@@ -101,20 +101,34 @@ class UiContentNodeWidget extends StatelessWidget {
 
   Widget _buildText(BuildContext context, QiaoyueColors qy) {
     final raw = _evalAttrOrTextContent(node.attr('value') ?? node.attr('text'));
+    final unit = controller
+        .evalString(node.attr('unit'), extra: extraScope)
+        .trim();
+    final displayText = unit.isEmpty
+        ? raw
+        : '$raw${unit == '%' || unit == '°' ? '' : ' '}$unit';
     final variant = (node.literalString('variant') ?? 'body')
         .trim()
         .toLowerCase();
-    final customColor = UiColorResolver.resolve(
-      controller.evalString(node.attr('color'), extra: extraScope),
-      qy,
-    );
+    final customColor =
+        UiColorResolver.resolveTone(
+          controller.evalString(node.attr('tone'), extra: extraScope),
+          qy,
+        ) ??
+        UiColorResolver.resolve(
+          controller.evalString(node.attr('color'), extra: extraScope),
+          qy,
+        );
     final align = switch (node.literalString('align')?.toLowerCase()) {
       'center' => TextAlign.center,
       'right' || 'end' => TextAlign.end,
       _ => TextAlign.start,
     };
+    final mono = controller.evalBool(node.attr('mono'), extra: extraScope);
+    final bold = controller.evalBool(node.attr('bold'), extra: extraScope);
+    final maxLines = node.literalNum('maxLines')?.round();
 
-    final style = switch (variant) {
+    var style = switch (variant) {
       'title' => QiaoyueTypography.serif(
         fontSize: 16,
         height: 24,
@@ -123,6 +137,12 @@ class UiContentNodeWidget extends StatelessWidget {
       'heading' || 'subtitle' => TextStyle(
         fontSize: 15,
         height: 22 / 15,
+        fontWeight: FontWeight.w600,
+        color: customColor ?? qy.ink,
+      ),
+      'stat' => QiaoyueTypography.mono(
+        fontSize: 20,
+        height: 26,
         fontWeight: FontWeight.w600,
         color: customColor ?? qy.ink,
       ),
@@ -148,8 +168,27 @@ class UiContentNodeWidget extends StatelessWidget {
         color: customColor ?? qy.ink,
       ),
     };
+    if (mono && variant != 'mono' && variant != 'stat') {
+      final fs = style.fontSize ?? 14;
+      style = QiaoyueTypography.mono(
+        fontSize: fs,
+        height: fs * (style.height ?? 1.5),
+        fontWeight: bold
+            ? FontWeight.w600
+            : (style.fontWeight ?? FontWeight.w400),
+        color: style.color ?? qy.ink,
+      );
+    } else if (bold) {
+      style = style.copyWith(fontWeight: FontWeight.w600);
+    }
 
-    return Text(raw, style: style, textAlign: align);
+    return Text(
+      displayText,
+      style: style,
+      textAlign: align,
+      maxLines: maxLines != null && maxLines > 0 ? maxLines : null,
+      overflow: maxLines != null && maxLines > 0 ? TextOverflow.ellipsis : null,
+    );
   }
 
   Widget _buildStat(BuildContext context, QiaoyueColors qy) {
@@ -161,21 +200,36 @@ class UiContentNodeWidget extends StatelessWidget {
     );
     final unit = controller.evalString(node.attr('unit'), extra: extraScope);
     final delta = controller.evalString(node.attr('delta'), extra: extraScope);
-    final deltaTone = (node.literalString('deltaTone') ?? '').toLowerCase();
+    final toneStr = controller.evalString(node.attr('tone'), extra: extraScope);
+    final toneColor =
+        UiColorResolver.resolveTone(toneStr, qy) ??
+        UiColorResolver.resolve(
+          controller.evalString(node.attr('color'), extra: extraScope),
+          qy,
+        );
+    final deltaTone = (controller.evalString(
+      node.attr('deltaTone'),
+      extra: extraScope,
+    )).trim().toLowerCase();
+    final compact = controller.evalBool(
+      node.attr('compact'),
+      extra: extraScope,
+    );
+    final filled = controller.evalBool(node.attr('filled'), extra: extraScope);
     final emphasis =
         node.literalBool('emphasis') ||
         node.literalString('size')?.toLowerCase() == 'lg';
 
     final deltaColor = switch (deltaTone) {
-      'up' || 'positive' || 'ready' => qy.ready,
-      'down' || 'negative' || 'err' => qy.err,
+      'up' || 'positive' || 'ready' || 'success' => qy.ready,
+      'down' || 'negative' || 'err' || 'error' || 'warning' => qy.err,
       _ =>
         delta.startsWith('+')
             ? qy.ready
-            : (delta.startsWith('-') ? qy.err : qy.ink2),
+            : (delta.startsWith('-') ? qy.err : (toneColor ?? qy.ink2)),
     };
 
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -184,9 +238,13 @@ class UiContentNodeWidget extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, height: 17 / 12, color: qy.ink2),
+            style: TextStyle(
+              fontSize: compact ? 11 : 12,
+              height: (compact ? 15 : 17) / (compact ? 11 : 12),
+              color: qy.ink2,
+            ),
           ),
-        const SizedBox(height: 2),
+        SizedBox(height: compact ? 1 : 2),
         Row(
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
@@ -198,10 +256,10 @@ class UiContentNodeWidget extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: QiaoyueTypography.mono(
-                  fontSize: emphasis ? 24 : 18,
-                  height: emphasis ? 30 : 24,
+                  fontSize: emphasis ? 24 : (compact ? 16 : 18),
+                  height: emphasis ? 30 : (compact ? 21 : 24),
                   fontWeight: FontWeight.w600,
-                  color: qy.ink,
+                  color: toneColor ?? qy.ink,
                 ),
               ),
             ),
@@ -227,6 +285,20 @@ class UiContentNodeWidget extends StatelessWidget {
         ],
       ],
     );
+
+    if (!filled) return body;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 10 : 12,
+        vertical: compact ? 8 : 10,
+      ),
+      decoration: BoxDecoration(
+        color: qy.code,
+        borderRadius: AppRadius.innerAll,
+        border: Border.all(color: qy.line),
+      ),
+      child: body,
+    );
   }
 
   Widget _buildMarkdown(BuildContext context, QiaoyueColors qy) {
@@ -246,11 +318,31 @@ class UiContentNodeWidget extends StatelessWidget {
         )
         .trim();
     if (expr.isEmpty) return const SizedBox.shrink();
-    final block = node.literalBool('block', fallback: true);
+    final display = controller.evalBool(
+      node.attr('display') ?? node.attr('block'),
+      fallback: true,
+      extra: extraScope,
+    );
+    final caption = controller
+        .evalString(node.attr('caption'), extra: extraScope)
+        .trim();
     final wrapped = expr.startsWith(r'$')
         ? expr
-        : (block ? '\$\$\n$expr\n\$\$' : '\$$expr\$');
-    return ChatMarkdown(text: wrapped, textColor: qy.ink);
+        : (display ? '\$\$\n$expr\n\$\$' : '\$$expr\$');
+    final formula = ChatMarkdown(text: wrapped, textColor: qy.ink);
+    if (caption.isEmpty) return formula;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        formula,
+        const SizedBox(height: 4),
+        Text(
+          caption,
+          style: TextStyle(fontSize: 11, height: 16 / 11, color: qy.ink2),
+        ),
+      ],
+    );
   }
 
   Widget _buildCode(BuildContext context, QiaoyueColors qy) {
@@ -261,6 +353,11 @@ class UiContentNodeWidget extends StatelessWidget {
     );
     final lang =
         node.literalString('language') ?? node.literalString('lang') ?? '';
+    final copyable = controller.evalBool(
+      node.attr('copyable'),
+      fallback: true,
+      extra: extraScope,
+    );
     final style = QiaoyueTypography.mono(
       fontSize: 12,
       height: 19,
@@ -291,40 +388,41 @@ class UiContentNodeWidget extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: code));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      buildAppSnackBar(content: const Text('已复制代码')),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        QiaoyueIcon(
-                          QiaoyueIcons.copy,
-                          size: 12,
-                          color: qy.ink2,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '复制',
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 16 / 11,
+                if (copyable)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: code));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        buildAppSnackBar(content: const Text('已复制代码')),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          QiaoyueIcon(
+                            QiaoyueIcons.copy,
+                            size: 12,
                             color: qy.ink2,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Text(
+                            '复制',
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 16 / 11,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -352,14 +450,17 @@ class UiContentNodeWidget extends StatelessWidget {
       node.attr('tone'),
       extra: extraScope,
     )).trim().toLowerCase();
+    final dot = controller.evalBool(node.attr('dot'), extra: extraScope);
     final (bg, fg, border) = switch (tone) {
       'ready' ||
       'success' ||
+      'positive' ||
       'ok' => (qy.readyBg, qy.ready, Colors.transparent),
       'warning' ||
       'error' ||
       'err' ||
-      'danger' => (qy.errBg, qy.err, qy.errBorder),
+      'danger' ||
+      'negative' => (qy.errBg, qy.err, qy.errBorder),
       'accent' || 'live' => (qy.halo, qy.accent, Colors.transparent),
       'ink' => (qy.ink, qy.onInkBtn, Colors.transparent),
       _ => (qy.tag, qy.ink3, Colors.transparent),
@@ -372,22 +473,47 @@ class UiContentNodeWidget extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         border: border == Colors.transparent ? null : Border.all(color: border),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          height: 15 / 11,
-          fontWeight: FontWeight.w600,
-          color: fg,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dot) ...[
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                height: 15 / 11,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildIcon(QiaoyueColors qy) {
     final name = controller.evalString(node.attr('name'), extra: extraScope);
-    final size = (node.literalNum('size') ?? 16).clamp(12.0, 32.0);
+    final size =
+        (controller.evalNum(node.attr('size'), extra: extraScope) ?? 16).clamp(
+          12.0,
+          32.0,
+        );
     final color =
+        UiColorResolver.resolveTone(
+          controller.evalString(node.attr('tone'), extra: extraScope),
+          qy,
+        ) ??
         UiColorResolver.resolve(
           controller.evalString(node.attr('color'), extra: extraScope),
           qy,
@@ -403,6 +529,20 @@ class UiContentNodeWidget extends StatelessWidget {
       extra: extraScope,
     );
     final label = controller.evalString(node.attr('label'), extra: extraScope);
+    final subtitle = controller.evalString(
+      node.attr('subtitle'),
+      extra: extraScope,
+    );
+    final swatchSize =
+        (controller.evalNum(node.attr('size'), extra: extraScope) ?? 24).clamp(
+          16.0,
+          48.0,
+        );
+    final showHex = controller.evalBool(
+      node.attr('showHex'),
+      fallback: true,
+      extra: extraScope,
+    );
     final resolved = UiColorResolver.resolve(raw, qy) ?? qy.chart1;
 
     return InkWell(
@@ -423,8 +563,8 @@ class UiContentNodeWidget extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 24,
-              height: 24,
+              width: swatchSize,
+              height: swatchSize,
               decoration: BoxDecoration(
                 color: resolved,
                 borderRadius: BorderRadius.circular(6),
@@ -432,29 +572,45 @@ class UiContentNodeWidget extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (label.isNotEmpty)
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 16 / 12,
-                      fontWeight: FontWeight.w500,
-                      color: qy.ink,
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (label.isNotEmpty)
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        fontWeight: FontWeight.w500,
+                        color: qy.ink,
+                      ),
                     ),
-                  ),
-                Text(
-                  raw,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 11,
-                    height: 16,
-                    color: qy.ink2,
-                  ),
-                ),
-              ],
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 15 / 11,
+                        color: qy.ink2,
+                      ),
+                    ),
+                  if (showHex)
+                    Text(
+                      raw,
+                      style: QiaoyueTypography.mono(
+                        fontSize: 11,
+                        height: 16,
+                        color: qy.ink2,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -473,25 +629,45 @@ class UiContentNodeWidget extends StatelessWidget {
       extra: extraScope,
     );
     final label = controller.evalString(node.attr('label'), extra: extraScope);
+    final showValue = controller.evalBool(
+      node.attr('showValue'),
+      fallback: true,
+      extra: extraScope,
+    );
+    final statusLabel = controller
+        .evalString(node.attr('statusLabel'), extra: extraScope)
+        .trim();
     final valueLabel = controller.evalString(
       node.attr('valueLabel'),
       fallback: '${(frac * 100).round()}%',
       extra: extraScope,
     );
-    final customBar = UiColorResolver.resolve(
-      controller.evalString(node.attr('color'), extra: extraScope),
-      qy,
-    );
+    final barHeight =
+        (controller.evalNum(node.attr('height'), extra: extraScope) ?? 8.0)
+            .clamp(4.0, 16.0);
+    final customBar =
+        UiColorResolver.resolveTone(
+          controller.evalString(node.attr('tone'), extra: extraScope),
+          qy,
+        ) ??
+        UiColorResolver.resolve(
+          controller.evalString(node.attr('color'), extra: extraScope),
+          qy,
+        );
     // 规范 02：默认使用 ink 填充，超阈值可选 err 提醒，不抢茜色
     final barColor =
         customBar ??
         ((threshold != null && value > threshold) ? qy.err : qy.ink);
+    final trailingText = [
+      if (statusLabel.isNotEmpty) statusLabel,
+      if (showValue && valueLabel.isNotEmpty) valueLabel,
+    ].join(' · ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (label.isNotEmpty || valueLabel.isNotEmpty)
+        if (label.isNotEmpty || trailingText.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Row(
@@ -500,22 +676,27 @@ class UiContentNodeWidget extends StatelessWidget {
                   Expanded(
                     child: Text(
                       label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
                         height: 17 / 12,
                         color: qy.ink2,
                       ),
                     ),
+                  )
+                else
+                  const Spacer(),
+                if (trailingText.isNotEmpty)
+                  Text(
+                    trailingText,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 12,
+                      height: 17,
+                      fontWeight: FontWeight.w600,
+                      color: customBar ?? qy.ink,
+                    ),
                   ),
-                Text(
-                  valueLabel,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 17,
-                    fontWeight: FontWeight.w600,
-                    color: qy.ink,
-                  ),
-                ),
               ],
             ),
           ),
@@ -524,8 +705,9 @@ class UiContentNodeWidget extends StatelessWidget {
             final w = constraints.maxWidth.isFinite
                 ? constraints.maxWidth
                 : 200.0;
+            final radius = BorderRadius.circular(barHeight / 2);
             return SizedBox(
-              height: 8,
+              height: barHeight,
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -533,7 +715,7 @@ class UiContentNodeWidget extends StatelessWidget {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: qy.track,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: radius,
                       ),
                     ),
                   ),
@@ -543,7 +725,7 @@ class UiContentNodeWidget extends StatelessWidget {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: barColor,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: radius,
                       ),
                     ),
                   ),
@@ -571,13 +753,29 @@ class UiContentNodeWidget extends StatelessWidget {
       node.attr('data') ?? node.attr('values'),
       extra: extraScope,
     );
-    final vals = <double>[
-      if (raw is List)
-        for (final item in raw)
-          if (item is num && item.isFinite) item.toDouble(),
-    ];
+    final vals = <double>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is num && item.isFinite) {
+          vals.add(item.toDouble());
+        } else if (item is String) {
+          final parsed = double.tryParse(item.trim());
+          if (parsed != null && parsed.isFinite) vals.add(parsed);
+        }
+      }
+    } else if (raw is String && raw.trim().isNotEmpty) {
+      for (final seg in raw.split(',')) {
+        final parsed = double.tryParse(seg.trim());
+        if (parsed != null && parsed.isFinite) vals.add(parsed);
+      }
+    }
     final width = (node.literalNum('width') ?? 84).clamp(40.0, 280.0);
     final height = (node.literalNum('height') ?? 24).clamp(16.0, 64.0);
+    final showEnd = controller.evalBool(
+      node.attr('showEnd'),
+      fallback: true,
+      extra: extraScope,
+    );
     final color =
         UiColorResolver.resolve(
           controller.evalString(node.attr('color'), extra: extraScope),
@@ -589,7 +787,11 @@ class UiContentNodeWidget extends StatelessWidget {
       width: width,
       height: height,
       child: CustomPaint(
-        painter: _SparklinePainter(values: vals, color: color),
+        painter: _SparklinePainter(
+          values: vals,
+          color: color,
+          showEnd: showEnd,
+        ),
       ),
     );
   }
@@ -599,28 +801,74 @@ class UiContentNodeWidget extends StatelessWidget {
       node.attr('items') ?? node.attr('data'),
       extra: extraScope,
     );
-    final entries = <({String k, String v})>[];
+    final unit = controller
+        .evalString(node.attr('unit'), extra: extraScope)
+        .trim();
+    final mono = controller.evalBool(
+      node.attr('mono'),
+      fallback: true,
+      extra: extraScope,
+    );
+    final toneColor = UiColorResolver.resolveTone(
+      controller.evalString(node.attr('tone'), extra: extraScope),
+      qy,
+    );
+
+    String appendUnit(String v) {
+      if (unit.isEmpty || v.isEmpty) return v;
+      final sep = unit == '%' || unit == '°' ? '' : ' ';
+      return '$v$sep$unit';
+    }
+
+    final entries = <({String k, String v, String from})>[];
     if (raw is List) {
       for (final item in raw) {
         if (item is Map) {
           final k = (item['label'] ?? item['key'] ?? item['name'] ?? '')
               .toString();
           final v = UiBlockController.formatValue(item['value']);
-          if (k.isNotEmpty) entries.add((k: k, v: v));
+          final from = UiBlockController.formatValue(item['from']);
+          if (k.isNotEmpty) {
+            entries.add((k: k, v: appendUnit(v), from: appendUnit(from)));
+          }
         }
       }
     } else if (raw is Map) {
       for (final e in raw.entries) {
         entries.add((
           k: e.key.toString(),
-          v: UiBlockController.formatValue(e.value),
+          v: appendUnit(UiBlockController.formatValue(e.value)),
+          from: '',
         ));
       }
     } else {
-      final k = controller.evalString(node.attr('label'), extra: extraScope);
+      final k = controller.evalString(
+        node.attr('label') ?? node.attr('key'),
+        extra: extraScope,
+      );
       final v = controller.evalString(node.attr('value'), extra: extraScope);
-      if (k.isNotEmpty || v.isNotEmpty) entries.add((k: k, v: v));
+      final from = controller.evalString(node.attr('from'), extra: extraScope);
+      if (k.isNotEmpty || v.isNotEmpty) {
+        entries.add((k: k, v: appendUnit(v), from: appendUnit(from)));
+      }
     }
+
+    final valStyle = mono
+        ? QiaoyueTypography.mono(
+            fontSize: 13,
+            height: 18,
+            fontWeight: toneColor != null ? FontWeight.w600 : FontWeight.w400,
+            color: toneColor ?? qy.ink,
+          )
+        : TextStyle(
+            fontSize: 13,
+            height: 18 / 13,
+            fontWeight: toneColor != null ? FontWeight.w600 : FontWeight.w400,
+            color: toneColor ?? qy.ink,
+          );
+    final fromStyle = mono
+        ? QiaoyueTypography.mono(fontSize: 12, height: 18, color: qy.ink2)
+        : TextStyle(fontSize: 12, height: 18 / 12, color: qy.ink2);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -646,15 +894,22 @@ class UiContentNodeWidget extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 3,
-                  child: Text(
-                    entries[i].v,
-                    textAlign: TextAlign.end,
-                    style: QiaoyueTypography.mono(
-                      fontSize: 13,
-                      height: 18,
-                      color: qy.ink,
-                    ),
-                  ),
+                  child: entries[i].from.isEmpty
+                      ? Text(
+                          entries[i].v,
+                          textAlign: TextAlign.end,
+                          style: valStyle,
+                        )
+                      : Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: entries[i].from, style: fromStyle),
+                              TextSpan(text: ' → ', style: fromStyle),
+                              TextSpan(text: entries[i].v, style: valStyle),
+                            ],
+                          ),
+                          textAlign: TextAlign.end,
+                        ),
                 ),
               ],
             ),
@@ -672,6 +927,9 @@ class UiContentNodeWidget extends StatelessWidget {
       node.attr('label') ?? node.attr('text'),
       fallback: href,
     );
+    final description = controller
+        .evalString(node.attr('description'), extra: extraScope)
+        .trim();
     final uri = Uri.tryParse(href);
     final allowed =
         uri != null &&
@@ -683,36 +941,55 @@ class UiContentNodeWidget extends StatelessWidget {
       onTap: allowed ? () => openExternalWebLink(context, href) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 19 / 13,
-                  fontWeight: FontWeight.w500,
-                  color: allowed ? qy.ink : qy.disFg,
-                  decoration: TextDecoration.underline,
-                  decorationColor: qy.outline,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 19 / 13,
+                      fontWeight: FontWeight.w500,
+                      color: allowed ? qy.ink : qy.disFg,
+                      decoration: TextDecoration.underline,
+                      decorationColor: qy.outline,
+                    ),
+                  ),
                 ),
-              ),
+                if (allowed) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    uri.host,
+                    style: QiaoyueTypography.mono(
+                      fontSize: 11,
+                      height: 16,
+                      color: qy.ink2,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  QiaoyueIcon(
+                    QiaoyueIcons.externalOpen,
+                    size: 12,
+                    color: qy.ink2,
+                  ),
+                ],
+              ],
             ),
-            if (allowed) ...[
-              const SizedBox(width: 4),
+            if (description.isNotEmpty) ...[
+              const SizedBox(height: 2),
               Text(
-                uri.host,
-                style: QiaoyueTypography.mono(
-                  fontSize: 11,
-                  height: 16,
-                  color: qy.ink2,
-                ),
+                description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, height: 17 / 12, color: qy.ink2),
               ),
-              const SizedBox(width: 3),
-              QiaoyueIcon(QiaoyueIcons.externalOpen, size: 12, color: qy.ink2),
             ],
           ],
         ),
@@ -731,12 +1008,31 @@ class UiContentNodeWidget extends StatelessWidget {
       node.attr('caption') ?? node.attr('alt'),
       extra: extraScope,
     );
+    final ratio = _parseAspectRatio(
+      controller.evalString(node.attr('aspectRatio'), extra: extraScope),
+    );
     final att = _resolveAuthorizedAttachment(src);
     if (att == null || !File(att.localPath).existsSync()) {
       return _missingImageBox(qy, caption.isEmpty ? '图片不可用' : caption);
     }
 
     final file = File(att.localPath);
+    Widget preview = ClipRRect(
+      borderRadius: AppRadius.innerAll,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 240),
+        child: Image.file(file, fit: BoxFit.cover),
+      ),
+    );
+    if (ratio != null) {
+      preview = ClipRRect(
+        borderRadius: AppRadius.innerAll,
+        child: AspectRatio(
+          aspectRatio: ratio,
+          child: Image.file(file, fit: BoxFit.cover),
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -754,13 +1050,7 @@ class UiContentNodeWidget extends StatelessWidget {
               body: Center(child: InteractiveViewer(child: Image.file(file))),
             ),
           ),
-          child: ClipRRect(
-            borderRadius: AppRadius.innerAll,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: Image.file(file, fit: BoxFit.cover),
-            ),
-          ),
+          child: preview,
         ),
         if (caption.isNotEmpty) ...[
           const SizedBox(height: 6),
@@ -771,6 +1061,24 @@ class UiContentNodeWidget extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  static double? _parseAspectRatio(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return null;
+    if (t.contains(':')) {
+      final parts = t.split(':');
+      if (parts.length == 2) {
+        final a = double.tryParse(parts[0].trim());
+        final b = double.tryParse(parts[1].trim());
+        if (a != null && b != null && a > 0 && b > 0) {
+          return (a / b).clamp(0.4, 3.0);
+        }
+      }
+      return null;
+    }
+    final v = double.tryParse(t);
+    return v != null && v > 0 ? v.clamp(0.4, 3.0) : null;
   }
 
   Widget _buildGallery(BuildContext context, QiaoyueColors qy) {
@@ -862,10 +1170,15 @@ class UiContentNodeWidget extends StatelessWidget {
 }
 
 class _SparklinePainter extends CustomPainter {
-  const _SparklinePainter({required this.values, required this.color});
+  const _SparklinePainter({
+    required this.values,
+    required this.color,
+    this.showEnd = true,
+  });
 
   final List<double> values;
   final Color color;
+  final bool showEnd;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -901,12 +1214,12 @@ class _SparklinePainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
-    if (last != null) {
+    if (showEnd && last != null) {
       canvas.drawCircle(last, 2.5, Paint()..color = color);
     }
   }
 
   @override
   bool shouldRepaint(_SparklinePainter old) =>
-      old.values != values || old.color != color;
+      old.values != values || old.color != color || old.showEnd != showEnd;
 }
