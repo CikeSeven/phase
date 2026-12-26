@@ -87,6 +87,8 @@ class ToolCard extends StatefulWidget {
     this.grouped = false,
     this.compactWhileRunning = false,
     this.displayMode = ToolCardDisplayMode.standalone,
+    this.bodyOnly = false,
+    this.maxPanelHeight,
     this.onTogglePinned,
     super.key,
   });
@@ -100,6 +102,12 @@ class ToolCard extends StatefulWidget {
 
   /// 编排渲染模式；默认 [ToolCardDisplayMode.standalone] 保持独立卡片既有行为。
   final ToolCardDisplayMode displayMode;
+
+  /// 为 true 时省去可折叠标题行与外层卡片壳，直接渲染结构化内容面板（供详情底板直出）。
+  final bool bodyOnly;
+
+  /// 可选的内容滚动区限高覆写（配合 [bodyOnly] 充分利用底板大视口阅读空间）。
+  final double? maxPanelHeight;
 
   /// 滚动窗口内点按已完成工具标题时触发，用于切换钉住态（`108dp ↔ 420dp`）。
   final VoidCallback? onTogglePinned;
@@ -170,50 +178,68 @@ class _ToolCardState extends State<ToolCard>
   bool get _isWindowPinned =>
       widget.displayMode == ToolCardDisplayMode.windowPinned;
 
-  double get _panelMaxHeight => switch (widget.displayMode) {
-    ToolCardDisplayMode.standalone => 240.0,
-    ToolCardDisplayMode.windowPreview ||
-    ToolCardDisplayMode.windowCollapsed ||
-    ToolCardDisplayMode.windowClosing => 108.0,
-    ToolCardDisplayMode.windowPinned => 420.0,
-  };
+  double get _panelMaxHeight {
+    if (widget.maxPanelHeight case final double override) {
+      return override;
+    }
+    return switch (widget.displayMode) {
+      ToolCardDisplayMode.standalone => 240.0,
+      ToolCardDisplayMode.windowPreview ||
+      ToolCardDisplayMode.windowCollapsed ||
+      ToolCardDisplayMode.windowClosing => 108.0,
+      ToolCardDisplayMode.windowPinned => 420.0,
+    };
+  }
 
-  ToolPanelViewportData get _panelViewport => switch (widget.displayMode) {
-    ToolCardDisplayMode.standalone => ToolPanelViewportData.standalone,
-    ToolCardDisplayMode.windowPreview => const ToolPanelViewportData(
-      maxHeightOverride: 108.0,
-      previewMode: true,
-      scrollable: true,
-      animateMaxHeight: true,
-    ),
-    ToolCardDisplayMode.windowPinned => const ToolPanelViewportData(
-      maxHeightOverride: 420.0,
-      previewMode: false,
-      scrollable: true,
-      animateMaxHeight: true,
-    ),
-    ToolCardDisplayMode.windowCollapsed ||
-    ToolCardDisplayMode.windowClosing => const ToolPanelViewportData(
-      maxHeightOverride: 108.0,
-      previewMode: true,
-      scrollable: false,
-      animateMaxHeight: true,
-    ),
-  };
+  ToolPanelViewportData get _panelViewport {
+    if (!_inRollingWindow && widget.maxPanelHeight != null) {
+      return ToolPanelViewportData(
+        maxHeightOverride: widget.maxPanelHeight,
+        useOverrideDirectly: true,
+        scrollable: true,
+        animateMaxHeight: false,
+      );
+    }
+    return switch (widget.displayMode) {
+      ToolCardDisplayMode.standalone => ToolPanelViewportData.standalone,
+      ToolCardDisplayMode.windowPreview => const ToolPanelViewportData(
+        maxHeightOverride: 108.0,
+        previewMode: true,
+        scrollable: true,
+        animateMaxHeight: true,
+      ),
+      ToolCardDisplayMode.windowPinned => const ToolPanelViewportData(
+        maxHeightOverride: 420.0,
+        previewMode: false,
+        scrollable: true,
+        animateMaxHeight: true,
+      ),
+      ToolCardDisplayMode.windowCollapsed ||
+      ToolCardDisplayMode.windowClosing => const ToolPanelViewportData(
+        maxHeightOverride: 108.0,
+        previewMode: true,
+        scrollable: false,
+        animateMaxHeight: true,
+      ),
+    };
+  }
 
   bool get _isElevated =>
       ToolCard.isElevatedStatus(widget.record.status) &&
       !(widget.compactWhileRunning &&
           widget.record.status != ToolCallStatus.awaitingConfirmation);
 
-  bool get _isBodyOpen => switch (widget.displayMode) {
-    ToolCardDisplayMode.standalone => _isElevated || _expanded,
-    ToolCardDisplayMode.windowPreview =>
-      _isElevated || !ToolPresentation.isInFlight(widget.record.status),
-    ToolCardDisplayMode.windowCollapsed => _isElevated,
-    ToolCardDisplayMode.windowPinned => true,
-    ToolCardDisplayMode.windowClosing => false,
-  };
+  bool get _isBodyOpen {
+    if (widget.bodyOnly) return true;
+    return switch (widget.displayMode) {
+      ToolCardDisplayMode.standalone => _isElevated || _expanded,
+      ToolCardDisplayMode.windowPreview =>
+        _isElevated || !ToolPresentation.isInFlight(widget.record.status),
+      ToolCardDisplayMode.windowCollapsed => _isElevated,
+      ToolCardDisplayMode.windowPinned => true,
+      ToolCardDisplayMode.windowClosing => false,
+    };
+  }
 
   @override
   void didChangeDependencies() {
@@ -579,6 +605,47 @@ class _ToolCardState extends State<ToolCard>
     final submitQuestion = awaitingQuestion
         ? hostActions?.submitQuestion
         : null;
+
+    if (widget.bodyOnly) {
+      final mediaInlineContent =
+          !elevated && generatedImage && mediaArtifacts.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _buildGeneratedImageInline(
+                context,
+                record,
+                mediaArtifacts,
+              ),
+            )
+          : !elevated && generatedVideo && mediaArtifacts.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _buildGeneratedVideoInline(
+                context,
+                record,
+                mediaArtifacts,
+              ),
+            )
+          : null;
+      return ToolPanelViewportScope(
+        data: _panelViewport,
+        child: Column(
+          key: ValueKey('tool-card-body-${record.id}'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?mediaInlineContent,
+            _buildExpandedPanel(
+              context,
+              record,
+              mediaArtifacts,
+              activeQuestion: activeQuestion,
+              submitQuestion: submitQuestion,
+            ),
+          ],
+        ),
+      );
+    }
 
     // 箭头朝向严格对齐设计稿：执行中隐藏，窗口预览态朝下（+90°），窗口单行收起态朝右（0°），钉住全文朝上（-90°），独立卡朝右↔朝下。
     final double? chevronTurns = inWindow

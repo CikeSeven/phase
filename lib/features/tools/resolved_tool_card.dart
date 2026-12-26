@@ -20,6 +20,8 @@ class ResolvedToolCard extends ConsumerWidget {
     this.grouped = false,
     this.compactWhileRunning = false,
     this.displayMode = ToolCardDisplayMode.standalone,
+    this.bodyOnly = false,
+    this.maxPanelHeight,
     this.onTogglePinned,
     super.key,
   });
@@ -28,6 +30,8 @@ class ResolvedToolCard extends ConsumerWidget {
   final bool grouped;
   final bool compactWhileRunning;
   final ToolCardDisplayMode displayMode;
+  final bool bodyOnly;
+  final double? maxPanelHeight;
   final VoidCallback? onTogglePinned;
   final List<Attachment> artifacts;
   final Map<String, Attachment> conversationAttachments;
@@ -52,6 +56,8 @@ class ResolvedToolCard extends ConsumerWidget {
       grouped: grouped,
       compactWhileRunning: compactWhileRunning,
       displayMode: displayMode,
+      bodyOnly: bodyOnly,
+      maxPanelHeight: maxPanelHeight,
       onTogglePinned: onTogglePinned,
       appName: appName,
       artifacts: artifacts,

@@ -1201,5 +1201,213 @@ void main() {
       }
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('查阅子项点击直出展开详情底板且支持同组横向切换，不再出现二次折叠', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final records = <String, ToolCallRecord>{
+        'r1': toolRecord(
+          id: 'r1',
+          toolName: 'read_file',
+          arguments: const {'path': 'lib/main.dart'},
+          result: 'void main() {\n  runApp(const PhaseApp());\n}\n',
+        ),
+        'r2': toolRecord(
+          id: 'r2',
+          toolName: 'list_files',
+          arguments: const {'path': 'lib/features'},
+          result: 'chat/\nsettings/\napp.dart\n',
+        ),
+        'r3': toolRecord(
+          id: 'r3',
+          toolName: 'grep',
+          arguments: const {'pattern': 'PhaseApp', 'path': 'lib'},
+          result: 'lib/main.dart:2:  runApp(const PhaseApp());\n',
+        ),
+      };
+
+      final message = ChatMessage(
+        id: 'm-cluster-sheet',
+        conversationId: 'c1',
+        role: ChatRole.assistant,
+        status: MessageStatus.completed,
+        modelLabel: '相月',
+        createdAt: baseTime,
+        parts: const [
+          ToolCallPart(toolCallId: 'r1'),
+          ToolCallPart(toolCallId: 'r2'),
+          ToolCallPart(toolCallId: 'r3'),
+          TextPart(text: '已查阅完毕。'),
+        ],
+      );
+
+      await tester.pumpWidget(
+        wrapApp(MessageBubble(message: message, toolRecordsOverride: records)),
+      );
+      await tester.pumpAndSettle();
+
+      // 展开历史过程与查阅明细。
+      await tester.tap(find.byKey(const ValueKey('turn-stitch-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('cluster-toggle-cluster-r1')));
+      await tester.pumpAndSettle();
+
+      // 子项保持 ≥ 36dp 触控高度。
+      final firstItem = find.byKey(const ValueKey('cluster-item-r1'));
+      expect(firstItem, findsOneWidget);
+      expect(tester.getSize(firstItem).height, greaterThanOrEqualTo(36));
+
+      // 点击第 1 项：直接弹出规范详情底板并呈现展开后的代码内容，不再嵌套可折叠工具头。
+      await tester.tap(firstItem);
+      await tester.pumpAndSettle();
+
+      final sheet = find.byKey(const ValueKey('inspect-cluster-detail-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byKey(const ValueKey('tool-toggle-r1')),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('tool-card-body-r1')), findsOneWidget);
+      expect(find.text('读取文件'), findsOneWidget);
+      expect(find.text('01 / 03'), findsOneWidget);
+      expect(
+        find.textContaining('runApp(const PhaseApp());', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('inspect-sheet-switcher')),
+        findsOneWidget,
+      );
+
+      // 在底板内直接切换到第 2 项（list_files），无需关闭底板。
+      await tester.tap(find.byKey(const ValueKey('inspect-sheet-chip-r2')));
+      await tester.pumpAndSettle();
+      expect(find.text('列出文件'), findsOneWidget);
+      expect(find.text('02 / 03'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tool-card-body-r2')), findsOneWidget);
+      expect(find.text('app.dart'), findsOneWidget);
+
+      // 再切换到第 3 项（grep）：先将横向切换片滚入视野再点击。
+      final chipR3 = find.byKey(const ValueKey('inspect-sheet-chip-r3'));
+      await tester.ensureVisible(chipR3);
+      await tester.pumpAndSettle();
+      await tester.tap(chipR3);
+      await tester.pumpAndSettle();
+      expect(find.text('搜索文件内容'), findsOneWidget);
+      expect(find.text('03 / 03'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tool-card-body-r3')), findsOneWidget);
+      expect(find.text('PhaseApp'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('边界：查阅列表与详情底板在窄屏 2.0x 大字号、浅深主题、缺记录项与脱敏查询下零溢出', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final memoryRecord = toolRecord(
+        id: 'm1',
+        toolName: 'read_memory',
+        arguments: const {
+          'query': '检查 https://api.example.com/v1?api_key=secret_xyz_123',
+        },
+        result: '{"items":[{"scope":"global","content":"保留偏好"}]}',
+      );
+      final row = ClusterChoreographyRow(
+        index: 0,
+        sectionIndex: 0,
+        stableId: 'cluster-edge',
+        isActive: false,
+        folded: false,
+        stitches: const [StitchKind.read, StitchKind.read],
+        items: [
+          InspectClusterItem(
+            toolCallId: 'pending-only',
+            toolName: 'read_file',
+            kind: InspectKind.read,
+            label:
+                '读取 lib/very/deep/nested/directory/super_long_module_name.dart',
+            shortTarget: 'super_long_module_name.dart',
+            isRunning: false,
+            metric: '12,345 行',
+          ),
+          InspectClusterItem(
+            toolCallId: 'm1',
+            toolName: 'read_memory',
+            kind: InspectKind.memory,
+            label: '检索记忆',
+            shortTarget: '检查 https://api.example.com/v1?api_key=secret_xyz_123',
+            isRunning: false,
+            metric: '1,024 条',
+            record: memoryRecord,
+          ),
+        ],
+        summary: '读 1 个文件 · 检索记忆',
+        activeCount: 2,
+      );
+
+      for (final dark in [false, true]) {
+        await tester.pumpWidget(
+          wrapApp(
+            InspectClusterRow(
+              key: ValueKey('cluster-edge-$dark'),
+              row: row,
+              attachments: const {},
+              animateEntrance: false,
+            ),
+            dark: dark,
+            scale: 2.0,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('cluster-toggle-cluster-edge')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // 无 record 的子项点击不弹底板。
+        await tester.tap(
+          find.byKey(const ValueKey('cluster-item-pending-only')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('inspect-cluster-detail-sheet')),
+          findsNothing,
+        );
+
+        // 仅 1 项可查看时弹出底板：不显示多余切换条与计数，且凭据已脱敏。
+        await tester.tap(find.byKey(const ValueKey('cluster-item-m1')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('inspect-cluster-detail-sheet')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inspect-sheet-switcher')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('inspect-sheet-counter')),
+          findsNothing,
+        );
+        expect(find.textContaining('secret_xyz_123'), findsNothing);
+        expect(find.textContaining('api_key'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        Navigator.of(
+          tester.element(
+            find.byKey(const ValueKey('inspect-cluster-detail-sheet')),
+          ),
+        ).pop();
+        await tester.pumpAndSettle();
+      }
+    });
   });
 }
