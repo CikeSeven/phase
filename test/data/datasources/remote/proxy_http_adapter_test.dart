@@ -573,7 +573,9 @@ void main() {
       dio.get<String>('https://example.socks.test:443/v1/messages'),
       throwsA(isA<DioException>()),
     );
-    expect(tlsCaptureProxy.connectCount, 1);
+    // phase-net 对全链路（TCP + SOCKS5 + TLS）执行 3-way 建连对冲，
+    // 桩代理在捕获 ClientHello 后立即断开触发 TLS 握手 EOF，会故障转移至多 3 次。
+    expect(tlsCaptureProxy.connectCount, 3);
     expect(tlsCaptureProxy.lastTargetHost, 'example.socks.test');
     expect(tlsCaptureProxy.lastTargetPort, 443);
     // 0x16 = TLS Handshake record, 0x03 = TLS major version 3.x (ClientHello)

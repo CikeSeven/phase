@@ -467,17 +467,18 @@ void main() {
 
     expect(activeConversation(), copyId);
     final originalInput = fakeProvider.lastRequest!.messages.first.parts;
-    expect(originalInput.whereType<ResolvedText>().map((part) => part.text), [
-      '原始文本',
-      'PDF 抽取正文',
-      '读取附件',
-    ]);
     final copiedImage = originalInput
         .whereType<ResolvedImage>()
         .single
         .attachment;
     expect(copiedImage.id, isNot(image.id));
     expect(copiedImage.conversationId, copyId);
+    expect(originalInput.whereType<ResolvedText>().map((part) => part.text), [
+      '<attached_image id="${copiedImage.id}" name="image.png" />',
+      '原始文本',
+      'PDF 抽取正文',
+      '读取附件',
+    ]);
     expect(await File(copiedImage.localPath).readAsBytes(), [1, 2, 3]);
     expect(dialogueOf((await threadOf(copyId)).branch), hasLength(4));
   });
