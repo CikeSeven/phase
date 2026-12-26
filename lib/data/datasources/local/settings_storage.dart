@@ -12,6 +12,7 @@ import '../../models/mcp_server_profile.dart';
 import '../../models/tool_discovery_strategy.dart';
 import '../../models/permission_mode.dart';
 import '../../models/storage_mount.dart';
+import '../../models/image_generation.dart';
 import '../../models/media_generation.dart';
 import '../../models/model_routing.dart';
 import '../../models/reasoning_effort.dart';
@@ -123,16 +124,42 @@ class SettingsStorage {
             'modelId': final String modelId,
           }
           when profileId.isNotEmpty && modelId.isNotEmpty) {
+        final image =
+            kind == MediaGenerationKind.image &&
+                json is Map<String, dynamic> &&
+                json['image'] is Map<String, dynamic>
+            ? ImageGenerationOptions.fromJson(
+                json['image'] as Map<String, dynamic>,
+              )
+            : null;
         final video =
             kind == MediaGenerationKind.video && json is Map<String, dynamic>
             ? VideoGenerationOptions.fromJson(
                 json['video'] as Map<String, dynamic>,
               )
             : null;
-        return MediaGenerationSettings((
-          profileId: profileId,
-          modelId: modelId,
-        ), video: video);
+        final imagePresets = <ImageModelPreset>[];
+        if (kind == MediaGenerationKind.image &&
+            json is Map<String, dynamic> &&
+            json['imagePresets'] is List) {
+          final seen = <(String, String)>{(profileId, modelId)};
+          for (final entry in json['imagePresets'] as List) {
+            if (imagePresets.length >=
+                MediaGenerationSettings.maxImagePresets) {
+              break;
+            }
+            final parsed = ImageModelPreset.tryFromJson(entry);
+            if (parsed == null) continue;
+            final key = (parsed.target.profileId, parsed.target.modelId);
+            if (seen.add(key)) imagePresets.add(parsed);
+          }
+        }
+        return MediaGenerationSettings(
+          (profileId: profileId, modelId: modelId),
+          image: image,
+          video: video,
+          imagePresets: List.unmodifiable(imagePresets),
+        );
       }
     } on Object {
       // The settings dialog can replace an invalid saved selection.

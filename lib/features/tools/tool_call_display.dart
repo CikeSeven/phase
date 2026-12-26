@@ -11,6 +11,7 @@ import 'ask_question_presentation.dart';
 import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'media_generation_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool.dart';
 import 'tool_builtin_panels.dart';
@@ -89,6 +90,7 @@ class ToolCallDisplay {
       'read_file' => args['path'] is String ? args['path'] as String : null,
       'video_metadata' => '探测视频元数据',
       'video_read' => videoReadToolDetail(record),
+      'generate_image' || 'generate_video' => mediaGenerationDetail(record),
       'list_files' => args['path'] is String ? args['path'] as String : '.',
       'grep' ||
       'find' => args['pattern'] is String ? args['pattern'] as String : null,
@@ -189,9 +191,16 @@ class ToolCallDisplay {
                 args['action'] == 'screenshot' && record.artifacts.isNotEmpty,
           );
         case 'generate_image' || 'generate_video':
+          final vm = parseMediaGenerationRecord(record);
           return ToolCallDisplay(
-            call: args['prompt'] is String ? args['prompt'] as String : null,
-            output: output,
+            call: vm.prompt.isNotEmpty ? vm.prompt : null,
+            output: output.isNotEmpty ? output : null,
+            copyText: vm.prompt.isNotEmpty
+                ? vm.prompt
+                : (vm.taskId ?? (output.isNotEmpty ? output : null)),
+            copyLabel: record.toolName == 'generate_image'
+                ? '复制生图提示词'
+                : '复制视频提示词',
             showScreenshots:
                 record.toolName == 'generate_image' &&
                 record.artifacts.isNotEmpty,

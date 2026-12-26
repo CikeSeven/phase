@@ -543,10 +543,26 @@ class ChatToolRuntimeFactory {
 
   Future<List<Tool>> _generationTools(Set<String> names) async => [
     if (names.contains(ImageGenerationTool.toolName))
-      ?await _generationTool(imageGeneration, ImageGenerationTool.new),
+      ?await _imageGenerationTool(),
     if (names.contains(VideoGenerationTool.toolName))
       ?await _generationTool(videoGeneration, VideoGenerationTool.new),
   ];
+
+  Future<Tool?> _imageGenerationTool() async {
+    final repo = imageGeneration;
+    if (repo == null) return null;
+    try {
+      final catalog = await repo.catalogBinding();
+      if (catalog == null) return null;
+      return ImageGenerationTool(
+        repo,
+        catalog.defaultChoice.binding,
+        catalog: catalog,
+      );
+    } on Failure {
+      return null;
+    }
+  }
 
   List<ToolSnapshot> _dedupDirectMcpSnapshots(
     List<McpServerEntry> activeEntries,

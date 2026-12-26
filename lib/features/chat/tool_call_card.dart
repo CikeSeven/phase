@@ -205,8 +205,15 @@ class ToolCallCard extends ConsumerWidget {
           for (final id in record.artifacts)
             if (attachments[id] != null) attachments[id]!,
         ],
+        conversationAttachments: attachments,
         onOpenArtifact: (attachment) => showToolArtifact(context, attachment),
         onOpenImage: (attachment, tag) =>
             showToolArtifact(context, attachment, heroTag: tag),
+        onOpenGallery: (images, index, vm) => showToolArtifactGallery(
+          context,
+          images,
+          initialIndex: index,
+          viewModel: vm,
+        ),
       );
 }

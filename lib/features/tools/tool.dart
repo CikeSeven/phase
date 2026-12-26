@@ -98,13 +98,13 @@ class ToolContext {
 
   String get artifactsDirectory => storage.artifactsDirectory(conversationId);
 
-  /// 按引用（附件 id 或文件名）找到附件。
+  /// 按引用（附件 id 或文件名）找到附件；同名时优先匹配最新附件。
   Attachment? attachmentBy(String reference) {
     for (final attachment in attachments) {
       if (attachment.id == reference) return attachment;
     }
-    for (final attachment in attachments) {
-      if (attachment.name == reference) return attachment;
+    for (var i = attachments.length - 1; i >= 0; i--) {
+      if (attachments[i].name == reference) return attachments[i];
     }
     return null;
   }

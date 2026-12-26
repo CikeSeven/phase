@@ -768,8 +768,7 @@ class ToolTaskPanel extends StatelessWidget {
   }
 }
 
-/// 媒体生成（`generate_image` / `generate_video`）、等待用户（`wait_for_user`）、
-/// 时间时区（`system_info`）与无障碍基础工具的结构化巧月面板。
+/// 等待用户（`wait_for_user`）、时间时区（`system_info`）与无障碍基础工具的结构化巧月面板。
 class ToolStructuredInfoPanel extends StatelessWidget {
   const ToolStructuredInfoPanel({
     super.key,
@@ -805,8 +804,6 @@ class ToolStructuredInfoPanel extends StatelessWidget {
     }
 
     final headerLabel = switch (record.toolName) {
-      'generate_image' => '生图提示词',
-      'generate_video' => '视频提示词',
       'wait_for_user' => '等待你完成操作',
       'system_info' => '本地时间与时区',
       'list_apps' => '应用列表',

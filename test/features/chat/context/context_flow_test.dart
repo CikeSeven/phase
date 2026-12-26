@@ -1,16 +1,20 @@
 import 'package:phase/data/models/token_usage.dart';
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/data/models/agent_run.dart';
+import 'package:phase/data/models/attachment.dart';
 import 'package:phase/data/models/chat_chunk.dart';
 import 'package:phase/data/models/chat_message.dart';
 import 'package:phase/data/models/chat_request.dart';
 import 'package:phase/data/models/context_summary.dart';
+import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/repositories/agent_context_repository.dart';
 import 'package:phase/data/repositories/memory_repository.dart';
+import 'package:phase/features/chat/context/history_resolver.dart';
 import 'package:phase/features/tools/tool.dart';
 
 import '../../tools/tool_loop_harness.dart';
@@ -147,5 +151,58 @@ void main() {
     expect(h.provider.requests, hasLength(3));
     expect(h.state().isGenerating, isFalse);
     expect((await h.branch()).first.text, contains('约束'));
+  });
+
+  test('HistoryResolver 为用户发送的图片附件生成含 ID 与文件名的标签且不泄露本地路径', () async {
+    final h = await ToolLoopHarness.create(registry: ToolRegistry(const []));
+    final tempDir = Directory.systemTemp.createTempSync('phase_img_ctx_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+    final imgFile = File('${tempDir.path}/88979.jpg')
+      ..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xE0]);
+    final attachment = Attachment(
+      id: '1798300660123254_d33f4ef6',
+      conversationId: 'c1',
+      kind: AttachmentKind.image,
+      name: '88979.jpg',
+      mimeType: 'image/jpeg',
+      size: 4,
+      localPath: imgFile.path,
+      createdAt: DateTime(2026, 12, 26),
+    );
+    final resolver = HistoryResolver(
+      repository: await h.conversations(),
+      runs: await h.runs(),
+      profile: h.profile,
+      registry: ToolRegistry(const []),
+    );
+    final resolved = await resolver.resolve(
+      [
+        ChatMessage(
+          id: 'u-img-1',
+          conversationId: 'c1',
+          role: ChatRole.user,
+          parts: [
+            ImagePart(attachmentId: attachment.id),
+            const TextPart(text: '按这张图画四格漫画'),
+          ],
+          createdAt: DateTime(2026, 12, 26),
+        ),
+      ],
+      {attachment.id: attachment},
+      currentModelId: 'model-a',
+    );
+    expect(resolved, hasLength(1));
+    final parts = resolved.single.parts;
+    expect(parts, hasLength(3));
+    expect(parts[0], isA<ResolvedText>());
+    final tag = (parts[0] as ResolvedText).text;
+    expect(
+      tag,
+      '<attached_image id="1798300660123254_d33f4ef6" name="88979.jpg" />',
+    );
+    expect(tag, isNot(contains(tempDir.path)));
+    expect(parts[1], isA<ResolvedImage>());
+    expect((parts[1] as ResolvedImage).attachment.id, attachment.id);
+    expect((parts[2] as ResolvedText).text, '按这张图画四格漫画');
   });
 }

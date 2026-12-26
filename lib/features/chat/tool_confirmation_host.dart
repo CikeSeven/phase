@@ -12,6 +12,7 @@ import '../mcp/mcp_secret_request.dart';
 import '../tools/ask_question_models.dart';
 import '../tools/tool_executor.dart';
 import '../tools/tool_question_panel.dart';
+import 'chat_controller.dart';
 import 'mcp_secret_input_sheet.dart';
 import 'tool_confirmation_sheet.dart';
 
@@ -318,12 +319,20 @@ class _ToolConfirmationHostState extends ConsumerState<ToolConfirmationHost>
     final childTaskTitle = executionNotifier.childTaskTitleOf(
       request.record.runId,
     );
+    final chatState = ref.read(chatControllerProvider);
+    final confirmationAttachments =
+        chatState.sessions.values
+            .where((s) => s.runningRunId == request.record.runId)
+            .firstOrNull
+            ?.attachments ??
+        chatState.attachments;
     final route = AppOptionSheetRoute<ToolConfirmationOutcome>(
       backgroundColor: Colors.transparent,
       builder: (_) => ToolConfirmationSheet(
         request: request,
         isChildRun: isChildRun,
         childTaskTitle: childTaskTitle,
+        attachments: confirmationAttachments,
       ),
       sheetAnimationStyle: AppMotion.sheetStyle(navigator.context),
       barrierLabel: MaterialLocalizations.of(navigator.context)

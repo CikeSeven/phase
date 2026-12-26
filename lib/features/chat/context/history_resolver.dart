@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../../../core/media/media_input_spec.dart';
 import '../../../data/models/agent_run.dart';
 import '../../../data/models/attachment.dart';
 import '../../../data/models/chat_message.dart';
@@ -240,7 +241,19 @@ class HistoryResolver {
             }
           case ImagePart(:final attachmentId):
             final attachment = attachments[attachmentId];
-            if (attachment != null) parts.add(ResolvedImage(attachment));
+            if (attachment != null) {
+              // 紧挨图片前附带附件 ID 与文件名标签（不暴露宿主绝对路径），
+              // 让模型在调用生图/生视频等工具时可直接引用用户发送的图片。
+              parts.add(
+                ResolvedText(
+                  formatAttachedImageTag(
+                    id: attachment.id,
+                    name: attachment.name,
+                  ),
+                ),
+              );
+              parts.add(ResolvedImage(attachment));
+            }
           case DocumentPart(:final attachmentId):
             final attachment = attachments[attachmentId];
             if (attachment != null && attachment.isAudio) {

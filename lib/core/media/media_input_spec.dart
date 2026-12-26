@@ -526,6 +526,18 @@ String formatMediaDuration(double seconds) {
   return (mimeType: fallbackMimeType, base64Data: trimmed);
 }
 
+/// 为用户消息中的图片附件生成精简元数据标签（不含宿主绝对路径），
+/// 使模型在原生感知画面的同时可稳定按附件 ID 或文件名引用图片。
+String formatAttachedImageTag({required String id, required String name}) =>
+    '<attached_image id="${_escapeXmlAttr(id)}" '
+    'name="${_escapeXmlAttr(name)}" />';
+
+String _escapeXmlAttr(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
 String _cleanExtension(String path) {
   final stripped = path.split(RegExp(r'[?#]')).first;
   return p.extension(stripped).toLowerCase();

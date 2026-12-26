@@ -7,6 +7,7 @@ import 'ask_question_presentation.dart';
 import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'media_generation_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_memory_history_panel.dart';
 import 'tool_ui_spec_panel.dart';
@@ -134,16 +135,7 @@ String presentToolOutput(ToolCallRecord record, String result) {
         }
         if (decoded['content'] case final String content) return content;
       case 'generate_image' || 'generate_video':
-        if (decoded['error'] case final String error when error.isNotEmpty) {
-          return error;
-        }
-        if (decoded['message'] case final String msg when msg.isNotEmpty) {
-          return msg;
-        }
-        if (decoded['text'] case final String text when text.isNotEmpty) {
-          return text;
-        }
-        return record.toolName == 'generate_image' ? '已生成图片' : '已生成视频';
+        return presentMediaGenerationOutput(record, decoded);
       case 'read_file':
         if (decoded['type'] == 'image') {
           return _contentWithDetails('已读取图片', decoded, const {

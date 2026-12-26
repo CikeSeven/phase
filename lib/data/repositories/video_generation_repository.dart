@@ -39,11 +39,7 @@ class VideoGenerationRepository extends MediaGenerationRepository {
       throw const OperationFailure('视频服务商尚未配置 API Key');
     }
     return _client.listModels(
-      endpoint: base.resolve(
-        protocol == VideoGenerationProtocol.openRouter
-            ? 'videos/models'
-            : 'models',
-      ),
+      baseUri: base,
       protocol: protocol,
       apiKey: provider.requiresKey ? credentials.apiKey : null,
       customHeaders: credentials.customHeaders,
@@ -52,10 +48,9 @@ class VideoGenerationRepository extends MediaGenerationRepository {
     );
   }
 
-  Future<void> generate({
+  Future<VideoGenerationResult> generate({
     required MediaGenerationBinding binding,
-    required String prompt,
-    required Map<String, Object?> parameters,
+    required VideoGenerationRequest request,
     required File destination,
     required Future<void> cancellation,
     required void Function() checkCancellation,
@@ -63,15 +58,14 @@ class VideoGenerationRepository extends MediaGenerationRepository {
   }) async {
     final credentials = await readCredentials(binding);
     checkCancellation();
-    await _client.generate(
-      endpoint: binding.endpoint,
+    return _client.generate(
+      baseUri: binding.baseUri,
       protocol: binding.video!.protocol,
       apiKey: binding.requiresKey ? credentials.apiKey : null,
       customHeaders: credentials.customHeaders,
       proxy: credentials.proxy,
       modelId: binding.target.modelId,
-      prompt: prompt,
-      parameters: parameters,
+      request: request,
       destination: destination,
       cancellation: cancellation,
       onProgress: onProgress,

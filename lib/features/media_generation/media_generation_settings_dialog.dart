@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,16 +9,25 @@ import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_dialog.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_loading_indicator.dart';
+import '../../core/widgets/icons/icons.dart';
 import '../../core/widgets/qiaoyue_primitives.dart';
+import '../../data/models/image_generation.dart';
 import '../../data/models/media_generation.dart';
-import '../../data/models/profile_model.dart';
 import '../../data/models/provider_profile.dart';
 import '../../data/models/video_generation.dart';
+import '../../data/repositories/image_generation_repository.dart';
 import '../../data/repositories/media_generation_repository.dart';
 import '../../data/repositories/provider_profile_repository.dart';
 import '../../data/repositories/video_generation_repository.dart';
-import '../../core/widgets/icons/icons.dart';
+import 'media_custom_parameters_editor.dart';
+import 'media_generation_settings_sections.dart';
+import 'media_image_models_section.dart';
 
+/// 图像与视频生成设置对话框：
+/// - 支持 OpenAI 协议族与 Google 原生协议服务商；
+/// - 自动推断最佳生图 / 生视频协议并展示原生能力胶囊；
+/// - 支持「拉取远端模型目录 / 服务商已配模型」下拉与「手动输入模型 ID」双模式；
+/// - 图像支持默认比例/尺寸/画质/格式偏好，图像与视频共用可视化自定义参数编辑器。
 class MediaGenerationSettingsDialog extends ConsumerStatefulWidget {
   const MediaGenerationSettingsDialog({required this.repository, super.key});
 
@@ -32,19 +40,31 @@ class MediaGenerationSettingsDialog extends ConsumerStatefulWidget {
 
 class _MediaGenerationSettingsDialogState
     extends ConsumerState<MediaGenerationSettingsDialog> {
-  final _custom = TextEditingController();
+  final _manualModelCtrl = TextEditingController();
   Completer<void>? _catalogRequest;
-  List<VideoCatalogModel> _catalog = const [];
+  List<ImageCatalogModel> _imageCatalog = const [];
+  List<VideoCatalogModel> _videoCatalog = const [];
   String? _catalogError;
-  bool _editingCustom = false;
+
   late final MediaGenerationSettings? _initial;
-  VideoGenerationProtocol _protocol = VideoGenerationProtocol.seedance;
+  ImageGenerationProtocol _imageProtocol = ImageGenerationProtocol.openaiImages;
+  VideoGenerationProtocol _videoProtocol = VideoGenerationProtocol.seedance;
   String _profileId = '';
   String _modelId = '';
+  bool _manualModelMode = false;
+  bool _protocolManuallySelected = false;
+
+  String _defaultAspectRatio = '';
+  String _defaultSize = '';
+  String _defaultQuality = '';
+  String _defaultFormat = '';
+  Map<String, MediaParameter> _customParams = const {};
+  List<ImageModelPreset> _imagePresets = const [];
+
   bool _saving = false;
   String? _error;
 
-  bool get _video => widget.repository.kind == MediaGenerationKind.video;
+  bool get _isVideo => widget.repository.kind == MediaGenerationKind.video;
 
   @override
   void initState() {
@@ -53,17 +73,22 @@ class _MediaGenerationSettingsDialogState
     if (_initial case final settings?) {
       _profileId = settings.target.profileId;
       _modelId = settings.target.modelId;
+      _manualModelCtrl.text = _modelId;
+      if (settings.image case final options?) {
+        _imageProtocol = options.protocol;
+        _defaultAspectRatio = options.defaultAspectRatio ?? '';
+        _defaultSize = options.defaultSize ?? '';
+        _defaultQuality = options.defaultQuality ?? '';
+        _defaultFormat = options.defaultOutputFormat ?? '';
+        _customParams = options.custom;
+      }
+      _imagePresets = settings.imagePresets;
       if (settings.video case final options?) {
-        _protocol = options.protocol;
-        if (options.custom.isNotEmpty) {
-          _custom.text = const JsonEncoder.withIndent('  ').convert({
-            for (final MapEntry(:key, :value) in options.custom.entries)
-              key: value.toJson(),
-          });
-        }
+        _videoProtocol = options.protocol;
+        _customParams = options.custom;
       }
     }
-    if (_video && _profileId.isNotEmpty) unawaited(_loadVideoModels());
+    if (_isVideo && _profileId.isNotEmpty) unawaited(_loadCatalog());
   }
 
   @override
@@ -71,30 +96,185 @@ class _MediaGenerationSettingsDialogState
     if (_catalogRequest != null && !_catalogRequest!.isCompleted) {
       _catalogRequest!.complete();
     }
-    _custom.dispose();
+    _manualModelCtrl.dispose();
     super.dispose();
   }
 
+  Future<void> _loadCatalog() async {
+    if (_profileId.isEmpty) return;
+    if (_catalogRequest != null && !_catalogRequest!.isCompleted) {
+      _catalogRequest!.complete();
+    }
+    final request = Completer<void>();
+    setState(() {
+      _catalogRequest = request;
+      _catalogError = null;
+      if (_isVideo) {
+        _videoCatalog = const [];
+      } else {
+        _imageCatalog = const [];
+      }
+    });
+    String? failure;
+    var images = const <ImageCatalogModel>[];
+    var videos = const <VideoCatalogModel>[];
+    try {
+      final repo = widget.repository;
+      if (repo is VideoGenerationRepository) {
+        videos = await repo.listModels(
+          _profileId,
+          _videoProtocol,
+          request.future,
+        );
+      } else if (repo is ImageGenerationRepository) {
+        images = await repo.listModels(
+          _profileId,
+          _imageProtocol,
+          request.future,
+        );
+      }
+    } on Failure catch (error) {
+      failure = error.userMessage;
+    } finally {
+      if (mounted && identical(request, _catalogRequest)) {
+        setState(() {
+          if (_isVideo) {
+            _videoCatalog = videos;
+          } else {
+            _imageCatalog = images;
+          }
+          _catalogError = failure;
+          _catalogRequest = null;
+        });
+      }
+    }
+  }
+
+  List<ImageCatalogModel> _imageModelsFor(ProviderProfile? profile) {
+    if (profile == null) return const [];
+    final choices = <String, ImageCatalogModel>{};
+    for (final m in _imageCatalog) {
+      choices[m.id] = m;
+    }
+    for (final m in profile.models) {
+      choices.putIfAbsent(
+        m.id,
+        () => ImageCatalogModel(
+          m.id,
+          m.label,
+          isDedicatedImage: ImageCatalogModel.advertisesImage(m.id),
+        ),
+      );
+    }
+    final initial = _initial;
+    if (initial != null && initial.target.profileId == profile.id) {
+      final id = initial.target.modelId;
+      choices.putIfAbsent(id, () => ImageCatalogModel(id, id));
+    }
+    if (_profileId == profile.id && _modelId.isNotEmpty) {
+      choices.putIfAbsent(
+        _modelId,
+        () => ImageCatalogModel(_modelId, _modelId),
+      );
+    }
+    final list = choices.values.toList();
+    list.sort((a, b) {
+      if (a.isDedicatedImage == b.isDedicatedImage) return 0;
+      return a.isDedicatedImage ? -1 : 1;
+    });
+    return list;
+  }
+
+  List<VideoCatalogModel> _videoModelsFor(ProviderProfile? profile) {
+    if (profile == null) return const [];
+    final choices = {for (final model in _videoCatalog) model.id: model};
+    if (choices.isEmpty) {
+      final known = profile.models
+          .where((model) => VideoCatalogModel.advertisesVideo(model.id))
+          .toList();
+      for (final model in known.isEmpty ? profile.models : known) {
+        choices[model.id] = VideoCatalogModel(
+          model.id,
+          model.label,
+          preset: _videoProtocol.parameters,
+        );
+      }
+    }
+    final initial = _initial;
+    if (initial != null &&
+        initial.target.profileId == profile.id &&
+        initial.video?.protocol == _videoProtocol) {
+      final id = initial.target.modelId;
+      choices.putIfAbsent(
+        id,
+        () => VideoCatalogModel(
+          id,
+          id,
+          preset: initial.video?.preset,
+          supportsFirstFrame: initial.video?.supportsFirstFrame,
+          supportsLastFrame: initial.video?.supportsLastFrame,
+          supportsReferenceImages: initial.video?.supportsReferenceImages,
+        ),
+      );
+    }
+    return choices.values.toList();
+  }
+
   Future<void> _save(
-    MediaGenerationTarget? target, [
-    VideoCatalogModel? model,
-  ]) async {
+    MediaGenerationTarget? target, {
+    VideoCatalogModel? selectedVideo,
+  }) async {
     if (_saving) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final options = target != null && _video
-          ? VideoGenerationOptions(
-              _protocol,
-              preset: model?.preset,
-              custom: VideoGenerationOptions.parseCustomText(_custom.text),
-            )
-          : null;
-      await widget.repository.save(
-        target == null ? null : MediaGenerationSettings(target, video: options),
-      );
+      if (target == null) {
+        await widget.repository.save(null);
+      } else if (_isVideo) {
+        await widget.repository.save(
+          MediaGenerationSettings(
+            target,
+            video: VideoGenerationOptions(
+              _videoProtocol,
+              preset: selectedVideo?.preset,
+              custom: _customParams,
+              supportsFirstFrame: selectedVideo?.supportsFirstFrame,
+              supportsLastFrame: selectedVideo?.supportsLastFrame,
+              supportsReferenceImages: selectedVideo?.supportsReferenceImages,
+            ),
+          ),
+        );
+      } else {
+        final cleanedPresets = [
+          for (final p in _imagePresets)
+            if (p.target != target)
+              ImageModelPreset(
+                target: p.target,
+                options: p.options.normalizedForProtocol(),
+                note: p.note,
+              ),
+        ];
+        await widget.repository.save(
+          MediaGenerationSettings(
+            target,
+            image: ImageGenerationOptions(
+              _imageProtocol,
+              defaultAspectRatio: _defaultAspectRatio.isEmpty
+                  ? null
+                  : _defaultAspectRatio,
+              defaultSize: _defaultSize.isEmpty ? null : _defaultSize,
+              defaultQuality: _defaultQuality.isEmpty ? null : _defaultQuality,
+              defaultOutputFormat: _defaultFormat.isEmpty
+                  ? null
+                  : _defaultFormat,
+              custom: _customParams,
+            ).normalizedForProtocol(),
+            imagePresets: cleanedPresets,
+          ),
+        );
+      }
       if (mounted) Navigator.of(context).pop();
     } on Failure catch (error) {
       if (!mounted) return;
@@ -105,71 +285,87 @@ class _MediaGenerationSettingsDialogState
     }
   }
 
-  Future<void> _loadVideoModels() async {
-    final repository = widget.repository;
-    if (repository is! VideoGenerationRepository) return;
-    if (_catalogRequest != null && !_catalogRequest!.isCompleted) {
-      _catalogRequest!.complete();
-    }
-    final request = Completer<void>();
+  void _onSelectProfile(ProviderProfile? selected, String id) {
     setState(() {
-      _catalogRequest = _profileId.isEmpty ? null : request;
-      _catalog = const [];
+      _profileId = id;
+      _modelId = '';
+      _manualModelCtrl.clear();
+      _customParams = const {};
+      _protocolManuallySelected = false;
+      _error = null;
       _catalogError = null;
-    });
-    if (_profileId.isEmpty) return;
-    var models = const <VideoCatalogModel>[];
-    String? failure;
-    try {
-      models = await repository.listModels(
-        _profileId,
-        _protocol,
-        request.future,
-      );
-    } on Failure catch (error) {
-      failure = error.userMessage;
-    } finally {
-      if (mounted && identical(request, _catalogRequest)) {
-        setState(() {
-          _catalog = models;
-          _catalogError = failure;
-          _catalogRequest = null;
-        });
+      _imageCatalog = const [];
+      _videoCatalog = const [];
+      if (selected != null) {
+        if (_isVideo) {
+          _videoProtocol = VideoGenerationProtocol.infer(
+            apiProtocol: selected.protocol,
+            baseUrl: selected.baseUrl,
+          );
+        } else {
+          _imageProtocol = ImageGenerationProtocol.infer(
+            apiProtocol: selected.protocol,
+            baseUrl: selected.baseUrl,
+          );
+        }
       }
-    }
+    });
+    if (_isVideo && id.isNotEmpty) unawaited(_loadCatalog());
   }
 
-  List<VideoCatalogModel> _videoModels(ProviderProfile? profile) {
-    if (profile == null) return const [];
-    final choices = {for (final model in _catalog) model.id: model};
-    if (choices.isEmpty) {
-      final known = profile.models
-          .where((model) => VideoCatalogModel.advertisesVideo(model.id))
-          .toList();
-      for (final model
-          in known.isEmpty && _protocol == VideoGenerationProtocol.compatible
-              ? profile.models
-              : known) {
-        choices[model.id] = VideoCatalogModel(
-          model.id,
-          model.label,
-          preset: _protocol == VideoGenerationProtocol.seedance
-              ? _protocol.parameters
-              : null,
+  void _promoteImagePresetToDefault(
+    int index,
+    ProviderProfile? currentProfile,
+    String currentModelId,
+    ImageGenerationProtocol currentProtocol,
+  ) {
+    if (index < 0 || index >= _imagePresets.length) return;
+    final promoted = _imagePresets[index];
+    final nextPresets = List<ImageModelPreset>.of(_imagePresets)
+      ..removeAt(index);
+    if (currentProfile != null && currentModelId.isNotEmpty) {
+      final previousTarget = (
+        profileId: currentProfile.id,
+        modelId: currentModelId,
+      );
+      if (previousTarget != promoted.target &&
+          !nextPresets.any((p) => p.target == previousTarget)) {
+        nextPresets.insert(
+          0,
+          ImageModelPreset(
+            target: previousTarget,
+            options: ImageGenerationOptions(
+              currentProtocol,
+              defaultAspectRatio: _defaultAspectRatio.isEmpty
+                  ? null
+                  : _defaultAspectRatio,
+              defaultSize: _defaultSize.isEmpty ? null : _defaultSize,
+              defaultQuality: _defaultQuality.isEmpty ? null : _defaultQuality,
+              defaultOutputFormat: _defaultFormat.isEmpty
+                  ? null
+                  : _defaultFormat,
+              custom: _customParams,
+            ).normalizedForProtocol(),
+          ),
         );
       }
     }
-    final initial = _initial;
-    if (initial != null &&
-        initial.target.profileId == profile.id &&
-        initial.video?.protocol == _protocol) {
-      final id = initial.target.modelId;
-      choices.putIfAbsent(
-        id,
-        () => VideoCatalogModel(id, id, preset: initial.video?.preset),
-      );
-    }
-    return choices.values.toList();
+    setState(() {
+      _profileId = promoted.target.profileId;
+      _modelId = promoted.target.modelId;
+      _manualModelCtrl.text = promoted.target.modelId;
+      _imageProtocol = promoted.options.protocol;
+      _protocolManuallySelected = true;
+      _defaultAspectRatio = promoted.options.defaultAspectRatio ?? '';
+      _defaultSize = promoted.options.defaultSize ?? '';
+      _defaultQuality = promoted.options.defaultQuality ?? '';
+      _defaultFormat = promoted.options.defaultOutputFormat ?? '';
+      _customParams = promoted.options.custom;
+      _imagePresets = List.unmodifiable(nextPresets);
+      _imageCatalog = const [];
+      _catalogError = null;
+      _error = null;
+    });
   }
 
   @override
@@ -177,33 +373,64 @@ class _MediaGenerationSettingsDialogState
     final qy = context.qy;
     final kind = widget.repository.kind;
     final state = ref.watch(providerProfilesProvider);
-    final profiles = (state.value ?? const <ProviderProfile>[]).where(
-      (profile) =>
-          supportsMediaGeneration(profile.protocol) &&
-          (_video || profile.models.isNotEmpty),
-    );
-    final profile = profiles
-        .where((profile) => profile.id == _profileId)
-        .firstOrNull;
-    final models = profile?.models ?? const <ProfileModel>[];
-    final videoModels = _video
-        ? _videoModels(profile)
+    final profiles = (state.value ?? const <ProviderProfile>[])
+        .where((profile) => supportsMediaGeneration(profile.protocol))
+        .toList();
+    final profile = profiles.where((item) => item.id == _profileId).firstOrNull;
+
+    final imageModels = !_isVideo
+        ? _imageModelsFor(profile)
+        : const <ImageCatalogModel>[];
+    final videoModels = _isVideo
+        ? _videoModelsFor(profile)
         : const <VideoCatalogModel>[];
+
+    final effectiveModelId = _manualModelMode
+        ? _manualModelCtrl.text.trim()
+        : (_isVideo
+              ? videoModels.where((m) => m.id == _modelId).firstOrNull?.id ?? ''
+              : imageModels.where((m) => m.id == _modelId).firstOrNull?.id ??
+                    '');
     final selectedVideo = videoModels
-        .where((model) => model.id == _modelId)
+        .where((m) => m.id == effectiveModelId)
         .firstOrNull;
-    final modelId = _video
-        ? selectedVideo?.id ?? ''
-        : models.where((model) => model.id == _modelId).firstOrNull?.id ?? '';
-    final error = _error;
+
+    final validImageProtocols = profile == null
+        ? ImageGenerationProtocol.values
+        : ImageGenerationProtocol.values
+              .where((p) => p.compatibleWith(profile.protocol))
+              .toList();
+    final activeImageProtocol =
+        profile != null && !validImageProtocols.contains(_imageProtocol)
+        ? ImageGenerationProtocol.infer(
+            apiProtocol: profile.protocol,
+            baseUrl: profile.baseUrl,
+            modelId: effectiveModelId,
+          )
+        : _imageProtocol;
+    final validVideoProtocols = profile == null
+        ? VideoGenerationProtocol.values
+        : VideoGenerationProtocol.values
+              .where((p) => p.compatibleWith(profile.protocol))
+              .toList();
+    final activeVideoProtocol =
+        profile != null && !validVideoProtocols.contains(_videoProtocol)
+        ? VideoGenerationProtocol.infer(
+            apiProtocol: profile.protocol,
+            baseUrl: profile.baseUrl,
+            modelId: effectiveModelId,
+          )
+        : _videoProtocol;
+
+    final capabilityLabels = _isVideo
+        ? activeVideoProtocol.capabilityLabels
+        : activeImageProtocol.capabilityLabels;
+
     return PopScope(
       canPop: !_saving,
       child: AppDialog(
         title: kind.label,
-        description: _video
-            ? '从服务商列表选择聊天时使用的视频模型。'
-            : '选择聊天时使用的图像模型。相月会使用该服务商的图像生成接口。',
-        icon: _video ? QiaoyueIcons.video : QiaoyueIcons.image,
+        icon: _isVideo ? QiaoyueIcons.video : QiaoyueIcons.image,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: AppSpacing.m,
@@ -219,9 +446,7 @@ class _MediaGenerationSettingsDialogState
               )
             else if (profiles.isEmpty)
               Text(
-                _video
-                    ? '先在「服务商与模型」中添加服务商和基础地址。'
-                    : '先在「服务商与模型」中添加 OpenAI 兼容服务商和图像模型。',
+                '请先在「服务商与模型」中添加 OpenAI 兼容或 Google 服务商。',
                 style: TextStyle(fontSize: 14, color: qy.ink2),
               )
             else ...[
@@ -238,55 +463,133 @@ class _MediaGenerationSettingsDialogState
                     },
                     onChanged: _saving
                         ? null
-                        : (id) {
-                            setState(() {
-                              _profileId = id;
-                              _modelId = '';
-                              if (_video) {
-                                final selected = profiles
-                                    .where((profile) => profile.id == id)
-                                    .firstOrNull;
-                                _protocol = VideoGenerationProtocol.forBaseUrl(
-                                  selected?.baseUrl ?? '',
-                                );
-                                _custom.clear();
-                                _editingCustom = false;
-                              }
-                              _error = null;
-                            });
-                            if (_video) unawaited(_loadVideoModels());
-                          },
+                        : (id) => _onSelectProfile(
+                            profiles.where((p) => p.id == id).firstOrNull,
+                            id,
+                          ),
                   ),
                 ],
               ),
-              if (_video)
-                ..._videoFields(profile != null, videoModels, selectedVideo)
-              else
+              if (profile != null) ...[
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const QiaoyueFieldLabel('图像模型'),
-                    AppDropdown<String>(
-                      label: '图像模型',
-                      value: modelId,
-                      options: {
-                        '': '选择图像模型',
-                        for (final item in models) item.id: item.label,
-                      },
-                      onChanged: _saving || profile == null
-                          ? null
-                          : (id) {
-                              setState(() {
-                                _modelId = id;
-                                _error = null;
-                              });
-                            },
+                    QiaoyueFieldLabel(_isVideo ? '视频接口协议' : '图像接口协议'),
+                    if (_isVideo)
+                      AppDropdown<VideoGenerationProtocol>(
+                        label: '视频接口协议',
+                        value: activeVideoProtocol,
+                        options: {
+                          for (final p in validVideoProtocols) p: p.label,
+                        },
+                        onChanged: _saving
+                            ? null
+                            : (value) {
+                                if (value == activeVideoProtocol) return;
+                                setState(() {
+                                  _videoProtocol = value;
+                                  _modelId = '';
+                                  _manualModelCtrl.clear();
+                                  _customParams = const {};
+                                  _error = null;
+                                });
+                                unawaited(_loadCatalog());
+                              },
+                      )
+                    else
+                      AppDropdown<ImageGenerationProtocol>(
+                        label: '图像接口协议',
+                        value: activeImageProtocol,
+                        options: {
+                          for (final p in validImageProtocols) p: p.label,
+                        },
+                        onChanged: _saving
+                            ? null
+                            : (value) {
+                                if (value == activeImageProtocol) return;
+                                setState(() {
+                                  _imageProtocol = value;
+                                  _protocolManuallySelected = true;
+                                  _error = null;
+                                });
+                              },
+                      ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final cap in capabilityLabels)
+                          QiaoyueStatusPill(
+                            label: cap,
+                            tone: QiaoyuePillTone.neutral,
+                          ),
+                      ],
                     ),
                   ],
                 ),
+                _buildModelSelector(
+                  context,
+                  imageModels: imageModels,
+                  videoModels: videoModels,
+                  profile: profile,
+                ),
+                if (!_isVideo)
+                  MediaImageDefaultsSection(
+                    protocol: activeImageProtocol,
+                    enabled: !_saving,
+                    aspectRatio: _defaultAspectRatio,
+                    size: _defaultSize,
+                    quality: _defaultQuality,
+                    format: _defaultFormat,
+                    onAspectRatioChanged: (v) =>
+                        setState(() => _defaultAspectRatio = v),
+                    onSizeChanged: (v) => setState(() => _defaultSize = v),
+                    onQualityChanged: (v) =>
+                        setState(() => _defaultQuality = v),
+                    onFormatChanged: (v) => setState(() => _defaultFormat = v),
+                  ),
+                if (_isVideo && selectedVideo != null)
+                  MediaVideoPresetSection(
+                    selected: selectedVideo,
+                    protocol: activeVideoProtocol,
+                  ),
+                if (effectiveModelId.isNotEmpty)
+                  MediaCustomParametersEditor(
+                    parameters: _customParams,
+                    enabled: !_saving,
+                    onChanged: (next) => setState(() {
+                      _customParams = next;
+                      _error = null;
+                    }),
+                  ),
+                if (!_isVideo &&
+                    widget.repository is ImageGenerationRepository &&
+                    effectiveModelId.isNotEmpty)
+                  MediaImagePresetsSection(
+                    repository: widget.repository as ImageGenerationRepository,
+                    profiles: profiles,
+                    defaultTarget: (
+                      profileId: profile.id,
+                      modelId: effectiveModelId,
+                    ),
+                    presets: _imagePresets,
+                    enabled: !_saving,
+                    onChanged: (next) => setState(() {
+                      _imagePresets = next;
+                      _error = null;
+                    }),
+                    onPromoteToDefault: (index) => _promoteImagePresetToDefault(
+                      index,
+                      profile,
+                      effectiveModelId,
+                      activeImageProtocol,
+                    ),
+                  ),
+              ],
             ],
-            if (error != null)
-              Semantics(liveRegion: true, child: QiaoyueFieldError(error)),
+            if (_error != null)
+              Semantics(liveRegion: true, child: QiaoyueFieldError(_error!)),
           ],
         ),
         actions: [
@@ -301,12 +604,21 @@ class _MediaGenerationSettingsDialogState
           ),
           FilledButton(
             onPressed:
-                _saving || profile == null || modelId.isEmpty || state.hasError
+                _saving ||
+                    profile == null ||
+                    effectiveModelId.isEmpty ||
+                    state.hasError
                 ? null
-                : () => _save((
-                    profileId: profile.id,
-                    modelId: modelId,
-                  ), selectedVideo),
+                : () {
+                    _imageProtocol = activeImageProtocol;
+                    _videoProtocol = activeVideoProtocol;
+                    unawaited(
+                      _save((
+                        profileId: profile.id,
+                        modelId: effectiveModelId,
+                      ), selectedVideo: selectedVideo),
+                    );
+                  },
             child: Text(_saving ? '保存中…' : '保存'),
           ),
         ],
@@ -314,136 +626,129 @@ class _MediaGenerationSettingsDialogState
     );
   }
 
-  List<Widget> _videoFields(
-    bool hasProfile,
-    List<VideoCatalogModel> models,
-    VideoCatalogModel? selected,
-  ) {
+  Widget _buildModelSelector(
+    BuildContext context, {
+    required List<ImageCatalogModel> imageModels,
+    required List<VideoCatalogModel> videoModels,
+    required ProviderProfile profile,
+  }) {
     final qy = context.qy;
-    return [
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const QiaoyueFieldLabel('视频模型'),
-          AppDropdown<String>(
-            label: '视频模型',
-            value: selected?.id ?? '',
-            options: {
-              '': '选择视频模型',
-              for (final model in models) model.id: model.label,
-            },
-            onChanged: _saving || models.isEmpty
-                ? null
-                : (id) => setState(() {
-                    _modelId = id;
-                    _error = null;
-                    _editingCustom = false;
-                    final saved = _initial;
-                    final custom =
-                        saved?.target == (profileId: _profileId, modelId: id) &&
-                            saved?.video?.protocol == _protocol
-                        ? saved?.video?.custom
-                        : null;
-                    _custom.text = custom == null || custom.isEmpty
-                        ? ''
-                        : const JsonEncoder.withIndent('  ').convert({
-                            for (final entry in custom.entries)
-                              entry.key: entry.value.toJson(),
-                          });
-                  }),
-          ),
-        ],
-      ),
-      if (_catalogRequest != null)
-        const Center(child: AppLoadingIndicator(semanticsLabel: '正在获取视频模型'))
-      else if (hasProfile && (_catalogError != null || models.isEmpty)) ...[
-        Text(
-          _catalogError ?? '服务商暂无可选视频模型',
-          style: TextStyle(fontSize: 13, color: qy.ink2),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: _saving ? null : _loadVideoModels,
-            child: const Text('重新获取模型'),
-          ),
-        ),
-      ],
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const QiaoyueFieldLabel('视频接口'),
-          AppDropdown<VideoGenerationProtocol>(
-            label: '视频接口',
-            value: _protocol,
-            options: {
-              for (final item in VideoGenerationProtocol.values)
-                item: item.label,
-            },
-            onChanged: _saving || !hasProfile
-                ? null
-                : (value) {
-                    if (value == _protocol) return;
-                    setState(() {
-                      _protocol = value;
-                      _modelId = '';
-                      _custom.clear();
-                      _editingCustom = false;
-                      _error = null;
-                    });
-                    unawaited(_loadVideoModels());
-                  },
-          ),
-        ],
-      ),
-      if (selected != null && selected.preset == null)
-        Text(
-          '该模型没有专用参数预设，可添加自定义字段。',
-          style: TextStyle(fontSize: 12, color: qy.ink2),
-        ),
-      if (selected != null &&
-          selected.preset != null &&
-          !_editingCustom &&
-          _custom.text.isEmpty)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: _saving
-                ? null
-                : () => setState(() => _editingCustom = true),
-            child: const Text('添加自定义字段'),
-          ),
-        ),
-      if (selected != null &&
-          (selected.preset == null ||
-              _editingCustom ||
-              _custom.text.isNotEmpty))
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final hasDropdownItems = _isVideo
+        ? videoModels.isNotEmpty
+        : imageModels.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            const QiaoyueFieldLabel('自定义字段（JSON，可选）'),
-            TextField(
-              controller: _custom,
-              enabled: hasProfile && !_saving,
-              minLines: 2,
-              maxLines: 6,
-              autocorrect: false,
-              smartQuotesType: SmartQuotesType.disabled,
-              style: QiaoyueTypography.mono(
-                fontSize: 13,
-                height: 20,
-                color: qy.ink,
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-              decoration: const InputDecoration(
-                hintText:
-                    '{"watermark":{"type":"boolean","description":"是否添加水印"}}',
-              ),
+            Expanded(
+              child: QiaoyueFieldLabel(widget.repository.kind.modelLabel),
+            ),
+            TextButton(
+              key: const ValueKey('media-toggle-manual-model'),
+              onPressed: _saving
+                  ? null
+                  : () => setState(() {
+                      _manualModelMode = !_manualModelMode;
+                      if (_manualModelMode &&
+                          _manualModelCtrl.text.trim().isEmpty) {
+                        _manualModelCtrl.text = _modelId;
+                      }
+                      _error = null;
+                    }),
+              child: Text(_manualModelMode ? '从列表选择' : '手动填写 ID'),
+            ),
+            IconButton(
+              key: const ValueKey('media-refresh-catalog'),
+              tooltip: '从服务商拉取模型列表',
+              onPressed: _saving || _catalogRequest != null
+                  ? null
+                  : _loadCatalog,
+              icon: _catalogRequest != null
+                  ? const AppLoadingIndicator.small(semanticsLabel: '正在获取模型')
+                  : QiaoyueIcon(QiaoyueIcons.refresh, size: 16, color: qy.ink2),
             ),
           ],
         ),
-    ];
+        if (_manualModelMode)
+          TextField(
+            key: const ValueKey('media-manual-model-input'),
+            controller: _manualModelCtrl,
+            enabled: !_saving,
+            autocorrect: false,
+            style: QiaoyueTypography.mono(
+              fontSize: 13,
+              height: 20,
+              color: qy.ink,
+            ),
+            onChanged: (value) => setState(() {
+              _modelId = value.trim();
+              if (!_isVideo &&
+                  !_protocolManuallySelected &&
+                  _modelId.isNotEmpty) {
+                _imageProtocol = ImageGenerationProtocol.infer(
+                  apiProtocol: profile.protocol,
+                  baseUrl: profile.baseUrl,
+                  modelId: _modelId,
+                );
+              }
+              _error = null;
+            }),
+            decoration: InputDecoration(
+              hintText: _isVideo
+                  ? '如 veo-3.1-generate-preview、sora-2、ep-xxxx'
+                  : '如 gemini-2.5-flash-image、gpt-image-1',
+            ),
+          )
+        else if (_isVideo)
+          AppDropdown<String>(
+            label: '视频模型',
+            value: videoModels.any((m) => m.id == _modelId) ? _modelId : '',
+            options: {
+              '': hasDropdownItems ? '选择视频模型' : '暂无可选模型（可点右上角手动填写）',
+              for (final m in videoModels) m.id: m.label,
+            },
+            onChanged: _saving || !hasDropdownItems
+                ? null
+                : (id) => setState(() {
+                    _modelId = id;
+                    _manualModelCtrl.text = id;
+                    _error = null;
+                  }),
+          )
+        else
+          AppDropdown<String>(
+            label: '图像模型',
+            value: imageModels.any((m) => m.id == _modelId) ? _modelId : '',
+            options: {
+              '': hasDropdownItems ? '选择图像模型' : '暂无可选模型（可点右上角手动填写）',
+              for (final m in imageModels)
+                m.id: m.isDedicatedImage && m.label != m.id
+                    ? '${m.label} (${m.id})'
+                    : m.label,
+            },
+            onChanged: _saving || !hasDropdownItems
+                ? null
+                : (id) {
+                    setState(() {
+                      _modelId = id;
+                      _manualModelCtrl.text = id;
+                      if (!_protocolManuallySelected && id.isNotEmpty) {
+                        _imageProtocol = ImageGenerationProtocol.infer(
+                          apiProtocol: profile.protocol,
+                          baseUrl: profile.baseUrl,
+                          modelId: id,
+                        );
+                      }
+                      _error = null;
+                    });
+                  },
+          ),
+        if (_catalogError != null) ...[
+          const SizedBox(height: 6),
+          Text(_catalogError!, style: TextStyle(fontSize: 12, color: qy.ink2)),
+        ],
+      ],
+    );
   }
 }

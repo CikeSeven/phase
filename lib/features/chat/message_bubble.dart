@@ -35,6 +35,7 @@ import 'streaming_tool_call.dart';
 import 'streaming_tool_card.dart';
 import 'system_message_bubble.dart';
 import 'thinking_panel.dart';
+import 'tool_artifact_viewer.dart';
 import 'tool_call_card.dart';
 import 'turn_bead_flight.dart';
 import 'turn_choreography.dart';
@@ -2902,6 +2903,20 @@ class _AssistantTurnOrchestratorState extends State<_AssistantTurnOrchestrator>
         compactWhileRunning: row.compactWhileRunning,
         displayMode: displayMode,
         onTogglePinned: onTogglePinned,
+        artifacts: [
+          for (final id in record.artifacts)
+            if (widget.attachments[id] != null) widget.attachments[id]!,
+        ],
+        conversationAttachments: widget.attachments,
+        onOpenArtifact: (attachment) => showToolArtifact(context, attachment),
+        onOpenImage: (attachment, tag) =>
+            showToolArtifact(context, attachment, heroTag: tag),
+        onOpenGallery: (images, index, vm) => showToolArtifactGallery(
+          context,
+          images,
+          initialIndex: index,
+          viewModel: vm,
+        ),
       ),
     );
   }

@@ -220,6 +220,10 @@ class StreamingToolArgumentScanner {
       'delegate_task' =>
         profile == null ? null : subagentProfileShortLabel(profile),
       'ask_question' => firstQuestion,
+      'generate_image' || 'generate_video' =>
+        _promptPreview.build().trim().isEmpty
+            ? null
+            : _promptPreview.build().replaceAll(RegExp(r'\s+'), ' ').trim(),
       _ => null,
     };
   }

@@ -13,6 +13,7 @@ import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/app_snack_bar.dart';
 import '../../../core/widgets/highlighted_code_text.dart';
 import '../../../core/widgets/qiaoyue_primitives.dart';
+import '../../../data/models/attachment.dart';
 import '../../../data/models/tool_call_record.dart';
 import '../../../data/models/tool_permission.dart';
 import '../../../data/models/tool_source.dart';
@@ -27,6 +28,7 @@ import '../tools/tool_executor.dart';
 import '../tools/tool_manage_mcp_panel.dart';
 import '../tools/tool_mcp_proxy_panel.dart';
 import '../tools/tool_mcp_resource_prompt_panel.dart';
+import '../tools/tool_media_generation_panel.dart';
 import '../tools/tool_media_panel.dart';
 import '../tools/tool_memory_history_panel.dart';
 import '../tools/tool_presentation.dart';
@@ -35,6 +37,7 @@ import '../tools/tool_skill_panel.dart';
 import '../tools/tool_subagent_panel.dart';
 import '../tools/tool_ui_spec_panel.dart';
 import 'chat_code_highlighter.dart';
+import 'tool_artifact_viewer.dart';
 import '../../core/widgets/icons/icons.dart';
 
 /// 确认面板的结果。
@@ -52,6 +55,7 @@ Future<ToolConfirmationOutcome> showToolConfirmationSheet(
   bool isChildRun = false,
   String? childTaskTitle,
   String? originUiTitle,
+  Map<String, Attachment> attachments = const {},
 }) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final outcome = await showAppOptionSheet<ToolConfirmationOutcome>(
@@ -62,6 +66,7 @@ Future<ToolConfirmationOutcome> showToolConfirmationSheet(
       isChildRun: isChildRun,
       childTaskTitle: childTaskTitle,
       originUiTitle: originUiTitle,
+      attachments: attachments,
     ),
   );
   return outcome ?? ToolConfirmationOutcome.expired;
@@ -74,6 +79,7 @@ class ToolConfirmationSheet extends StatefulWidget {
     this.isChildRun = false,
     this.childTaskTitle,
     this.originUiTitle,
+    this.attachments = const {},
     super.key,
   });
 
@@ -83,6 +89,7 @@ class ToolConfirmationSheet extends StatefulWidget {
 
   /// 若由生成式 UI 界面内动作触发，展示来源行并锁定为单次授权（规范 07）。
   final String? originUiTitle;
+  final Map<String, Attachment> attachments;
 
   @override
   State<ToolConfirmationSheet> createState() => _ToolConfirmationSheetState();
@@ -334,6 +341,14 @@ class _ToolConfirmationSheetState extends State<ToolConfirmationSheet> {
         timeout: record.arguments['timeout'] as num?,
       ),
       'write_file' || 'edit_file' => _FileOperationCard(record: record),
+      'generate_image' || 'generate_video' => ToolMediaGenerationPanel(
+        record: record,
+        attachments: widget.attachments,
+        onCopy: (text, label) => _copyText(context, text, label),
+        onOpenReferenceGallery: (images, index) => unawaited(
+          showToolArtifactGallery(context, images, initialIndex: index),
+        ),
+      ),
       'video_metadata' || 'video_read' => ToolVideoReadPanel(record: record),
       'http_request' => _HttpRequestCard(record: record),
       'install_packages' => ToolInstallPackagesPanel(

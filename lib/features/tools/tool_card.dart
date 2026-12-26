@@ -23,17 +23,18 @@ import '../browser/workbench/workbench_panel.dart';
 import '../chat/chat_code_highlighter.dart';
 import '../chat/choreography_primitives.dart';
 import '../chat/tool_confirmation_host.dart';
-import '../content/content_toolbox.dart';
 import '../web_search/web_tool_result_view.dart';
 import 'ask_question_models.dart';
 import 'ask_question_presentation.dart';
 import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'media_generation_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_browser_panel.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_call_display.dart';
+import 'tool_media_generation_panel.dart';
 import 'tool_media_panel.dart';
 import 'tool_code_view.dart';
 import 'tool_diff.dart';
@@ -79,8 +80,10 @@ class ToolCard extends StatefulWidget {
     required this.record,
     this.appName,
     this.artifacts = const [],
+    this.conversationAttachments = const {},
     this.onOpenArtifact,
     this.onOpenImage,
+    this.onOpenGallery,
     this.grouped = false,
     this.compactWhileRunning = false,
     this.displayMode = ToolCardDisplayMode.standalone,
@@ -101,8 +104,15 @@ class ToolCard extends StatefulWidget {
   /// 滚动窗口内点按已完成工具标题时触发，用于切换钉住态（`108dp ↔ 420dp`）。
   final VoidCallback? onTogglePinned;
   final List<Attachment> artifacts;
+  final Map<String, Attachment> conversationAttachments;
   final void Function(Attachment attachment)? onOpenArtifact;
   final void Function(Attachment attachment, Object heroTag)? onOpenImage;
+  final void Function(
+    List<Attachment> images,
+    int initialIndex,
+    MediaGenerationViewModel? viewModel,
+  )?
+  onOpenGallery;
 
   /// 运行中或等待确认的工具采用抬升卡片形态（不可收起）。
   static bool isElevatedStatus(ToolCallStatus status) =>
@@ -488,6 +498,10 @@ class _ToolCardState extends State<ToolCard>
           if (videoNativeToolRightSummary(record) case final String summary) {
             return summary;
           }
+          if (mediaGenerationRightSummary(record, artifacts: widget.artifacts)
+              case final String summary) {
+            return summary;
+          }
         }
         if (record.finishedAt case final end?) {
           final start = record.startedAt ?? record.createdAt;
@@ -865,7 +879,7 @@ class _ToolCardState extends State<ToolCard>
         : !elevated && generatedVideo && mediaArtifacts.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),
-            child: _buildGeneratedVideoInline(context, mediaArtifacts),
+            child: _buildGeneratedVideoInline(context, record, mediaArtifacts),
           )
         : null;
     final mediaInline = mediaInlineContent == null
@@ -1317,21 +1331,28 @@ class _ToolCardState extends State<ToolCard>
       );
     }
 
-    // 11d. 媒体生成、等待用户、系统时间与无障碍控件工具
+    // 11c-2. 媒体生成专属巧月面板（图像生成/参考图改图/视频生成/任务续查）
     if (record.toolName == 'generate_image' ||
-        record.toolName == 'generate_video' ||
-        record.toolName == 'wait_for_user' ||
+        record.toolName == 'generate_video') {
+      return wrapWithExtras(
+        ToolMediaGenerationPanel(
+          record: record,
+          attachments: widget.conversationAttachments,
+          runningPlaceholder: _buildRunningPlaceholder(record),
+          onCopy: (text, label) => _copy(context, text, label),
+          onOpenReferenceGallery: _openReferenceGallery,
+        ),
+      );
+    }
+
+    // 11d. 等待用户、系统时间与无障碍控件工具
+    if (record.toolName == 'wait_for_user' ||
         record.toolName == 'system_info' ||
         record.toolName == 'list_apps' ||
         record.toolName == 'inspect_ui' ||
         record.toolName == 'click_node' ||
         record.toolName == 'scroll' ||
         record.toolName == 'input_text') {
-      final extraArtifacts =
-          record.toolName == 'generate_image' ||
-              record.toolName == 'generate_video'
-          ? const <({Attachment artifact, String label})>[]
-          : artifacts;
       return wrapWithExtras(
         ToolStructuredInfoPanel(
           record: record,
@@ -1339,7 +1360,7 @@ class _ToolCardState extends State<ToolCard>
           runningPlaceholder: _buildRunningPlaceholder(record),
           onCopy: (text, label) => _copy(context, text, label),
         ),
-        extraArtifacts: extraArtifacts,
+        extraArtifacts: artifacts,
       );
     }
 
@@ -2733,85 +2754,61 @@ class _ToolCardState extends State<ToolCard>
     ToolCallRecord record,
     List<({Attachment artifact, String label})> artifacts,
   ) {
-    final qy = context.qy;
-    final prompt = record.arguments['prompt'] as String?;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final entry in artifacts)
-          if (entry.artifact.isImage) ...[
-            ClipRRect(
-              borderRadius: AppRadius.controlAll,
-              child: ToolScreenshotPreview(
-                key: ValueKey('tool-artifact-${entry.artifact.id}'),
-                attachment: entry.artifact,
-                semanticsLabel: '查看图片',
-                onOpen: widget.onOpenArtifact == null
-                    ? null
-                    : () => widget.onOpenArtifact!(entry.artifact),
-                onOpenImage: widget.onOpenImage == null
-                    ? null
-                    : (tag) => widget.onOpenImage!(entry.artifact, tag),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                if (prompt != null && prompt.isNotEmpty)
-                  Expanded(
-                    child: Text(
-                      prompt,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 18 / 12.5,
-                        color: qy.ink2,
-                      ),
-                    ),
-                  )
-                else
-                  const Spacer(),
-                ContentToolbox(attachment: entry.artifact),
-              ],
-            ),
-          ],
-      ],
+    final images = [
+      for (final entry in artifacts)
+        if (entry.artifact.isImage) entry.artifact,
+    ];
+    if (images.isEmpty) return const SizedBox.shrink();
+    return GeneratedImageShowcase(
+      record: record,
+      artifacts: images,
+      onOpenArtifact: widget.onOpenArtifact,
+      onOpenImage: widget.onOpenImage,
+      onOpenGallery: widget.onOpenGallery,
     );
   }
 
   Widget _buildGeneratedVideoInline(
     BuildContext context,
+    ToolCallRecord record,
     List<({Attachment artifact, String label})> artifacts,
   ) {
-    final qy = context.qy;
+    final videos = [
+      for (final entry in artifacts)
+        if (entry.artifact.isVideo) entry.artifact,
+    ];
+    final items = videos.isNotEmpty
+        ? videos
+        : [for (final entry in artifacts) entry.artifact];
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        for (final (:artifact, :label) in artifacts)
-          Container(
-            key: ValueKey('tool-artifact-${artifact.id}'),
-            decoration: BoxDecoration(
-              color: qy.code,
-              borderRadius: AppRadius.innerAll,
-              border: Border.all(color: qy.line),
-            ),
-            child: ListTile(
-              dense: true,
-              leading: QiaoyueIcon(QiaoyueIcons.video, size: 18, color: qy.ink),
-              title: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13.5, color: qy.ink),
-              ),
-              trailing: ContentToolbox(attachment: artifact),
-              onTap: widget.onOpenArtifact == null
-                  ? null
-                  : () => widget.onOpenArtifact!(artifact),
-            ),
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          GeneratedVideoShowcase(
+            record: record,
+            artifact: items[i],
+            onOpenArtifact: widget.onOpenArtifact,
           ),
+        ],
       ],
     );
+  }
+
+  void _openReferenceGallery(List<Attachment> images, int initialIndex) {
+    if (images.isEmpty) return;
+    final safeIndex = initialIndex.clamp(0, images.length - 1);
+    if (widget.onOpenGallery != null) {
+      widget.onOpenGallery!(images, safeIndex, null);
+      return;
+    }
+    final target = images[safeIndex];
+    if (widget.onOpenImage != null) {
+      widget.onOpenImage!(target, 'media-ref-${target.id}');
+    } else if (widget.onOpenArtifact != null) {
+      widget.onOpenArtifact!(target);
+    }
   }
 
   Widget _buildRunningPlaceholder(ToolCallRecord record) {

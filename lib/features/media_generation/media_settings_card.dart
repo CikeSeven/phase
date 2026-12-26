@@ -89,20 +89,31 @@ class _MediaSettingsCardState extends State<MediaSettingsCard> {
     }
   }
 
+  String _subtitleFor(MediaGenerationSettings? settings) {
+    if (settings == null) return '未设置';
+    final model = settings.target.modelId;
+    if (settings.imagePresets.isNotEmpty) {
+      return '$model 等 ${settings.imagePresets.length + 1} 个模型';
+    }
+    final protocol =
+        settings.video?.protocol.label ?? settings.image?.protocol.label;
+    return protocol != null ? '$model · $protocol' : model;
+  }
+
   @override
   Widget build(BuildContext context) => QiaoyueGroupedCard(
     children: [
       for (final repo in widget.repositories)
         Builder(
           builder: (row) {
-            final model = repo.read()?.target.modelId;
+            final settings = repo.read();
             QiaoyueSettingsRow option([VoidCallback? onTap]) =>
                 QiaoyueSettingsRow(
                   icon: repo.kind == MediaGenerationKind.image
                       ? QiaoyueIcons.image
                       : QiaoyueIcons.video,
                   title: repo.kind.label,
-                  subtitle: model == null ? '未设置' : '当前：$model',
+                  subtitle: _subtitleFor(settings),
                   showChevron: true,
                   onTap: onTap,
                 );

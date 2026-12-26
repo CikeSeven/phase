@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
+import '../../core/media/media_input_spec.dart';
 import '../../features/chat/context/context_builder.dart';
 import '../../features/generative_ui/engine/ui_history_projector.dart';
 import '../../features/tools/tool_result_projection.dart';
@@ -947,7 +948,17 @@ class ConversationDigestCache {
               }
             case ImagePart(:final attachmentId):
               final attachment = attachments[attachmentId];
-              if (attachment != null) parts.add(ResolvedImage(attachment));
+              if (attachment != null) {
+                parts.add(
+                  ResolvedText(
+                    formatAttachedImageTag(
+                      id: attachment.id,
+                      name: attachment.name,
+                    ),
+                  ),
+                );
+                parts.add(ResolvedImage(attachment));
+              }
             case DocumentPart(:final attachmentId):
               final attachment = attachments[attachmentId];
               if (attachment != null && attachment.isAudio) {

@@ -162,3 +162,20 @@ final class WebFailure extends Failure {
   @override
   String get userMessage => message;
 }
+
+/// 图像与视频生成接口失败：附带脱敏后的服务商报错摘要、HTTP 状态码与可续查任务编号。
+final class MediaApiFailure extends Failure {
+  const MediaApiFailure(
+    super.message, {
+    this.statusCode,
+    this.providerMessage,
+    this.taskId,
+  });
+
+  final int? statusCode;
+  final String? providerMessage;
+  final String? taskId;
+
+  @override
+  String get userMessage => message;
+}

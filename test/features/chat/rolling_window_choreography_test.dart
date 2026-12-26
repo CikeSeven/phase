@@ -23,6 +23,7 @@ import 'package:phase/features/chat/turn_section_widgets.dart';
 import 'package:phase/features/chat/turn_stitch_row.dart';
 import 'package:phase/features/execution/application_names.dart';
 import 'package:phase/features/tools/tool_card.dart';
+import 'package:phase/features/tools/tool_media_generation_panel.dart';
 import 'package:phase/features/tools/tool_screenshot_preview.dart';
 import 'package:phase/features/web_search/native_web_search_card.dart';
 
@@ -1614,7 +1615,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            tester.getRect(find.byType(ToolScreenshotPreview)).height,
+            tester.getRect(find.byType(GeneratedImageShowcase)).height,
             greaterThanOrEqualTo(200.0),
           );
 
@@ -1628,7 +1629,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(ToolScreenshotPreview), findsNothing);
+          expect(find.byType(GeneratedImageShowcase), findsNothing);
           expect(tester.getSize(find.byType(ToolCard)).height, lessThan(48.0));
 
           // 5) 异常/边界：browser snapshot 在 windowPreview 改由面板内部限高 96dp（不套外层 108dp 裁切，钉住时扩至 220dp），

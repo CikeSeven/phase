@@ -13,6 +13,7 @@ import 'ask_question_presentation.dart';
 import 'ask_question_tool.dart';
 import 'browser_tool_presentation.dart';
 import 'extension_tool_presentation.dart';
+import 'media_generation_presentation.dart';
 import 'subagent_tool_presentation.dart';
 import 'tool_builtin_panels.dart';
 import 'tool_output_presentation.dart';
@@ -124,6 +125,9 @@ class ToolPresentation {
     }
     if (record.toolName == AskQuestionTool.toolName) {
       return askQuestionToolRecordLabel(record);
+    }
+    if (isMediaGenerationToolName(record.toolName)) {
+      return mediaGenerationRecordLabel(record);
     }
     if (extensionToolRecordLabel(record) case final String label) {
       return label;
@@ -577,16 +581,38 @@ class ToolPresentation {
     },
     'generate_image': {
       'prompt': '生图提示词',
+      'description': '调用目的',
+      'aspect_ratio': '画面比例',
       'aspectRatio': '画面比例',
       'size': '输出尺寸',
       'quality': '画质档位',
+      'background': '背景类型',
+      'output_format': '输出格式',
+      'count': '生成张数',
+      'negative_prompt': '排除元素',
+      'reference_images': '参考图片',
+      'mask_image': '重绘蒙版',
     },
     'generate_video': {
       'prompt': '视频提示词',
+      'description': '调用目的',
+      'first_frame': '首帧参考图',
+      'last_frame': '尾帧参考图',
+      'reference_images': '参考图片',
+      'resume_task_id': '续查任务编号',
+      'aspect_ratio': '画面比例',
       'aspectRatio': '画面比例',
+      'ratio': '画面比例',
       'resolution': '分辨率',
+      'size': '输出尺寸',
       'duration': '时长（秒）',
+      'seconds': '时长（秒）',
+      'generate_audio': '生成音频',
       'generateAudio': '生成音频',
+      'audio': '生成音频',
+      'negative_prompt': '排除元素',
+      'prompt_extend': '提示词扩写',
+      'watermark': '水印',
     },
     'wait_for_user': {'prompt': '提示说明'},
     'ask_question': {'questions': '问题列表'},

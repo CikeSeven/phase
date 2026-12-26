@@ -678,9 +678,16 @@ class _InspectClusterRowState extends State<InspectClusterRow>
                 for (final id in record.artifacts)
                   if (widget.attachments[id] != null) widget.attachments[id]!,
               ],
+              conversationAttachments: widget.attachments,
               onOpenArtifact: (a) => showToolArtifact(context, a),
               onOpenImage: (a, tag) =>
                   showToolArtifact(context, a, heroTag: tag),
+              onOpenGallery: (images, index, vm) => showToolArtifactGallery(
+                context,
+                images,
+                initialIndex: index,
+                viewModel: vm,
+              ),
             ),
           ),
         ),

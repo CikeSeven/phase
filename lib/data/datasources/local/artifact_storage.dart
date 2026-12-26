@@ -4,6 +4,7 @@ import 'package:mime/mime.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/error/failure.dart';
+import '../../../core/media/media_image_header.dart';
 import '../../../core/utils/id.dart';
 import '../../../core/utils/logger.dart';
 import '../../../features/tools/tool.dart';
@@ -130,6 +131,9 @@ class ArtifactStorage implements ToolStorage {
               p.normalize(attachment.localPath) == p.normalize(path),
         )
         .firstOrNull;
+    final dimensions = mimeType.startsWith('image/')
+        ? await probeImageFileDimensions(file)
+        : null;
     final attachment = Attachment(
       id: existing?.id ?? generateId(),
       conversationId: conversationId,
@@ -141,6 +145,8 @@ class ArtifactStorage implements ToolStorage {
       sha256: sha256,
       extractedTextPath: extractedTextPath,
       extractionError: extractionError,
+      width: dimensions?.width ?? existing?.width,
+      height: dimensions?.height ?? existing?.height,
       createdAt: existing?.createdAt ?? DateTime.now(),
     );
     await _recordOperation(() => saveAttachment(attachment));
