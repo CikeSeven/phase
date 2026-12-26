@@ -191,8 +191,7 @@ where
                         return Err(NetError::new(
                             NetErrorCategory::Timeout,
                             msg,
-                        )
-                        .with_zero_byte_connect(!received_any_bytes));
+                        ));
                     }
                 }
             }

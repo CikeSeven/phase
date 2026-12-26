@@ -9,28 +9,110 @@ import android.os.Build
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal enum class NetworkTransitionAction {
+    NONE,
+    EVICT_POOL_ONLY,
+    EVICT_AND_WAKE,
+}
+
+/**
+ * Pure, lock-owned state tracker for [ConnectivityManager.NetworkCallback] transitions.
+ *
+ * Guarantees:
+ * - Switching to a new active network handle emits a single [NetworkTransitionAction.EVICT_AND_WAKE]
+ *   after seeding its transport mask / validation state, preventing double triggers from the
+ *   immediate follow-up `onCapabilitiesChanged`.
+ * - Losing the active network evicts stale sockets ([NetworkTransitionAction.EVICT_POOL_ONLY])
+ *   without falsely waking backoff retries while offline; stale `onLost` for an already-replaced
+ *   network handle is ignored.
+ * - Validation recovery (`false -> true`) on the same transport/handle triggers
+ *   [NetworkTransitionAction.EVICT_AND_WAKE] so retries resume immediately after cellular dead zones.
+ */
+internal class NetworkStateTracker {
+    private var lastNetworkHandle: Long = -1L
+    private var lastProxySignature: String = ""
+    private var lastTransportsMask: Int = -1
+    private var lastValidated: Boolean? = null
+
+    fun seed(handle: Long, transportsMask: Int?, validated: Boolean?, proxySignature: String) {
+        lastNetworkHandle = handle
+        if (transportsMask != null) lastTransportsMask = transportsMask
+        if (validated != null) lastValidated = validated
+        lastProxySignature = proxySignature
+    }
+
+    fun onAvailable(
+        handle: Long,
+        transportsMask: Int?,
+        validated: Boolean?,
+        proxySignature: String?,
+    ): NetworkTransitionAction {
+        if (proxySignature != null) {
+            lastProxySignature = proxySignature
+        }
+        if (handle == lastNetworkHandle) return NetworkTransitionAction.NONE
+        lastNetworkHandle = handle
+        lastTransportsMask = transportsMask ?: -1
+        lastValidated = validated
+        return NetworkTransitionAction.EVICT_AND_WAKE
+    }
+
+    fun onLost(handle: Long): NetworkTransitionAction {
+        if (handle != lastNetworkHandle) return NetworkTransitionAction.NONE
+        lastNetworkHandle = -1L
+        lastTransportsMask = -1
+        lastValidated = false
+        return NetworkTransitionAction.EVICT_POOL_ONLY
+    }
+
+    fun onCapabilitiesChanged(
+        handle: Long,
+        transportsMask: Int,
+        validated: Boolean,
+    ): NetworkTransitionAction {
+        if (lastNetworkHandle != -1L && handle != lastNetworkHandle) {
+            return NetworkTransitionAction.NONE
+        }
+        val transportChanged = lastTransportsMask != -1 && lastTransportsMask != transportsMask
+        val recoveredValidation = lastValidated == false && validated
+        lastTransportsMask = transportsMask
+        lastValidated = validated
+        return if (transportChanged || recoveredValidation) {
+            NetworkTransitionAction.EVICT_AND_WAKE
+        } else {
+            NetworkTransitionAction.NONE
+        }
+    }
+
+    fun onLinkPropertiesChanged(handle: Long, proxySignature: String): NetworkTransitionAction {
+        if (lastNetworkHandle != -1L && handle != lastNetworkHandle) {
+            return NetworkTransitionAction.NONE
+        }
+        val changed = lastProxySignature.isNotEmpty() && lastProxySignature != proxySignature
+        lastProxySignature = proxySignature
+        return if (changed) {
+            NetworkTransitionAction.EVICT_AND_WAKE
+        } else {
+            NetworkTransitionAction.NONE
+        }
+    }
+}
+
 /**
  * Process-wide JNI bridge into `libphase_core.so` for:
  * 1. Initializing `rustls-platform-verifier` with the Android Application [Context] so TLS
  *    validates against Android TrustManager & user-installed enterprise CAs.
  * 2. Registering a process-wide [ConnectivityManager.NetworkCallback] that survives outside
  *    foreground service runs, immediately evicting half-open Rust HTTP/2 sockets on network
- *    switches (Wi-Fi <-> 5G / VPN / Doze) and pushing live system HTTP proxy updates.
+ *    switches (Wi-Fi <-> 5G / VPN / Doze / validation recovery) and pushing live system HTTP proxy updates.
  */
 object PhaseCoreNative {
     private const val TAG = "PhaseCoreNative"
 
     private val libraryLoaded = AtomicBoolean(false)
     private val bootstrapped = AtomicBoolean(false)
-
-    @Volatile
-    private var lastNetworkHandle: Long = -1L
-
-    @Volatile
-    private var lastProxySignature: String = ""
-
-    @Volatile
-    private var lastTransportsMask: Int = -1
+    private val stateLock = Any()
+    private val stateTracker = NetworkStateTracker()
 
     @Volatile
     private var networkChangeListener: (() -> Unit)? = null
@@ -50,10 +132,22 @@ object PhaseCoreNative {
     }
 
     fun notifyNetworkChanged() {
+        evictPoolOnly()
+        networkChangeListener?.invoke()
+    }
+
+    private fun evictPoolOnly() {
         if (libraryLoaded.get()) {
             runCatching { nativeOnNetworkChanged() }
         }
-        networkChangeListener?.invoke()
+    }
+
+    private fun dispatchAction(action: NetworkTransitionAction) {
+        when (action) {
+            NetworkTransitionAction.NONE -> Unit
+            NetworkTransitionAction.EVICT_POOL_ONLY -> evictPoolOnly()
+            NetworkTransitionAction.EVICT_AND_WAKE -> notifyNetworkChanged()
+        }
     }
 
     private fun ensureLoaded(): Boolean {
@@ -71,44 +165,68 @@ object PhaseCoreNative {
 
     private fun registerProcessNetworkMonitor(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-        // Seed initial active proxy snapshot before first request.
+        // Seed initial active network & proxy snapshot before first request.
         runCatching {
             val active = cm.activeNetwork
             if (active != null) {
-                lastNetworkHandle = active.networkHandle
-                pushProxyFromLinkProperties(cm.getLinkProperties(active))
+                val caps = cm.getNetworkCapabilities(active)
+                val props = cm.getLinkProperties(active)
+                synchronized(stateLock) {
+                    val proxySig = syncProxyLocked(props)
+                    stateTracker.seed(
+                        handle = active.networkHandle,
+                        transportsMask = caps?.let(::transportsMask),
+                        validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                        proxySignature = proxySig,
+                    )
+                }
             }
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                val handle = network.networkHandle
-                if (handle != lastNetworkHandle) {
-                    lastNetworkHandle = handle
-                    notifyNetworkChanged()
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                val props = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                val action = synchronized(stateLock) {
+                    // Sync the new network's proxy snapshot before waking retries so requests never
+                    // fire against the previous network's stale system proxy.
+                    val proxySig = props?.let(::syncProxyLocked)
+                    stateTracker.onAvailable(
+                        handle = network.networkHandle,
+                        transportsMask = caps?.let(::transportsMask),
+                        validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                        proxySignature = proxySig,
+                    )
                 }
+                dispatchAction(action)
             }
 
             override fun onLost(network: Network) {
-                if (network.networkHandle == lastNetworkHandle) {
-                    lastNetworkHandle = -1L
+                val action = synchronized(stateLock) {
+                    stateTracker.onLost(network.networkHandle)
                 }
-                notifyNetworkChanged()
+                dispatchAction(action)
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (pushProxyFromLinkProperties(linkProperties)) {
-                    notifyNetworkChanged()
+                val action = synchronized(stateLock) {
+                    val proxySig = syncProxyLocked(linkProperties)
+                    stateTracker.onLinkPropertiesChanged(network.networkHandle, proxySig)
                 }
+                dispatchAction(action)
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 val mask = transportsMask(caps)
-                val previous = lastTransportsMask
-                lastTransportsMask = mask
-                if (previous != -1 && previous != mask) {
-                    notifyNetworkChanged()
+                val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val action = synchronized(stateLock) {
+                    stateTracker.onCapabilitiesChanged(
+                        handle = network.networkHandle,
+                        transportsMask = mask,
+                        validated = validated,
+                    )
                 }
+                dispatchAction(action)
             }
         }
 
@@ -121,20 +239,18 @@ object PhaseCoreNative {
         }
     }
 
-    private fun pushProxyFromLinkProperties(props: LinkProperties?): Boolean {
+    private fun syncProxyLocked(props: LinkProperties?): String {
         val proxy = props?.httpProxy
         val host = proxy?.host?.trim()?.takeIf { it.isNotEmpty() }
         val port = proxy?.port ?: -1
         val exclusions = proxy?.exclusionList ?: emptyArray()
         val sig = "${host ?: ""}:$port:${exclusions.joinToString(",")}"
-        val changed = lastProxySignature.isNotEmpty() && lastProxySignature != sig
-        lastProxySignature = sig
         if (libraryLoaded.get()) {
             runCatching {
                 nativeSetSystemProxy(host, if (host != null && port > 0) port else -1, exclusions)
             }
         }
-        return changed
+        return sig
     }
 
     private fun transportsMask(caps: NetworkCapabilities): Int {

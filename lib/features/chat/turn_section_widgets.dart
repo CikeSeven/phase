@@ -13,19 +13,17 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_radius.dart';
-import '../../core/theme/app_spacing.dart';
 import '../../core/theme/qiaoyue_colors.dart';
 import '../../core/widgets/app_expansion.dart';
-import '../../core/widgets/app_option_sheet.dart';
 import '../../core/widgets/content_expansion_notification.dart';
 import '../../data/models/attachment.dart';
-import '../tools/resolved_tool_card.dart';
+import '../tools/tool_presentation.dart';
 import 'chat_markdown.dart';
 import 'chat_selection_area.dart';
 import 'choreography_primitives.dart';
+import 'inspect_cluster_detail_sheet.dart';
 import 'qiaoyue_thread_rail.dart';
 import 'thinking_panel.dart';
-import 'tool_artifact_viewer.dart';
 import 'turn_choreography.dart';
 import '../../core/widgets/icons/icons.dart';
 
@@ -602,7 +600,8 @@ class ProcessNarrationRow extends StatelessWidget {
 /// 运行中与完成后均维持单行 `36dp`（零高度跳动）：
 /// - 运行中：放大镜图标 + 茜色「查阅中」+ 当前子项 + 茜色 `k / N`；
 /// - 完成后：放大镜图标 + 「查阅」+ 聚合摘要 + `N 项` + 双叠菱形结；
-/// - 展开（窗口内钉住或历史展开）：缩进 `24dp` 的 `01 / 02` 编号明细列表，点击任意子项弹出详情底板。
+/// - 展开（窗口内钉住或历史展开）：缩进 `24dp` 的 `36dp` 编号明细列表（含工具图标、指标与进入箭头），
+///   点击子项弹出巧月查阅详情底板并直出该项展开面板，支持在底板内切换同组其余查阅项。
 class InspectClusterRow extends StatefulWidget {
   const InspectClusterRow({
     required this.row,
@@ -653,45 +652,14 @@ class _InspectClusterRowState extends State<InspectClusterRow>
     updateKeepAlive();
   }
 
-  void _openItemDetail(BuildContext context, InspectClusterItem item) {
-    final record = item.record;
-    if (record == null) return;
-    showAppOptionSheet<void>(
+  void _openItemDetail(BuildContext context, int index) {
+    if (index < 0 || index >= widget.row.items.length) return;
+    if (widget.row.items[index].record == null) return;
+    showInspectClusterDetailSheet(
       context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.page,
-              0,
-              AppSpacing.page,
-              AppSpacing.l,
-            ),
-            child: ResolvedToolCard(
-              record: record,
-              artifacts: [
-                for (final id in record.artifacts)
-                  if (widget.attachments[id] != null) widget.attachments[id]!,
-              ],
-              conversationAttachments: widget.attachments,
-              onOpenArtifact: (a) => showToolArtifact(context, a),
-              onOpenImage: (a, tag) =>
-                  showToolArtifact(context, a, heroTag: tag),
-              onOpenGallery: (images, index, vm) => showToolArtifactGallery(
-                context,
-                images,
-                initialIndex: index,
-                viewModel: vm,
-              ),
-            ),
-          ),
-        ),
-      ),
+      items: widget.row.items,
+      initialIndex: index,
+      attachments: widget.attachments,
     );
   }
 
@@ -814,7 +782,7 @@ class _InspectClusterRowState extends State<InspectClusterRow>
                       item: row.items[k],
                       onTap: row.items[k].record == null
                           ? null
-                          : () => _openItemDetail(context, row.items[k]),
+                          : () => _openItemDetail(context, k),
                     ),
                 ],
               ),
@@ -840,50 +808,92 @@ class _ClusterDetailItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: AppRadius.tagAll,
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 28),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Text(
-                  ordinal,
-                  style: QiaoyueTypography.mono(
-                    fontSize: 12,
-                    height: 18,
-                    color: qy.ink3,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 18 / 12,
-                      color: qy.ink2,
-                    ),
-                  ),
-                ),
-                if (item.metric != null && item.metric!.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    item.metric!,
-                    style: QiaoyueTypography.mono(
-                      fontSize: 12,
-                      height: 18,
-                      color: qy.ink2,
-                    ),
-                  ),
-                ],
-              ],
+    final hasMetric = item.metric != null && item.metric!.isNotEmpty;
+    final interactive = onTap != null;
+    final semanticsLabel = hasMetric
+        ? '$ordinal ${item.label}，${item.metric}'
+        : '$ordinal ${item.label}';
+
+    return Semantics(
+      button: interactive,
+      label: semanticsLabel,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('cluster-item-${item.toolCallId}'),
+          borderRadius: AppRadius.tagAll,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final maxMetricWidth = math.min(
+                    constraints.maxWidth * 0.36,
+                    math.max(0.0, constraints.maxWidth - 96.0),
+                  );
+                  return Row(
+                    children: [
+                      Text(
+                        ordinal,
+                        style: QiaoyueTypography.mono(
+                          fontSize: 11.5,
+                          height: 18,
+                          color: qy.ink2,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ExcludeSemantics(
+                        child: QiaoyueIcon(
+                          ToolPresentation.icon(item.toolName),
+                          size: 14,
+                          color: qy.ink2,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            color: interactive ? qy.ink3 : qy.ink2,
+                          ),
+                        ),
+                      ),
+                      if (hasMetric && maxMetricWidth > 0) ...[
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxMetricWidth),
+                          child: Text(
+                            item.metric!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: QiaoyueTypography.mono(
+                              fontSize: 12,
+                              height: 18,
+                              color: qy.ink2,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (interactive) ...[
+                        const SizedBox(width: 4),
+                        ExcludeSemantics(
+                          child: QiaoyueIcon(
+                            QiaoyueIcons.chevronRight,
+                            size: 14,
+                            color: qy.ink2,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

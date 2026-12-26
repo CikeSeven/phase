@@ -21,6 +21,7 @@ class ToolPanelViewportData {
     this.previewMode = false,
     this.scrollable = true,
     this.animateMaxHeight = false,
+    this.useOverrideDirectly = false,
   });
 
   /// 独立卡片或确认底板默认配置：沿用各面板自身限高、允许滚动、无补间开销。
@@ -39,6 +40,9 @@ class ToolPanelViewportData {
   /// 是否在限高变更时使用 [AnimatedMaxHeightBox] 平滑过渡（`108dp ↔ 420dp`）。
   final bool animateMaxHeight;
 
+  /// 为 true 时直接采用 [maxHeightOverride] 替代面板自带限高（用于底板沉浸阅读，按实际视口计算）。
+  final bool useOverrideDirectly;
+
   double resolveMaxHeight({
     required double defaultMaxHeight,
     double? previewMaxHeight,
@@ -47,6 +51,7 @@ class ToolPanelViewportData {
     final override = maxHeightOverride;
     if (override == null) return defaultMaxHeight;
     if (previewMode) return previewMaxHeight ?? override;
+    if (useOverrideDirectly) return override;
     return pinnedMaxHeight ?? override;
   }
 
@@ -56,11 +61,17 @@ class ToolPanelViewportData {
       other.maxHeightOverride == maxHeightOverride &&
       other.previewMode == previewMode &&
       other.scrollable == scrollable &&
-      other.animateMaxHeight == animateMaxHeight;
+      other.animateMaxHeight == animateMaxHeight &&
+      other.useOverrideDirectly == useOverrideDirectly;
 
   @override
-  int get hashCode =>
-      Object.hash(maxHeightOverride, previewMode, scrollable, animateMaxHeight);
+  int get hashCode => Object.hash(
+    maxHeightOverride,
+    previewMode,
+    scrollable,
+    animateMaxHeight,
+    useOverrideDirectly,
+  );
 }
 
 /// 将 [ToolPanelViewportData] 向下分发给当前工具卡片内的所有专用面板。

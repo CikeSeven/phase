@@ -593,6 +593,17 @@ void main() {
           PhaseNetClient.formatErrorLogSummary(tlsErr),
           'network (TLS 握手失败: unexpected eof)',
         );
+
+        const handshakeDropErr = frb_net.FfiNetError(
+          category: frb_net.FfiNetErrorCategory.network,
+          message: '安全连接在握手阶段中断（网络波动或代理超时）: tls handshake eof',
+          retryable: true,
+          zeroByteConnect: true,
+        );
+        expect(
+          PhaseNetClient.formatErrorLogSummary(handshakeDropErr),
+          'network (安全连接在握手阶段中断（网络波动或代理超时）: tls handshake eof)',
+        );
       },
     );
 
