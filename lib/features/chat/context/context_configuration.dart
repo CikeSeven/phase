@@ -21,6 +21,17 @@ import 'awareness/context_awareness_models.dart';
 const String writingBlockCorePrompt =
     '起草可独立使用的成稿（如 Issue、邮件、文章、回复）或用户要求可编辑时，可用 `<phase-draft id="..." title="..." kind="issue|email|article|reply|doc" revision="1">` 包裹纯净 Markdown 成稿，正文不混入额外说明。';
 
+/// 有可用工具时注入 `tools` 分区的跨工具交付物呈现规则（本地/默认工作区）。
+const String mediaPresentationGuideline =
+    '工具过程默认折叠。若产出需要展示给用户的图片、视频或交付文件，请在最终回复中用 Markdown 呈现：'
+    '图片与视频用 `![说明](相对路径或 attachment:<ID>)`，其他需打开的文件用 `[文件名](相对路径或 attachment:<ID>)`；'
+    '仅用于内部排查的截图或临时文件无需贴出。';
+
+/// 有可用工具且绑定 SSH 远程工作区时的交付物呈现规则（远端主机路径不可直接本地内嵌）。
+const String remoteMediaPresentationGuideline =
+    '工具过程默认折叠。若工具以附件形式产出需要展示给用户的图片或视频，请在最终回复中用 `![说明](attachment:<ID>)` 呈现；'
+    '远端主机上的文件路径不可直接内嵌渲染。';
+
 String contextSystemPrompt(RunConfiguration config) {
   final custom = config.systemPrompt.trim();
   if (custom.isNotEmpty) return custom;
@@ -222,6 +233,7 @@ String toolUsagePrompt(
   String? capabilityIndexPrompt,
 }) {
   final exposed = config.exposedTools;
+  if (exposed.isEmpty) return '';
   final tools = [
     for (final tool in config.toolSnapshots)
       if (exposed.contains(tool.name)) tool,
@@ -229,15 +241,19 @@ String toolUsagePrompt(
   final guidelines = {for (final tool in tools) ...tool.promptGuidelines};
   final indexLine =
       (capabilityIndexPrompt ?? config.capabilityIndexPrompt)?.trim() ?? '';
+  final mediaGuideline = config.workspace?.isRemote == true
+      ? remoteMediaPresentationGuideline
+      : mediaPresentationGuideline;
 
   if (config.conversationMode == ConversationMode.chat) {
-    final chatGuidelines = [
+    final chatGuidelines = <String>[
+      mediaGuideline,
       for (final g in guidelines)
         if (_isEssentialChatGuideline(g)) g,
     ];
     final lines = <String>[
       if (indexLine.isNotEmpty) indexLine,
-      if (chatGuidelines.isNotEmpty) '使用规则：',
+      '使用规则：',
       for (final guideline in chatGuidelines) '- $guideline',
     ];
     return lines.join('\n');
@@ -247,18 +263,20 @@ String toolUsagePrompt(
     for (final tool in tools)
       if (tool.promptSnippet case final snippet?) '- ${tool.name}: $snippet',
   ];
+  final allGuidelines = <String>[mediaGuideline, ...guidelines];
   final lines = <String>[
     if (snippets.isNotEmpty) '可用工具：',
     ...snippets,
-    if (indexLine.isNotEmpty) '\n$indexLine',
-    if (guidelines.isNotEmpty) '\n使用规则：',
-    for (final guideline in guidelines) '- $guideline',
+    if (indexLine.isNotEmpty) snippets.isNotEmpty ? '\n$indexLine' : indexLine,
+    if (snippets.isNotEmpty || indexLine.isNotEmpty) '\n使用规则：' else '使用规则：',
+    for (final guideline in allGuidelines) '- $guideline',
   ];
   return lines.join('\n');
 }
 
 bool _isEssentialChatGuideline(String guideline) =>
     guideline.contains('Markdown 链接') ||
+    guideline.contains('attachment:') ||
     guideline.contains('read_ui_spec') ||
     guideline.contains('tool_search') ||
     guideline.contains('mcp_call');

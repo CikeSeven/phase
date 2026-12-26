@@ -31,7 +31,8 @@ class VideoGenerationTool extends Tool {
 
   @override
   String get description =>
-      '调用已配置的视频模型生成视频（支持文生视频、首帧/尾帧图生视频、参考图视频及中断任务续查），返回 MP4 附件。';
+      '调用已配置的视频模型生成视频（支持文生视频、首帧/尾帧图生视频、参考图视频及中断任务续查），返回 MP4 附件。'
+      '生成后若需向用户展示，在正文中使用 ![说明](attachment:<ID>) 引用返回的视频附件。';
 
   @override
   String get promptSnippet =>
@@ -359,6 +360,7 @@ class VideoGenerationTool extends Tool {
           if (resolvedRefNames.isNotEmpty) 'referenceImages': resolvedRefNames,
           'video': {
             'attachmentId': attachment.id,
+            'attachment': 'attachment:${attachment.id}',
             'name': attachment.name,
             'sizeBytes': attachment.size,
           },

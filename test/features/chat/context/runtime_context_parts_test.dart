@@ -3,6 +3,7 @@ import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/conversation_mode.dart';
 import 'package:phase/data/models/message_part.dart';
 import 'package:phase/data/models/model_selection.dart';
+import 'package:phase/data/models/ssh_profile.dart';
 import 'package:phase/data/models/tool_source.dart';
 import 'package:phase/data/models/workspace.dart';
 import 'package:phase/features/chat/context/context_configuration.dart';
@@ -196,6 +197,74 @@ void main() {
     );
     expect(
       secondTurnChanges.where((p) => p.section == 'generative_ui'),
+      isEmpty,
+    );
+  });
+
+  test('有工具时 Chat 与 Agent 模式均注入媒体呈现规则，SSH 远程工作区仅引导 attachment 引用', () {
+    final chatLocal = contextRuntimeParts(
+      makeConfig(
+        conversationMode: ConversationMode.chat,
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+    );
+    final chatTools = chatLocal.firstWhere((p) => p.section == 'tools').text;
+    expect(chatTools, contains(mediaPresentationGuideline));
+    expect(chatTools, contains('![说明](相对路径或 attachment:<ID>)'));
+    expect(chatTools, contains('[文件名](相对路径或 attachment:<ID>)'));
+
+    final agentLocal = contextRuntimeParts(
+      makeConfig(
+        conversationMode: ConversationMode.agent,
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+    );
+    final agentTools = agentLocal.firstWhere((p) => p.section == 'tools').text;
+    expect(agentTools, contains(mediaPresentationGuideline));
+
+    final sshWorkspace = WorkspaceSnapshot(
+      id: 'ws-ssh',
+      name: '远端开发机',
+      kind: WorkspaceKind.project,
+      rootPath: '/tmp/ssh-ws',
+      environmentRoot: null,
+      environmentRevision: null,
+      sshProfileId: 'ssh-1',
+      sshProfile: SshProfile(
+        id: 'ssh-1',
+        name: 'GPU 主机',
+        host: '10.0.0.2',
+        username: 'dev',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    );
+    final remoteParts = contextRuntimeParts(
+      makeConfig(
+        conversationMode: ConversationMode.agent,
+        workspace: sshWorkspace,
+        generativeUiEnabled: false,
+        writingBlockEnabled: false,
+      ),
+    );
+    final remoteTools = remoteParts
+        .firstWhere((p) => p.section == 'tools')
+        .text;
+    expect(remoteTools, contains(remoteMediaPresentationGuideline));
+    expect(remoteTools, contains('![说明](attachment:<ID>)'));
+    expect(remoteTools, isNot(contains(mediaPresentationGuideline)));
+
+    // 无暴露工具时 toolUsagePrompt 返回空串，避免空壳注入。
+    expect(
+      toolUsagePrompt(
+        makeConfig(
+          supportsTools: true,
+          enabledTools: const {},
+          snapshots: const [],
+        ),
+      ),
       isEmpty,
     );
   });

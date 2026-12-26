@@ -270,6 +270,7 @@ void main() {
     );
     expect(ok.ok, isTrue);
     expect(ok.artifacts, ['vid-1']);
+    expect(okTool.description, contains('![说明](attachment:<ID>)'));
     expect(File(storage.registered.single.localPath).existsSync(), isTrue);
     expect(dir.listSync().where((e) => e.path.contains('.video-')), isEmpty);
     final okJson = jsonDecode(ok.content) as Map<String, dynamic>;
@@ -277,6 +278,7 @@ void main() {
     expect(okJson['mode'], 'first_last_frame');
     expect(okJson['taskId'], 'cgt-ok-1');
     expect(okJson['durationSeconds'], 5);
+    expect((okJson['video'] as Map)['attachment'], 'attachment:vid-1');
 
     // 超时失败保留 taskId 与 resumable 标记，供后续续查
     final failTool = VideoGenerationTool(

@@ -142,8 +142,23 @@ void main() {
     expect(outcome.ok, isTrue);
     expect(outcome.artifacts, ['artifact-1', 'artifact-2']);
     expect(storage.saved, [wavBytes, mp4Bytes]);
-    expect(outcome.content, contains('音频：mcp-t-0.wav'));
-    expect(outcome.content, contains('视频：mcp-t-1.mp4'));
+    expect(outcome.content, contains('音频：mcp-t-0.wav（attachment:artifact-1）'));
+    expect(outcome.content, contains('视频：mcp-t-1.mp4（attachment:artifact-2）'));
+
+    final imgOutcome = await tool({
+      'content': [
+        {
+          'type': 'image',
+          'mimeType': 'image/png',
+          'data': base64Encode([137, 80, 78, 71]),
+        },
+      ],
+    }, images: true).execute({}, context, RunCancellation());
+    expect(imgOutcome.ok, isTrue);
+    expect(
+      imgOutcome.content,
+      contains('图片：mcp-t-0.png（attachment:artifact-3）'),
+    );
   });
 
   test('工具文件失败保留具体操作错误，应用状态写入失败仍向上传递', () async {
