@@ -73,6 +73,7 @@ abstract final class ToolDiscoveryLayers {
     'read_ui_spec',
     'read_skill',
     'read_file',
+    'shell',
     'video_metadata',
     'video_read',
     'ask_question',
@@ -88,7 +89,6 @@ abstract final class ToolDiscoveryLayers {
     'list_files',
     'grep',
     'find',
-    'shell',
     'system_info',
   };
 

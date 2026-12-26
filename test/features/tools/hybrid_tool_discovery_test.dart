@@ -9,6 +9,8 @@ import 'package:phase/data/models/profile_model.dart';
 import 'package:phase/data/models/tool_call_record.dart';
 import 'package:phase/data/models/tool_discovery_strategy.dart';
 import 'package:phase/data/models/tool_source.dart';
+import 'package:phase/data/models/workspace.dart';
+import 'package:phase/data/repositories/workspace_repository.dart';
 import 'package:phase/features/chat/context/context_configuration.dart';
 import 'package:phase/features/chat/runtime/chat_run_factory.dart';
 import 'package:phase/features/tools/file_tools.dart';
@@ -18,6 +20,7 @@ import 'package:phase/features/tools/tool_registry.dart';
 import 'package:phase/features/tools/tool_search_tool.dart';
 
 import '../../support/fake_channel_driver.dart';
+import '../workspace/local_process_driver.dart';
 import 'tool_loop_harness.dart';
 
 void main() {
@@ -135,7 +138,7 @@ void main() {
         'root_display',
       };
 
-      // Chat 空闲态：核心 T1（含 read_file）首轮直出，写入/终端/浏览器/设备操控沉入 T3
+      // Chat 空闲态：核心 T1（含 read_file 与 shell）首轮直出，写入/浏览器/设备操控沉入 T3
       final chatIdle = ToolDiscoveryLayers.partitionBuiltIns(
         authorizedBuiltInNames: authorized,
         conversationMode: ConversationMode.chat,
@@ -148,14 +151,15 @@ void main() {
           'read_history',
           'read_memory',
           'read_file',
+          'shell',
           'ask_question',
         ]),
       );
+      expect(chatIdle.tiers['shell'], ToolDiscoveryTier.t1AlwaysOn);
       expect(
         chatIdle.deferredNames,
         containsAll([
           'edit_file',
-          'shell',
           'browser',
           'http_request',
           'open_app',
@@ -164,6 +168,7 @@ void main() {
         ]),
       );
       expect(chatIdle.deferredNames, isNot(contains('read_file')));
+      expect(chatIdle.deferredNames, isNot(contains('shell')));
 
       // Agent 常规态：工作区核心文件与搜索/终端处于 T1，重型低频（browser/device/http/manage_*）处于 T3
       final agentBase = ToolDiscoveryLayers.partitionBuiltIns(
@@ -494,5 +499,119 @@ void main() {
         expect(turn2Step1Tools, turn1Step2Tools);
       },
     );
+
+    test('Chat 模式 hybrid 下环境就绪时首轮直接暴露并可执行 shell', () async {
+      final processes = LocalProcessDriver();
+      addTearDown(processes.dispose);
+      final driver = FakeChannelDriver();
+      addTearDown(driver.dispose);
+      final h = await ToolLoopHarness.create(
+        processes: processes,
+        registry: buildBuiltInRegistry(
+          platform: () => driver,
+          httpFetch: (_) async => const HttpFetchResult(
+            statusCode: 200,
+            body: [],
+            truncated: false,
+          ),
+        ),
+        models: const [
+          ProfileModel(id: 'model-a', enabled: true, contextWindow: 128000),
+        ],
+      );
+      final workspaces = await h.container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await workspaces.saveEnvironment(
+        RuntimeEnvironment(
+          phase: EnvironmentPhase.ready,
+          rootPath: workspaces.filesystem.layout.rootfs,
+          revision: 'fixture',
+        ),
+      );
+      await h.container
+          .read(settingsStorageProvider)
+          .writeToolDiscoveryStrategy(ToolDiscoveryStrategy.hybrid);
+      await h.controller().setConversationMode(ConversationMode.chat);
+      await h.controller().setPermissionMode(PermissionMode.basic);
+
+      var confirmCount = 0;
+      String? confirmedToolName;
+      h.onConfirmation = (request) async {
+        confirmCount++;
+        confirmedToolName = request.record.toolName;
+        return ToolDecision.approved;
+      };
+
+      h.provider.turns.addAll([
+        toolTurn(
+          callId: 'chat_first_turn_shell',
+          toolName: 'shell',
+          arguments: jsonEncode({'command': 'echo chat-shell-ready'}),
+        ),
+        textTurn('命令已执行完毕。'),
+      ]);
+
+      await h.controller().send('直接运行命令打印 chat-shell-ready');
+
+      final firstTurnTools = h.provider.requests.first.tools
+          .map((t) => t.name)
+          .toSet();
+      expect(firstTurnTools, containsAll(['shell', 'read_file']));
+      expect(firstTurnTools, isNot(contains('edit_file')));
+      expect(firstTurnTools, isNot(contains('http_request')));
+      expect(confirmCount, 1);
+      expect(confirmedToolName, 'shell');
+
+      final records = await h.recordsByCall();
+      final shellRecord = records['chat_first_turn_shell']!;
+      expect(shellRecord.status, ToolCallStatus.succeeded);
+      final shellOutput =
+          jsonDecode(shellRecord.result!) as Map<String, dynamic>;
+      expect(shellOutput['stdout'], contains('chat-shell-ready'));
+    });
+
+    test('Chat 模式 hybrid 下环境未就绪时首轮不暴露 shell 且 tool_search 无法发现', () async {
+      final driver = FakeChannelDriver();
+      addTearDown(driver.dispose);
+      final h = await ToolLoopHarness.create(
+        registry: buildBuiltInRegistry(
+          platform: () => driver,
+          httpFetch: (_) async => const HttpFetchResult(
+            statusCode: 200,
+            body: [],
+            truncated: false,
+          ),
+        ),
+        models: const [
+          ProfileModel(id: 'model-a', enabled: true, contextWindow: 128000),
+        ],
+      );
+      await h.container
+          .read(settingsStorageProvider)
+          .writeToolDiscoveryStrategy(ToolDiscoveryStrategy.hybrid);
+      await h.controller().setConversationMode(ConversationMode.chat);
+      h.provider.turns.addAll([
+        toolTurn(
+          callId: 'probe_unready_shell',
+          toolName: ToolSearchTool.toolName,
+          arguments: jsonEncode({'tool': 'shell', 'includeSchema': true}),
+        ),
+        textTurn('当前环境未就绪，无法使用终端命令。'),
+      ]);
+
+      await h.controller().send('试试查找 shell 工具');
+
+      final firstTurnTools = h.provider.requests.first.tools
+          .map((t) => t.name)
+          .toSet();
+      expect(firstTurnTools, isNot(contains('shell')));
+      final records = await h.recordsByCall();
+      final probePayload = jsonDecode(
+        records['probe_unready_shell']!.result!,
+      ) as Map<String, dynamic>;
+      expect(probePayload['totalMatches'], 0);
+      expect(probePayload['activatedBuiltInTools'], isNull);
+    });
   });
 }
