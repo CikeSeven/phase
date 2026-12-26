@@ -452,6 +452,7 @@ class BrowserTool extends Tool {
           if (result.screenshotHeight != null)
             'height': result.screenshotHeight,
           'artifactId': saved.id,
+          'attachment': 'attachment:${saved.id}',
         }),
         artifacts: [saved.id],
       ),
@@ -873,6 +874,7 @@ class BrowserTool extends Tool {
             'url': sanitizeBrowserUrlForDisplay(url),
             'savedTo': 'artifact',
             'artifactId': saved.id,
+            'attachment': 'attachment:${saved.id}',
             'fileName': saved.name,
             'mimeType': saved.mimeType,
             'size': saved.size,

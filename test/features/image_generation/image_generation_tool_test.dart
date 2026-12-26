@@ -270,10 +270,14 @@ void main() {
     );
     expect(ok.ok, isTrue);
     expect(ok.artifacts, ['img-1', 'img-2']);
+    expect(okTool.description, contains('![说明](attachment:<ID>)'));
     final payload = jsonDecode(ok.content) as Map<String, dynamic>;
     expect(payload['kind'], 'generate_image');
     expect(payload['mode'], 'edit');
-    expect((payload['images'] as List).length, 2);
+    final images = payload['images'] as List;
+    expect(images.length, 2);
+    expect((images[0] as Map)['attachment'], 'attachment:img-1');
+    expect((images[1] as Map)['attachment'], 'attachment:img-2');
     expect(payload['revisedPrompt'], contains('Sunrise'));
 
     final cancelledTool = ImageGenerationTool(

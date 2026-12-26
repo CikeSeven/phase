@@ -127,7 +127,7 @@ class McpTool extends Tool {
             bytes: bytes,
           );
           artifacts.add(artifact.id);
-          text.add('图片：${artifact.name}（附件 ${artifact.id}）');
+          text.add('图片：${artifact.name}（attachment:${artifact.id}）');
         case 'audio':
           if (!supportsAudio) {
             text.add('工具返回了音频；当前模型未开启音频能力，未读取或保存音频字节。');
@@ -172,7 +172,7 @@ class McpTool extends Tool {
             bytes: bytes,
           );
           artifacts.add(artifact.id);
-          text.add('音频：${artifact.name}（附件 ${artifact.id}）');
+          text.add('音频：${artifact.name}（attachment:${artifact.id}）');
         case 'video':
           if (!supportsVideo) {
             text.add('工具返回了视频；当前模型未开启视频能力，未读取或保存视频字节。');
@@ -217,7 +217,7 @@ class McpTool extends Tool {
             bytes: bytes,
           );
           artifacts.add(artifact.id);
-          text.add('视频：${artifact.name}（附件 ${artifact.id}）');
+          text.add('视频：${artifact.name}（attachment:${artifact.id}）');
         case 'resource':
           final resource = block['resource'];
           if (resource is! Map<String, dynamic>) {
@@ -242,7 +242,7 @@ class McpTool extends Tool {
               bytes: bytes,
             );
             artifacts.add(artifact.id);
-            text.add('嵌入式资源：$uri（${bytes.length} B，附件 ${artifact.id}）');
+            text.add('嵌入式资源：$uri（${bytes.length} B，attachment:${artifact.id}）');
           } else {
             text.add('嵌入式资源：$uri');
           }
@@ -272,7 +272,7 @@ class McpTool extends Tool {
         end--;
       }
       output =
-          '[内容已截断，完整结果：${artifact.name}，附件 ${artifact.id}]\n\n${utf8.decode(outputBytes.sublist(0, end))}';
+          '[内容已截断，完整结果：${artifact.name}，attachment:${artifact.id}]\n\n${utf8.decode(outputBytes.sublist(0, end))}';
     }
     return ToolOutcome(
       ok: result['isError'] != true,

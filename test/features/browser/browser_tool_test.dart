@@ -218,6 +218,7 @@ void main() {
       expect(decoded['width'], 784);
       expect(decoded['height'], 1568);
       expect(decoded['artifactId'], outcome.artifacts.single);
+      expect(decoded['attachment'], 'attachment:${outcome.artifacts.single}');
     });
 
     test('screenshot 支持 JPEG 截图并以 image/jpeg 登记产物', () async {

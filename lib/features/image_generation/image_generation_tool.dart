@@ -125,11 +125,13 @@ class ImageGenerationTool extends Tool {
     final base = _anySupportsReferenceImages
         ? '调用已配置的图像模型生成图片，或基于参考图进行编辑重绘，并将结果保存为会话图片附件。'
         : '调用已配置的图像模型，根据提示词生成图片并返回会话图片附件。';
+    const presentationHint =
+        '生成后若需向用户展示，在正文中使用 ![说明](attachment:<ID>) 引用返回的图片附件。';
     if (_hasMultipleModels) {
       final names = _choices.map((c) => c.selectorKey).join('、');
-      return '$base 默认模型：$defaultId；可通过 model 参数在已配置模型（$names）间按需切换。';
+      return '$base 默认模型：$defaultId；可通过 model 参数在已配置模型（$names）间按需切换。$presentationHint';
     }
-    return '$base 当前模型：$defaultId。';
+    return '$base 当前模型：$defaultId。$presentationHint';
   }
 
   @override
@@ -518,6 +520,7 @@ class ImageGenerationTool extends Tool {
         artifactIds.add(attachment.id);
         imageSummaries.add({
           'attachmentId': attachment.id,
+          'attachment': 'attachment:${attachment.id}',
           'name': attachment.name,
           'mimeType': attachment.mimeType,
           'sizeBytes': img.bytes.length,
