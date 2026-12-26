@@ -26,9 +26,9 @@ use tokio_util::sync::CancellationToken;
 use tower_service::Service;
 
 use crate::error::{map_http_response_error, NetError, NetErrorCategory};
-use crate::hedging::{dial_tcp_hedged, HedgingConfig};
+use crate::hedging::{configure_tcp_socket, race_hedged_connect, AttemptError, HedgingConfig};
 use crate::proxy::{
-    establish_http_tunnel, establish_socks5, resolve_effective_proxy, EffectiveProxy, ProxyConfig,
+    handshake_http_tunnel, handshake_socks5, resolve_effective_proxy, EffectiveProxy, ProxyConfig,
 };
 use crate::tls::shared_tls_config;
 
@@ -284,89 +284,105 @@ impl Service<Uri> for PhaseConnector {
                 .to_string();
             let port = uri.port_u16().unwrap_or(if is_https { 443 } else { 80 });
 
-            let (tcp, hedged_win, is_http_proxy) = match &proxy {
-                EffectiveProxy::Direct => {
-                    let (stream, win) = dial_tcp_hedged(&host, port, hedging, timeout).await?;
-                    (stream, win, false)
-                }
+            let tls_params = if is_https {
+                let bare_host = host
+                    .strip_prefix('[')
+                    .and_then(|s| s.strip_suffix(']'))
+                    .unwrap_or(&host)
+                    .to_string();
+                let server_name = ServerName::try_from(bare_host).map_err(|_| {
+                    NetError::new(NetErrorCategory::Config, "无效的 TLS 服务器名称")
+                        .with_retryable(false)
+                })?;
+                Some((server_name, shared_tls_config()))
+            } else {
+                None
+            };
+
+            let (dial_host, dial_port, is_http_proxy) = match &proxy {
+                EffectiveProxy::Direct => (host.clone(), port, false),
                 EffectiveProxy::Http {
                     host: phost,
                     port: pport,
                     ..
-                } => {
-                    if is_https {
-                        let auth = proxy.basic_proxy_auth_header();
-                        let (stream, win) = establish_http_tunnel(
-                            phost,
-                            *pport,
-                            auth.as_deref().map(|z| z.as_str()),
-                            &host,
-                            port,
-                            hedging,
-                            timeout,
-                        )
-                        .await?;
-                        (stream, win, false)
-                    } else {
-                        let (stream, win) =
-                            dial_tcp_hedged(phost, *pport, hedging, timeout).await?;
-                        (stream, win, true)
-                    }
-                }
+                } => (phost.clone(), *pport, !is_https),
                 EffectiveProxy::Socks5 {
                     host: phost,
                     port: pport,
-                    username,
-                    password,
-                } => {
-                    let (stream, win) = establish_socks5(
-                        phost,
-                        *pport,
-                        username.as_deref().map(|z| z.as_str()),
-                        password.as_deref().map(|z| z.as_str()),
-                        &host,
-                        port,
-                        hedging,
-                        timeout,
-                    )
-                    .await?;
-                    (stream, win, false)
-                }
+                    ..
+                } => (phost.clone(), *pport, false),
             };
+
+            // Hedge the entire transport handshake (TCP + proxy tunnel + TLS) under one shared
+            // `connect_timeout` budget so local TUN VPN early-ACKs and TLS ClientHello loss still
+            // receive 3-way backup recovery.
+            let target_host = host;
+            let (conn, hedged_win) =
+                race_hedged_connect(&dial_host, dial_port, hedging, timeout, move |addr| {
+                    let proxy = proxy.clone();
+                    let target_host = target_host.clone();
+                    let tls_params = tls_params.clone();
+                    async move {
+                        let tcp = TcpStream::connect(addr)
+                            .await
+                            .map_err(|e| AttemptError::tcp(&e))?;
+                        configure_tcp_socket(&tcp);
+
+                        let tcp = match &proxy {
+                            EffectiveProxy::Direct => tcp,
+                            EffectiveProxy::Http { .. } => {
+                                if is_https {
+                                    let auth = proxy.basic_proxy_auth_header();
+                                    handshake_http_tunnel(
+                                        tcp,
+                                        auth.as_deref().map(|z| z.as_str()),
+                                        &target_host,
+                                        port,
+                                    )
+                                    .await
+                                    .map_err(AttemptError::proxy)?
+                                } else {
+                                    tcp
+                                }
+                            }
+                            EffectiveProxy::Socks5 {
+                                username, password, ..
+                            } => handshake_socks5(
+                                tcp,
+                                username.as_deref().map(|z| z.as_str()),
+                                password.as_deref().map(|z| z.as_str()),
+                                &target_host,
+                                port,
+                            )
+                            .await
+                            .map_err(AttemptError::proxy)?,
+                        };
+
+                        if let Some((server_name, tls_config)) = tls_params {
+                            let connector = TlsConnector::from(tls_config);
+                            let tls_stream = connector
+                                .connect(server_name, tcp)
+                                .await
+                                .map_err(|e| AttemptError::tls(classify_tls_handshake_error(&e)))?;
+                            Ok(PhaseConnection {
+                                inner: PhaseStream::Tls(TokioIo::new(tls_stream)),
+                                is_http_proxy: false,
+                            })
+                        } else {
+                            Ok(PhaseConnection {
+                                inner: PhaseStream::Plain(TokioIo::new(tcp)),
+                                is_http_proxy,
+                            })
+                        }
+                    }
+                })
+                .await?;
 
             if hedged_win {
                 metrics.hedged_wins.fetch_add(1, Ordering::Relaxed);
             }
 
-            if !is_https {
-                return Ok(PhaseConnection {
-                    inner: PhaseStream::Plain(TokioIo::new(tcp)),
-                    is_http_proxy,
-                });
-            }
-
-            let bare_host = host
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-                .unwrap_or(&host)
-                .to_string();
-            let server_name = ServerName::try_from(bare_host).map_err(|_| {
-                NetError::new(NetErrorCategory::Config, "无效的 TLS 服务器名称")
-                    .with_retryable(false)
-            })?;
-            let connector = TlsConnector::from(shared_tls_config());
-            let tls_stream = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
-                .await
-                .map_err(|_| {
-                    NetError::new(NetErrorCategory::Timeout, "TLS 握手超时")
-                        .with_zero_byte_connect(true)
-                })?
-                .map_err(|e| classify_tls_handshake_error(&e.to_string()))?;
-
-            Ok(PhaseConnection {
-                inner: PhaseStream::Tls(TokioIo::new(tls_stream)),
-                is_http_proxy: false,
-            })
+            Ok(conn)
         })
     }
 }
@@ -395,7 +411,8 @@ type HyperClient = Client<PhaseConnector, Full<Bytes>>;
 
 struct PoolState {
     generation: u64,
-    clients: LruCache<PoolKey, HyperClient>,
+    next_client_id: u64,
+    clients: LruCache<PoolKey, (u64, HyperClient)>,
 }
 
 /// Process-wide HTTP/2 & HTTP/1.1 connection pool manager (LRU capacity 16).
@@ -410,6 +427,7 @@ pub fn global_pool() -> &'static GlobalNetPool {
     GLOBAL_POOL.get_or_init(|| GlobalNetPool {
         state: Mutex::new(PoolState {
             generation: 1,
+            next_client_id: 1,
             clients: LruCache::new(NonZeroUsize::new(16).unwrap()),
         }),
         metrics: Arc::new(PoolMetrics::new()),
@@ -445,19 +463,31 @@ impl GlobalNetPool {
         }
     }
 
-    fn get_or_create_client(
-        &self,
+    /// Evicts a single host pool entry only if it still matches `client_id` (ABA-safe),
+    /// preventing concurrent requests from accidentally evicting a freshly created healthy pool.
+    fn evict_client(&self, key: &PoolKey, client_id: u64) -> bool {
+        if let Ok(mut guard) = self.state.lock() {
+            if guard.clients.peek(key).map(|(id, _)| *id) == Some(client_id) {
+                guard.clients.pop(key);
+                self.metrics.evictions.fetch_add(1, Ordering::Relaxed);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn build_pool_key(
         uri: &Uri,
         effective_proxy: &EffectiveProxy,
         hedging: HedgingConfig,
         connect_timeout: Duration,
-    ) -> HyperClient {
+    ) -> PoolKey {
         let scheme = uri.scheme_str().unwrap_or("https").to_ascii_lowercase();
         let host = uri.host().unwrap_or("").to_ascii_lowercase();
         let port = uri
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
-        let key = PoolKey {
+        PoolKey {
             proxy_hash: effective_proxy.pool_key_hash(),
             scheme,
             host,
@@ -465,11 +495,19 @@ impl GlobalNetPool {
             hedge_1_ms: hedging.hedge_1_delay.as_millis() as u64,
             hedge_2_ms: hedging.hedge_2_delay.as_millis() as u64,
             connect_ms: connect_timeout.as_millis() as u64,
-        };
+        }
+    }
 
+    fn get_or_create_client(
+        &self,
+        key: &PoolKey,
+        effective_proxy: &EffectiveProxy,
+        hedging: HedgingConfig,
+        connect_timeout: Duration,
+    ) -> (u64, HyperClient) {
         let mut guard = self.state.lock().unwrap();
-        if let Some(existing) = guard.clients.get(&key) {
-            return existing.clone();
+        if let Some((id, existing)) = guard.clients.get(key) {
+            return (*id, existing.clone());
         }
 
         let connector = PhaseConnector {
@@ -484,16 +522,18 @@ impl GlobalNetPool {
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
             .http2_adaptive_window(true)
-            .http2_keep_alive_interval(Duration::from_secs(20))
-            .http2_keep_alive_timeout(Duration::from_secs(10))
+            .http2_keep_alive_interval(Duration::from_secs(15))
+            .http2_keep_alive_timeout(Duration::from_secs(8))
             .http2_keep_alive_while_idle(true)
             .build(connector);
 
+        let client_id = guard.next_client_id;
+        guard.next_client_id = guard.next_client_id.wrapping_add(1);
         if guard.clients.len() >= 16 {
             self.metrics.evictions.fetch_add(1, Ordering::Relaxed);
         }
-        guard.clients.put(key, client.clone());
-        client
+        guard.clients.put(key.clone(), (client_id, client.clone()));
+        (client_id, client)
     }
 
     /// Sends an HTTP request and returns `(status, headers, streaming_body)` once response headers arrive.
@@ -519,8 +559,9 @@ impl GlobalNetPool {
         })?;
 
         let effective_proxy = resolve_effective_proxy(&spec.proxy, &uri);
-        let client =
-            self.get_or_create_client(&uri, &effective_proxy, spec.hedging, spec.timeouts.connect);
+        let pool_key = Self::build_pool_key(&uri, &effective_proxy, spec.hedging, spec.timeouts.connect);
+        let (client_id, client) =
+            self.get_or_create_client(&pool_key, &effective_proxy, spec.hedging, spec.timeouts.connect);
         self.metrics.total_requests.fetch_add(1, Ordering::Relaxed);
 
         let is_plain_http = scheme.eq_ignore_ascii_case("http");
@@ -576,16 +617,26 @@ impl GlobalNetPool {
             res = tokio::time::timeout(spec.timeouts.first_byte, client.request(request)) => {
                 match res {
                     Ok(Ok(resp)) => resp,
-                    Ok(Err(err)) => return Err(classify_hyper_client_error(err)),
+                    Ok(Err(err)) => {
+                        // A non-connect error before receiving response headers means a reused
+                        // pooled keep-alive / HTTP/2 socket broke (stale NAT / silent cellular drop).
+                        // Evict this client instance (ABA-safe) so the next retry dials fresh sockets.
+                        if !err.is_connect() {
+                            self.evict_client(&pool_key, client_id);
+                        }
+                        return Err(classify_hyper_client_error(err));
+                    }
                     Err(_) => {
+                        // Evict potentially black-holed pooled connection without hiding a long
+                        // first-byte timeout behind zero_byte_connect silent fast-retry.
+                        self.evict_client(&pool_key, client_id);
                         return Err(NetError::new(
                             NetErrorCategory::Timeout,
                             format!(
                                 "等待首字节响应超时（{}）",
                                 format_timeout_duration(spec.timeouts.first_byte),
                             ),
-                        )
-                        .with_zero_byte_connect(true));
+                        ));
                     }
                 }
             }
@@ -702,19 +753,69 @@ pub async fn read_http_error(
     map_http_response_error(status, text.as_deref(), Some(headers))
 }
 
-fn classify_tls_handshake_error(msg: &str) -> NetError {
+fn is_fatal_tls_cert_or_trust_error(err: &std::io::Error, lower_msg: &str) -> bool {
+    if let Some(tls_err) = err.get_ref().and_then(|s| s.downcast_ref::<rustls::Error>()) {
+        match tls_err {
+            rustls::Error::InvalidCertificate(_) => return true,
+            rustls::Error::AlertReceived(alert)
+                if matches!(
+                    alert,
+                    rustls::AlertDescription::BadCertificate
+                        | rustls::AlertDescription::UnsupportedCertificate
+                        | rustls::AlertDescription::CertificateRevoked
+                        | rustls::AlertDescription::CertificateExpired
+                        | rustls::AlertDescription::CertificateUnknown
+                        | rustls::AlertDescription::UnknownCA
+                        | rustls::AlertDescription::CertificateRequired
+                ) =>
+            {
+                return true;
+            }
+            rustls::Error::General(s) if s.contains("No system trust stores available") => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    lower_msg.contains("certificate")
+        || lower_msg.contains("invalid peer")
+        || lower_msg.contains("invalidpeer")
+        || lower_msg.contains("unknownissuer")
+        || lower_msg.contains("unknownca")
+        || lower_msg.contains("revoked")
+        || lower_msg.contains("no system trust stores")
+}
+
+fn classify_tls_handshake_error(err: &std::io::Error) -> NetError {
+    let msg = err.to_string();
     let lower = msg.to_ascii_lowercase();
-    let is_cert = lower.contains("certificate") || lower.contains("invalidpeer");
+    if is_fatal_tls_cert_or_trust_error(err, &lower) {
+        return NetError::new(NetErrorCategory::Network, format!("证书验证失败: {msg}"))
+            .with_retryable(false)
+            .with_zero_byte_connect(false);
+    }
+    let is_transport_drop = matches!(
+        err.kind(),
+        std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::TimedOut
+    ) || lower.contains("eof")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("connection aborted")
+        || lower.contains("timed out");
     NetError::new(
         NetErrorCategory::Network,
-        if is_cert {
-            format!("证书验证失败: {msg}")
+        if is_transport_drop {
+            format!("安全连接在握手阶段中断（网络波动或代理超时）: {msg}")
         } else {
             format!("TLS 握手失败: {msg}")
         },
     )
-    .with_retryable(!is_cert)
-    .with_zero_byte_connect(!is_cert)
+    .with_retryable(true)
+    .with_zero_byte_connect(true)
 }
 
 fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetError {
@@ -744,22 +845,215 @@ fn classify_hyper_client_error(err: hyper_util::client::legacy::Error) -> NetErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxy::ProxyMode;
 
     #[test]
-    fn classifies_tls_certificate_error_as_non_retryable() {
-        let err = classify_tls_handshake_error("invalid peer certificate: Revoked");
+    fn classifies_tls_certificate_and_trust_errors_as_non_retryable() {
+        let revoked = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(rustls::CertificateError::Revoked),
+        );
+        let err = classify_tls_handshake_error(&revoked);
         assert_eq!(err.category, NetErrorCategory::Network);
-        assert_eq!(err.message, "证书验证失败: invalid peer certificate: Revoked");
+        assert!(err.message.starts_with("证书验证失败:"), "got: {}", err.message);
         assert!(!err.retryable);
         assert!(!err.zero_byte_connect);
+
+        let unknown_ca = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(rustls::AlertDescription::UnknownCA),
+        );
+        let err_ca = classify_tls_handshake_error(&unknown_ca);
+        assert!(err_ca.message.starts_with("证书验证失败:"));
+        assert!(!err_ca.retryable);
+        assert!(!err_ca.zero_byte_connect);
+
+        let no_store = std::io::Error::new(
+            std::io::ErrorKind::Other,
+            rustls::Error::General("No system trust stores available".to_string()),
+        );
+        let err_store = classify_tls_handshake_error(&no_store);
+        assert!(err_store.message.starts_with("证书验证失败:"));
+        assert!(!err_store.retryable);
     }
 
     #[test]
-    fn classifies_generic_tls_handshake_error_as_retryable_zero_byte() {
-        let err = classify_tls_handshake_error("unexpected eof during handshake");
+    fn classifies_tls_handshake_eof_as_retryable_transport_interruption() {
+        let eof = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "tls handshake eof");
+        let err = classify_tls_handshake_error(&eof);
         assert_eq!(err.category, NetErrorCategory::Network);
-        assert_eq!(err.message, "TLS 握手失败: unexpected eof during handshake");
+        assert_eq!(
+            err.message,
+            "安全连接在握手阶段中断（网络波动或代理超时）: tls handshake eof"
+        );
         assert!(err.retryable);
         assert!(err.zero_byte_connect);
+    }
+
+    #[test]
+    fn classifies_tls_protocol_handshake_error_as_retryable_zero_byte() {
+        let alert = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure),
+        );
+        let err = classify_tls_handshake_error(&alert);
+        assert_eq!(err.category, NetErrorCategory::Network);
+        assert!(err.message.starts_with("TLS 握手失败:"));
+        assert!(err.retryable);
+        assert!(err.zero_byte_connect);
+    }
+
+    #[test]
+    fn evict_client_is_aba_safe_against_replacement_pool() {
+        let pool = GlobalNetPool {
+            state: Mutex::new(PoolState {
+                generation: 1,
+                next_client_id: 1,
+                clients: LruCache::new(NonZeroUsize::new(16).unwrap()),
+            }),
+            metrics: Arc::new(PoolMetrics::new()),
+        };
+        let uri: Uri = "https://api.example.com/v1/chat/completions".parse().unwrap();
+        let proxy = EffectiveProxy::Direct;
+        let hedging = HedgingConfig::default();
+        let timeout = Duration::from_secs(12);
+        let key = GlobalNetPool::build_pool_key(&uri, &proxy, hedging, timeout);
+
+        let (id1, _) = pool.get_or_create_client(&key, &proxy, hedging, timeout);
+        assert!(pool.evict_client(&key, id1));
+        let (id2, _) = pool.get_or_create_client(&key, &proxy, hedging, timeout);
+        assert_ne!(id1, id2);
+        // Stale eviction with old id1 must NOT evict fresh id2.
+        assert!(!pool.evict_client(&key, id1));
+        assert_eq!(pool.stats().cached_pools, 1);
+        assert!(pool.evict_client(&key, id2));
+        assert_eq!(pool.stats().cached_pools, 0);
+    }
+
+    #[tokio::test]
+    async fn https_connector_hedges_across_tun_style_early_tcp_ack_stalls() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+        use std::sync::atomic::AtomicUsize;
+
+        // Simulate Android TUN VPN (e.g. Clash): TCP accept succeeds in <1ms, then
+        // upstream dial stalls so ClientHello never gets ServerHello.
+        // End-to-end TLS hedging must launch all 3 staggered attempts instead of stalling on 1.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_ref = accepted.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                accepted_ref.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 512];
+                    let _ = sock.read(&mut buf).await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                });
+            }
+        });
+
+        let mut connector = PhaseConnector {
+            proxy: EffectiveProxy::Direct,
+            hedging: HedgingConfig {
+                hedge_1_delay: Duration::from_millis(40),
+                hedge_2_delay: Duration::from_millis(90),
+                max_attempts: 3,
+            },
+            connect_timeout: Duration::from_millis(260),
+            metrics: Arc::new(PoolMetrics::new()),
+        };
+
+        let uri: Uri = format!("https://127.0.0.1:{}/v1/chat/completions", addr.port())
+            .parse()
+            .unwrap();
+        let err = connector
+            .call(uri)
+            .await
+            .err()
+            .expect("stalled TLS endpoints should time out");
+        assert_eq!(err.category, NetErrorCategory::Timeout);
+        assert!(err.zero_byte_connect);
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            3,
+            "expected all 3 TLS hedge attempts to fire despite immediate local TCP accept"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn stale_pooled_keep_alive_reset_evicts_host_pool_immediately() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use std::sync::atomic::AtomicUsize;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let conn_idx = Arc::new(AtomicUsize::new(0));
+        let conn_idx_ref = conn_idx.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let n = conn_idx_ref.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    if n == 0 {
+                        // Read the second request on this kept-alive socket, then immediately drop
+                        // without writing any response bytes (simulating silent NAT reset).
+                        let _ = sock.read(&mut buf).await;
+                        drop(sock);
+                    }
+                });
+            }
+        });
+
+        let pool = global_pool();
+        pool.on_network_changed();
+        let spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: format!("http://127.0.0.1:{}/v1/chat/completions", addr.port()),
+            headers: vec![],
+            body: b"{}".to_vec(),
+            proxy: ProxyConfig {
+                mode: ProxyMode::Direct,
+                ..Default::default()
+            },
+            timeouts: TimeoutConfig::default(),
+            hedging: HedgingConfig::default(),
+        };
+        let cancel = CancellationToken::new();
+
+        // 1. Prime keep-alive pool.
+        let ok1 = pool.send_buffered(&spec, &cancel).await.unwrap();
+        assert_eq!(ok1.body, b"ok");
+        assert_eq!(conn_idx.load(Ordering::SeqCst), 1);
+        let evictions_before = pool.stats().evictions;
+
+        // 2. Second request reuses socket #0, which drops before headers -> must evict pool entry.
+        let err = pool.send_buffered(&spec, &cancel).await.unwrap_err();
+        assert_eq!(err.category, NetErrorCategory::Network);
+        assert!(err.zero_byte_connect);
+        assert!(
+            pool.stats().evictions > evictions_before,
+            "stale keep-alive 0-byte drop must evict host pool"
+        );
+
+        // 3. Immediate retry must dial fresh socket #1 and succeed.
+        let ok2 = pool.send_buffered(&spec, &cancel).await.unwrap();
+        assert_eq!(ok2.body, b"ok");
+        assert_eq!(conn_idx.load(Ordering::SeqCst), 2);
+        server.abort();
     }
 }

@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/core/error/provider_error.dart';
+import 'package:phase/core/native/phase_net_client.dart';
 import 'package:phase/data/models/agent_run.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/chat_chunk.dart';
@@ -538,5 +539,68 @@ void main() {
     final branch = await h.branch();
     expect(branch[branch.length - 2].text, contains('被上限截断的半段输出'));
     expect(branch.last.text, contains('已达到最大输出长度上限'));
+  });
+
+  test('0 字节建连失败仅在首轮触发静默快重试，退避重试轮次不再重复快重撞墙', () async {
+    const zeroByteErr = ProviderError(
+      ProviderErrorCategory.network,
+      '安全连接在握手阶段中断（网络波动或代理超时）: tls handshake eof',
+      cause: ZeroByteConnectCause('tls handshake eof'),
+    );
+
+    // 1. 首轮单次瞬断：静默 500ms 快重直接自愈，不消耗常规重试配额、仅保存 1 条助手消息。
+    final recoverHarness = await ToolLoopHarness.create(
+      retryPolicy: const ModelRetryPolicy(
+        maxRetries: 2,
+        baseDelay: Duration.zero,
+      ),
+    );
+    recoverHarness.provider.turns.addAll([
+      Stream.error(zeroByteErr),
+      textTurn('静默自愈成功'),
+    ]);
+    await recoverHarness.controller().send('弱网闪断');
+    expect(recoverHarness.provider.requests, hasLength(2));
+    final recoveredRun = await recoverHarness.latestRun();
+    expect(recoveredRun.status, RunStatus.completed);
+    expect(recoveredRun.modelAttemptCount, 1);
+    expect((await recoverHarness.branch()).last.text, '静默自愈成功');
+
+    // 2. 持续断网：首轮含 1 次静默快重（2 次发包），之后 2 轮指数退避各发 1 次（总计 4 次，而非 6 次）。
+    final outageHarness = await ToolLoopHarness.create(
+      retryPolicy: const ModelRetryPolicy(
+        maxRetries: 2,
+        baseDelay: Duration.zero,
+      ),
+    );
+    outageHarness.provider.turns.addAll([
+      Stream.error(zeroByteErr),
+      Stream.error(zeroByteErr),
+      Stream.error(zeroByteErr),
+      Stream.error(zeroByteErr),
+    ]);
+    await outageHarness.controller().send('持续断网');
+    expect(outageHarness.provider.requests, hasLength(4));
+    final failedRun = await outageHarness.latestRun();
+    expect(failedRun.status, RunStatus.failed);
+    expect(failedRun.modelAttemptCount, 3);
+
+    // 3. 不可重试错误（如证书校验失败）即使携带 ZeroByteConnectCause 也不得触发静默快重。
+    const fatalCertErr = ProviderError(
+      ProviderErrorCategory.network,
+      '证书验证失败: Revoked',
+      cause: ZeroByteConnectCause('Revoked'),
+      retryable: false,
+    );
+    final certHarness = await ToolLoopHarness.create(
+      retryPolicy: const ModelRetryPolicy(
+        maxRetries: 2,
+        baseDelay: Duration.zero,
+      ),
+    );
+    certHarness.provider.turns.add(Stream.error(fatalCertErr));
+    await certHarness.controller().send('证书错误');
+    expect(certHarness.provider.requests, hasLength(1));
+    expect((await certHarness.latestRun()).status, RunStatus.failed);
   });
 }
