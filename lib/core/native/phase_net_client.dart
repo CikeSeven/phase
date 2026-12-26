@@ -350,7 +350,9 @@ abstract final class PhaseNetClient {
   static String formatErrorLogSummary(frb_net.FfiNetError err) {
     final msg = err.message;
     if (err.category == frb_net.FfiNetErrorCategory.network &&
-        (msg.startsWith('证书验证失败') || msg.startsWith('TLS 握手失败'))) {
+        (msg.startsWith('证书验证失败') ||
+            msg.startsWith('TLS 握手失败') ||
+            msg.startsWith('安全连接在握手阶段中断'))) {
       return '${err.category.name} ($msg)';
     }
     return err.category.name;

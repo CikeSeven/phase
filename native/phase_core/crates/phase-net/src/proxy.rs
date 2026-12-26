@@ -11,7 +11,9 @@ use tokio_socks::tcp::Socks5Stream;
 use zeroize::Zeroizing;
 
 use crate::error::{NetError, NetErrorCategory};
-use crate::hedging::{dial_tcp_hedged, HedgingConfig};
+use crate::hedging::{
+    configure_tcp_socket, race_hedged_connect, AttemptError, HedgingConfig,
+};
 
 /// Proxy routing mode matching Dart `ProxyMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -315,7 +317,80 @@ fn host_matches_exclusions(host: &str, exclusions: &[String]) -> bool {
     false
 }
 
-/// Establishes an HTTP `CONNECT` tunnel through an HTTP proxy to `target_host:target_port`.
+/// Runs HTTP `CONNECT` tunnel negotiation over an already-connected proxy `TcpStream`.
+pub async fn handshake_http_tunnel(
+    mut stream: TcpStream,
+    auth_header: Option<&str>,
+    target_host: &str,
+    target_port: u16,
+) -> Result<TcpStream, NetError> {
+    let authority = format!("{}:{}", format_authority_host(target_host), target_port);
+    let mut req = Zeroizing::new(format!(
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: Keep-Alive\r\n"
+    ));
+    if let Some(auth) = auth_header {
+        req.push_str("Proxy-Authorization: ");
+        req.push_str(auth);
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+
+    stream.write_all(req.as_bytes()).await.map_err(|e| {
+        NetError::new(
+            NetErrorCategory::Network,
+            format!("HTTP 代理隧道握手写入失败: {e}"),
+        )
+        .with_zero_byte_connect(true)
+    })?;
+
+    let mut buf = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    while buf.len() < 16_384 {
+        let n = stream.read(&mut byte).await.map_err(|e| {
+            NetError::new(
+                NetErrorCategory::Network,
+                format!("HTTP 代理隧道握手读取失败: {e}"),
+            )
+            .with_zero_byte_connect(true)
+        })?;
+        if n == 0 {
+            return Err(NetError::new(
+                NetErrorCategory::Network,
+                "HTTP 代理在 CONNECT 握手期间断开连接",
+            )
+            .with_zero_byte_connect(true));
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let header_str = String::from_utf8_lossy(&buf);
+    let status_line = header_str.lines().next().unwrap_or("");
+    let code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if code == 407 {
+        return Err(NetError::new(
+            NetErrorCategory::Auth,
+            "HTTP 代理认证失败（407 Proxy Authentication Required）",
+        )
+        .with_retryable(false));
+    }
+    if !(200..300).contains(&code) {
+        return Err(NetError::new(
+            NetErrorCategory::Network,
+            format!("HTTP 代理拒绝建立隧道（状态码 {code}）"),
+        )
+        .with_zero_byte_connect(true));
+    }
+    Ok(stream)
+}
+
+/// Establishes an HTTP `CONNECT` tunnel through an HTTP proxy to `target_host:target_port`,
+/// hedging both TCP connect and CONNECT handshake under one shared `timeout` budget.
 pub async fn establish_http_tunnel(
     proxy_host: &str,
     proxy_port: u16,
@@ -325,83 +400,78 @@ pub async fn establish_http_tunnel(
     hedging: HedgingConfig,
     timeout: Duration,
 ) -> Result<(TcpStream, bool), NetError> {
-    let (mut stream, hedged_win) = dial_tcp_hedged(proxy_host, proxy_port, hedging, timeout).await?;
-    let authority = format!("{}:{}", format_authority_host(target_host), target_port);
-    let mut req = format!(
-        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: Keep-Alive\r\n"
-    );
-    if let Some(auth) = auth_header {
-        req.push_str("Proxy-Authorization: ");
-        req.push_str(auth);
-        req.push_str("\r\n");
-    }
-    req.push_str("\r\n");
-
-    let tunnel_fut = async {
-        stream.write_all(req.as_bytes()).await.map_err(|e| {
-            NetError::new(
-                NetErrorCategory::Network,
-                format!("HTTP 代理隧道握手写入失败: {e}"),
+    let auth = auth_header.map(|s| Zeroizing::new(s.to_string()));
+    let target_host = target_host.to_string();
+    race_hedged_connect(proxy_host, proxy_port, hedging, timeout, move |addr| {
+        let auth = auth.clone();
+        let target_host = target_host.clone();
+        async move {
+            let stream = TcpStream::connect(addr)
+                .await
+                .map_err(|e| AttemptError::tcp(&e))?;
+            configure_tcp_socket(&stream);
+            handshake_http_tunnel(
+                stream,
+                auth.as_deref().map(String::as_str),
+                &target_host,
+                target_port,
             )
-            .with_zero_byte_connect(true)
-        })?;
-
-        let mut buf = Vec::with_capacity(512);
-        let mut byte = [0u8; 1];
-        while buf.len() < 16_384 {
-            let n = stream.read(&mut byte).await.map_err(|e| {
-                NetError::new(
-                    NetErrorCategory::Network,
-                    format!("HTTP 代理隧道握手读取失败: {e}"),
-                )
-                .with_zero_byte_connect(true)
-            })?;
-            if n == 0 {
-                return Err(NetError::new(
-                    NetErrorCategory::Network,
-                    "HTTP 代理在 CONNECT 握手期间断开连接",
-                )
-                .with_zero_byte_connect(true));
-            }
-            buf.push(byte[0]);
-            if buf.ends_with(b"\r\n\r\n") {
-                break;
-            }
+            .await
+            .map_err(AttemptError::proxy)
         }
-        let header_str = String::from_utf8_lossy(&buf);
-        let status_line = header_str.lines().next().unwrap_or("");
-        let code: u16 = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        if code == 407 {
-            return Err(NetError::new(
-                NetErrorCategory::Auth,
-                "HTTP 代理认证失败（407 Proxy Authentication Required）",
-            )
-            .with_retryable(false));
-        }
-        if !(200..300).contains(&code) {
-            return Err(NetError::new(
-                NetErrorCategory::Network,
-                format!("HTTP 代理拒绝建立隧道（状态码 {code}）"),
-            )
-            .with_zero_byte_connect(true));
-        }
-        Ok(())
-    };
-
-    tokio::time::timeout(timeout, tunnel_fut)
-        .await
-        .map_err(|_| {
-            NetError::new(NetErrorCategory::Timeout, "HTTP 代理隧道建立超时")
-                .with_zero_byte_connect(true)
-        })??;
-    Ok((stream, hedged_win))
+    })
+    .await
 }
 
-/// Establishes a SOCKS5 connection with remote DNS resolution (RFC 1928 / 1929).
+/// Runs SOCKS5 negotiation (remote DNS resolution, RFC 1928 / 1929) over an already-connected
+/// proxy `TcpStream`.
+pub async fn handshake_socks5(
+    tcp: TcpStream,
+    username: Option<&str>,
+    password: Option<&str>,
+    target_host: &str,
+    target_port: u16,
+) -> Result<TcpStream, NetError> {
+    let target = (strip_brackets(target_host).to_string(), target_port);
+    let socks = match (username, password) {
+        (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => {
+            Socks5Stream::connect_with_password_and_socket(tcp, target, u, p).await
+        }
+        (Some(u), None) if !u.is_empty() => {
+            Socks5Stream::connect_with_password_and_socket(tcp, target, u, "").await
+        }
+        _ => Socks5Stream::connect_with_socket(tcp, target).await,
+    };
+    socks.map(|s| s.into_inner()).map_err(|e| {
+        let is_auth = matches!(
+            e,
+            tokio_socks::Error::NoAcceptableAuthMethods
+                | tokio_socks::Error::UnknownAuthMethod
+                | tokio_socks::Error::InvalidAuthValues(_)
+                | tokio_socks::Error::PasswordAuthFailure(_)
+                | tokio_socks::Error::AuthorizationRequired
+                | tokio_socks::Error::IdentdAuthFailure
+                | tokio_socks::Error::InvalidUserIdAuthFailure
+        );
+        let msg = e.to_string();
+        if is_auth {
+            NetError::new(
+                NetErrorCategory::Auth,
+                format!("SOCKS5 代理认证失败: {msg}"),
+            )
+            .with_retryable(false)
+        } else {
+            NetError::new(
+                NetErrorCategory::Network,
+                format!("SOCKS5 代理连接失败: {msg}"),
+            )
+            .with_zero_byte_connect(true)
+        }
+    })
+}
+
+/// Establishes a SOCKS5 connection with remote DNS resolution (RFC 1928 / 1929),
+/// hedging both TCP connect and SOCKS5 handshake under one shared `timeout` budget.
 pub async fn establish_socks5(
     proxy_host: &str,
     proxy_port: u16,
@@ -412,38 +482,85 @@ pub async fn establish_socks5(
     hedging: HedgingConfig,
     timeout: Duration,
 ) -> Result<(TcpStream, bool), NetError> {
-    let (tcp, hedged_win) = dial_tcp_hedged(proxy_host, proxy_port, hedging, timeout).await?;
-    let target = (strip_brackets(target_host).to_string(), target_port);
-    let fut = async {
-        let socks = match (username, password) {
-            (Some(u), Some(p)) if !u.is_empty() || !p.is_empty() => {
-                Socks5Stream::connect_with_password_and_socket(tcp, target, u, p).await
+    let username = username.map(|s| Zeroizing::new(s.to_string()));
+    let password = password.map(|s| Zeroizing::new(s.to_string()));
+    let target_host = target_host.to_string();
+    race_hedged_connect(proxy_host, proxy_port, hedging, timeout, move |addr| {
+        let username = username.clone();
+        let password = password.clone();
+        let target_host = target_host.clone();
+        async move {
+            let tcp = TcpStream::connect(addr)
+                .await
+                .map_err(|e| AttemptError::tcp(&e))?;
+            configure_tcp_socket(&tcp);
+            handshake_socks5(
+                tcp,
+                username.as_deref().map(String::as_str),
+                password.as_deref().map(String::as_str),
+                &target_host,
+                target_port,
+            )
+            .await
+            .map_err(AttemptError::proxy)
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn http_407_proxy_auth_failure_short_circuits_hedging_on_first_attempt() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_ref = accepts.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                accepts_ref.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                        .await;
+                });
             }
-            (Some(u), None) if !u.is_empty() => {
-                Socks5Stream::connect_with_password_and_socket(tcp, target, u, "").await
-            }
-            _ => Socks5Stream::connect_with_socket(tcp, target).await,
-        };
-        socks.map(|s| s.into_inner()).map_err(|e| {
-            let msg = e.to_string();
-            let is_auth = msg.to_ascii_lowercase().contains("auth");
-            if is_auth {
-                NetError::new(NetErrorCategory::Auth, format!("SOCKS5 代理认证失败: {msg}"))
-                    .with_retryable(false)
-            } else {
-                NetError::new(
-                    NetErrorCategory::Network,
-                    format!("SOCKS5 代理连接失败: {msg}"),
-                )
-                .with_zero_byte_connect(true)
-            }
-        })
-    };
-    let inner = tokio::time::timeout(timeout, fut)
+        });
+
+        let err = establish_http_tunnel(
+            "127.0.0.1",
+            addr.port(),
+            Some("Basic dXNlcjp3cm9uZw=="),
+            "api.example.com",
+            443,
+            HedgingConfig {
+                hedge_1_delay: Duration::from_millis(50),
+                hedge_2_delay: Duration::from_millis(100),
+                max_attempts: 3,
+            },
+            Duration::from_secs(2),
+        )
         .await
-        .map_err(|_| {
-            NetError::new(NetErrorCategory::Timeout, "SOCKS5 代理握手超时")
-                .with_zero_byte_connect(true)
-        })??;
-    Ok((inner, hedged_win))
+        .expect_err("expected 407 auth failure");
+
+        server.abort();
+        assert_eq!(err.category, NetErrorCategory::Auth);
+        assert!(!err.retryable);
+        assert_eq!(
+            accepts.load(Ordering::SeqCst),
+            1,
+            "407 proxy auth error must immediately abort hedging without backup attempts"
+        );
+    }
 }

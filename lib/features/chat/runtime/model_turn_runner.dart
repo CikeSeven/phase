@@ -411,6 +411,8 @@ class ModelTurnRunner {
     required ProviderRuntimeCredentials credentials,
     Map<String, dynamic>? personalizationSnapshot,
     bool isSteerRebuilt = false,
+    bool allowSilentFastRetry = false,
+    void Function()? onSilentFastRetry,
   }) async {
     final run = _run;
     final repository = _repository;
@@ -506,14 +508,17 @@ class ModelTurnRunner {
               ) ??
               request;
           await _consume(provider, request);
-          // 0 字节建连/首包前失败（网络切换/瞬时丢包）先静默 500ms 快速重连一次，
-          // 复用当前助手消息不刷屏报错、不消耗常规重试配额。
-          if (!_isTurnStopped &&
+          // 仅在尚未进入外层指数退避前，首次遇到可重试的 0 字节建连/首包前失败（网络切换/陈旧连接重置/瞬时丢包）时
+          // 静默 500ms 快速重连一次，复用当前助手消息不刷屏报错、不消耗常规重试配额；已进入退避的轮次不再重复快重。
+          if (allowSilentFastRetry &&
+              !_isTurnStopped &&
               _liveParts.isEmpty &&
               _streamError != null &&
+              _streamError!.retryable &&
               _streamError!.cause is ZeroByteConnectCause &&
               (_streamError!.category == ProviderErrorCategory.network ||
                   _streamError!.category == ProviderErrorCategory.timeout)) {
+            onSilentFastRetry?.call();
             _streamError = null;
             _responseComplete = false;
             _execution.updateActivity(
@@ -985,6 +990,7 @@ class ModelTurnRunner {
       var activeMessages = messages;
       var degradedVisualImages = false;
       var recoveredContext = false;
+      var usedSilentFastRetry = false;
       var retries = 0;
       var attemptParentId = parentId;
       for (var attempt = 0; ; attempt++) {
@@ -1002,6 +1008,8 @@ class ModelTurnRunner {
           personalizationSnapshot: context.personalizationDiagnostics
               ?.toSafeMetadataJson(),
           isSteerRebuilt: isSteerRebuilt,
+          allowSilentFastRetry: retries == 0 && !usedSilentFastRetry,
+          onSilentFastRetry: () => usedSilentFastRetry = true,
         );
         if (isCancelled || turn.cancelled || turn.steered) return turn;
         final error = _streamError;
