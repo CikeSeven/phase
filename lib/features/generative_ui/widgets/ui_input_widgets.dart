@@ -218,7 +218,12 @@ class UiInputNodeWidget extends StatelessWidget {
             fallback: node.textContent ?? '执行',
             extra: extraScope,
           );
-    final variant = (node.literalString('variant') ?? 'primary')
+    final variant = controller
+        .evalString(
+          node.attr('variant'),
+          fallback: 'primary',
+          extra: extraScope,
+        )
         .trim()
         .toLowerCase();
     final iconName = isPlayToggle
@@ -257,8 +262,8 @@ class UiInputNodeWidget extends StatelessWidget {
         onTap: disabled ? null : onTap,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: 40,
-            minWidth: fullWidth ? double.infinity : 0,
+            minHeight: 44,
+            minWidth: fullWidth ? double.infinity : 44,
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
@@ -277,8 +282,7 @@ class UiInputNodeWidget extends StatelessWidget {
                 Flexible(
                   child: Text(
                     label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 13,
                       height: 18 / 13,
@@ -298,15 +302,7 @@ class UiInputNodeWidget extends StatelessWidget {
   void _dispatchAction(BuildContext context, UiActionKind kind) {
     switch (kind) {
       case UiActionKind.set:
-        final target =
-            node.literalString('target') ?? node.literalString('bind');
-        if (target != null && target.isNotEmpty) {
-          final val = controller.evalAttr(
-            node.attr('value'),
-            extra: extraScope,
-          );
-          controller.setField(target, val);
-        }
+        controller.applySet(node, extra: extraScope);
       case UiActionKind.reset:
         controller.resetToInitial();
       case UiActionKind.play:
@@ -487,7 +483,7 @@ class UiInputNodeWidget extends StatelessWidget {
                       }
                     },
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 34),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -496,18 +492,21 @@ class UiInputNodeWidget extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        opt.label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 18 / 13,
-                          fontWeight:
-                              !isFollowup && selectedSet.contains(opt.value)
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: !isFollowup && selectedSet.contains(opt.value)
-                              ? qy.onInkBtn
-                              : qy.ink,
+                      Flexible(
+                        child: Text(
+                          opt.label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 18 / 13,
+                            fontWeight:
+                                !isFollowup && selectedSet.contains(opt.value)
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color:
+                                !isFollowup && selectedSet.contains(opt.value)
+                                ? qy.onInkBtn
+                                : qy.ink,
+                          ),
                         ),
                       ),
                       if (isFollowup) ...[

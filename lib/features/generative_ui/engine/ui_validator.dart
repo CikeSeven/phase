@@ -286,6 +286,10 @@ class UiValidator {
         ),
     ];
 
+    if ((spec.name, cleanAttrs['test']) case ('If', UiExprValue(:final expr))) {
+      _linkLegacyQuizReset(doc, expr, validKids);
+    }
+
     return node.copyWith(
       type: spec.name,
       attrs: cleanAttrs,
@@ -294,4 +298,55 @@ class UiValidator {
       nodeError: nodeError,
     );
   }
+
+  // 旧版 set 只能修改一个字段。仅兼容同一答后分支中成对出现的显式清除和
+  // 循环切题动作，且题号须关联答案数组；不按题目文案、变量名或界面 id 猜测。
+  static void _linkLegacyQuizReset(
+    UiDocument doc,
+    String test,
+    List<UiNode> children,
+  ) {
+    final actions = children.where(
+      (n) =>
+          n.nodeError == null &&
+          (n.type == 'Button' || n.type == 'Action') &&
+          (n.literalString('action') ?? n.literalString('kind')) == 'set',
+    );
+    final guard = test.replaceAll(_spaces, '');
+    if (!guard.endsWith('!=-1')) return;
+    final field = guard.substring(0, guard.length - '!=-1'.length);
+    final choice = doc.stateByName(field);
+    if (choice == null || choice.initial != -1) return;
+    final canClear = actions.any(
+      (n) =>
+          n.literalString('target') == field &&
+          n.literalNum('value') == choice.initial,
+    );
+    if (!canClear) return;
+
+    for (final action in actions) {
+      final index = action.literalString('target');
+      if (index == null || index == field) continue;
+      final state = doc.stateByName(index);
+      final max = state?.max;
+      if (state?.min != 0 || max == null || !max.isFinite) continue;
+      final step = action.attr('value');
+      if (step is! UiExprValue ||
+          step.expr.replaceAll(_spaces, '') !=
+              '($index+1)%${max.toInt() + 1}') {
+        continue;
+      }
+      final indexed = doc.computeds.any((c) {
+        final lookup = c.expr.replaceAll(_spaces, '');
+        return lookup.startsWith('at([') && lookup.endsWith('],$index)');
+      });
+      if (indexed) {
+        children[children.indexOf(action)] = action.copyWith(
+          resetOnSet: choice,
+        );
+      }
+    }
+  }
+
+  static final _spaces = RegExp(r'\s+');
 }

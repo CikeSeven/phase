@@ -370,7 +370,7 @@ class _UiBlockHostState extends State<UiBlockHost> {
                               Flexible(
                                 child: Text(
                                   title,
-                                  maxLines: 1,
+                                  maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: QiaoyueTypography.serif(
                                     fontSize: 16,

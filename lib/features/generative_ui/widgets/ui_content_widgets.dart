@@ -487,8 +487,6 @@ class UiContentNodeWidget extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
                 height: 15 / 11,
@@ -670,23 +668,19 @@ class UiContentNodeWidget extends StatelessWidget {
         if (label.isNotEmpty || trailingText.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
               children: [
-                if (label.isNotEmpty)
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 17 / 12,
-                        color: qy.ink2,
-                      ),
-                    ),
-                  )
-                else
-                  const Spacer(),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 17 / 12,
+                    color: qy.ink2,
+                  ),
+                ),
                 if (trailingText.isNotEmpty)
                   Text(
                     trailingText,

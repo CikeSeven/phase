@@ -44,6 +44,24 @@ Widget _wrap(
 }
 
 void main() {
+  testWidgets('含装饰符和分式的表格可在窄屏大字下渲染表头及正文', (tester) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const text = r'''
+| $\overline{ABC}$ | 结果 |
+| --- | --- |
+| 12345 | $\frac{a_1^2}{\sqrt{b+1}}$ |
+| $\vec{a}$ | $\underline{ABC}$ |
+''';
+    await tester.pumpWidget(
+      _wrap(const ChatMarkdown(text: text), textScale: 1.8),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Math), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
+  });
+
   group('All 16 Block Formats Rendering (Light / Dark / 2.0x TextScale)', () {
     const comprehensiveDoc = r'''
 # 一级标题 H1

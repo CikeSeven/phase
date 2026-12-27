@@ -50,6 +50,7 @@ class UiNode {
     this.isInteractive = false,
     this.isClosed = true,
     this.nodeError,
+    this.resetOnSet,
     this.diagnostics = const [],
   });
 
@@ -72,6 +73,10 @@ class UiNode {
 
   /// 单节点局部校验错误；非空时该子树独立降级为赭色提示条。
   final String? nodeError;
+
+  /// 旧版循环题切换索引时要一并恢复初值的选择字段，由校验器从同分支的清除动作确定。
+  final UiStateDecl? resetOnSet;
+
   final List<UiDiagnostic> diagnostics;
 
   UiAttrValue? attr(String name) => attrs[name];
@@ -117,6 +122,7 @@ class UiNode {
     bool? isInteractive,
     bool? isClosed,
     String? nodeError,
+    UiStateDecl? resetOnSet,
     List<UiDiagnostic>? diagnostics,
   }) => UiNode(
     key: key ?? this.key,
@@ -128,6 +134,7 @@ class UiNode {
     isInteractive: isInteractive ?? this.isInteractive,
     isClosed: isClosed ?? this.isClosed,
     nodeError: nodeError ?? this.nodeError,
+    resetOnSet: resetOnSet ?? this.resetOnSet,
     diagnostics: diagnostics ?? this.diagnostics,
   );
 }

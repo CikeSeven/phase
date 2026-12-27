@@ -428,40 +428,56 @@ class UiBlockController extends ChangeNotifier {
     return fallback;
   }
 
-  /// 更新单个局部状态字段并节流落库。
+  /// 有目标时对象本身是字段值；无目标的对象则是用同一个旧作用域求出的整批更新。
+  void applySet(UiNode node, {Map<String, Object?> extra = const {}}) {
+    final target = node.literalString('target') ?? node.literalString('bind');
+    try {
+      final value = evalAttr(node.attr('value'), extra: extra);
+      if (target != null && target.isNotEmpty) {
+        final reset = node.resetOnSet;
+        _setFields({target: value, ?reset?.name: reset?.initial});
+      } else if (value is Map<String, Object?> &&
+          value.keys.every((name) => _doc.stateByName(name) != null)) {
+        _setFields(value);
+      } else {
+        throw const UiExprException('批量赋值需要已声明的状态字段');
+      }
+    } on UiExprException catch (e) {
+      // 点击发生在组件构建边界之外。求值失败保留整份旧状态，并记录到卡片诊断。
+      recordRuntimeDiagnostic(
+        UiDiagnostic(
+          severity: UiDiagnosticSeverity.error,
+          message: '赋值失败：${e.message}',
+          nodeKey: node.key,
+          code: 'runtime_set_error',
+        ),
+      );
+    }
+  }
+
   void setField(
     String name,
     Object? value, {
     bool clampNumeric = true,
     bool persist = true,
+  }) => _setFields({name: value}, clampNumeric: clampNumeric, persist: persist);
+
+  /// 一次动作只发布一个完整快照，避免切题时用旧答案判新题，或把中间状态写入历史。
+  void _setFields(
+    Map<String, Object?> updates, {
+    bool clampNumeric = true,
+    bool persist = true,
   }) {
     if (_submitted) return;
-    final decl = _doc.stateByName(name);
-    var next = value;
-    if (clampNumeric && decl != null && decl.type == UiStateType.number) {
-      final numVal = value is num
-          ? value.toDouble()
-          : double.tryParse(value?.toString().trim() ?? '');
-      if (numVal != null && numVal.isFinite) {
-        var clamped = numVal;
-        if (decl.min != null && clamped < decl.min!) clamped = decl.min!;
-        if (decl.max != null && clamped > decl.max!) clamped = decl.max!;
-        if (decl.step != null && decl.step! > 0) {
-          final base = decl.min ?? 0.0;
-          final steps = ((clamped - base) / decl.step!).round();
-          clamped = base + steps * decl.step!;
-          // 规避 IEEE 754 浮点尾数漂移（如 3.2000000000000002）
-          clamped = double.parse(clamped.toStringAsPrecision(10));
-          if (decl.min != null && clamped < decl.min!) clamped = decl.min!;
-          if (decl.max != null && clamped > decl.max!) clamped = decl.max!;
-        }
-        next = clamped;
-      }
+    var changed = false;
+    for (final MapEntry(key: name, value: value) in updates.entries) {
+      final next = clampNumeric ? _normalizeField(name, value) : value;
+      if (_valuesEqual(_values[name], next)) continue;
+      _values[name] = next;
+      _fieldErrors.remove(name);
+      changed = true;
     }
-
-    if (_valuesEqual(_values[name], next)) return;
-    _values[name] = next;
-    _fieldErrors.remove(name);
+    if (!changed) return;
     if (_migrationSummary != null) {
       _modifiedAfterMigration = true;
     }
@@ -472,6 +488,28 @@ class UiBlockController extends ChangeNotifier {
       onLiveStateChanged?.call(buildStateRecord());
       _schedulePersist();
     }
+  }
+
+  Object? _normalizeField(String name, Object? value) {
+    final decl = _doc.stateByName(name);
+    if (decl == null || decl.type != UiStateType.number) return value;
+    final number = value is num
+        ? value.toDouble()
+        : double.tryParse(value?.toString().trim() ?? '');
+    if (number == null || !number.isFinite) return value;
+    double clamp(double v) {
+      if (decl.min != null && v < decl.min!) return decl.min!;
+      if (decl.max != null && v > decl.max!) return decl.max!;
+      return v;
+    }
+
+    final clamped = clamp(number);
+    final step = decl.step;
+    if (step == null || step <= 0) return clamped;
+    final base = decl.min ?? 0.0;
+    final steps = ((clamped - base) / step).round();
+    // 对齐步长后可能超过不整除的上界，同时消除 IEEE 754 尾数漂移。
+    return clamp(double.parse((base + steps * step).toStringAsPrecision(10)));
   }
 
   /// 恢复所有局部字段到当前版本默认值。

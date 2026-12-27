@@ -6,6 +6,7 @@ import 'package:phase/features/generative_ui/engine/ui_parser.dart';
 import 'package:phase/features/generative_ui/engine/ui_prompt_spec.dart';
 import 'package:phase/features/generative_ui/engine/ui_validator.dart';
 import 'package:phase/features/generative_ui/models/ui_document.dart';
+import 'package:phase/features/generative_ui/models/ui_node.dart';
 
 void main() {
   const sampleCard = '''
@@ -41,6 +42,32 @@ void main() {
       expect(ui.form, 'card');
       expect(ui.status, GeneratedUiStatus.ready);
       expect(ui.summary, contains('4,546'));
+    });
+
+    test('公式保留矩阵换行与分组，普通赋值仍可插值，非法动态表达式仍隔离', () {
+      const xml = r'''
+<phase-ui id="matrix">
+  <state name="source" type="string" initial="\begin{matrix}a\\b\end{matrix}"/>
+  <state name="name" type="string" initial=""/>
+  <Action kind="set" target="source" value="\begin{matrix}c\\d\end{matrix}"/>
+  <Button action="set" target="name" value="第 {i+1} 题"/>
+  <Math tex={source}/>
+  <Math value="\begin{matrix}e\\f\end{matrix}"/>
+  <Math value={unknown(1)}/>
+</phase-ui>''';
+      final doc = UiValidator().validate(UiParser.parseDocument(xml));
+      expect(doc.states.first.initial, r'\begin{matrix}a\\b\end{matrix}');
+      expect(
+        doc.children.first.literalString('value'),
+        r'\begin{matrix}c\\d\end{matrix}',
+      );
+      expect(doc.children[1].attr('value'), isA<UiTemplateValue>());
+      expect(
+        doc.children[3].literalString('value'),
+        r'\begin{matrix}e\\f\end{matrix}',
+      );
+      expect(doc.children.last.nodeError, isNotNull);
+      expect(doc.diagnostics.single.code, 'invalid_expr');
     });
 
     test('逐字符流式切分时，未闭合前缀不会泄露到正文且最终结构一致', () {

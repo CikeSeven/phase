@@ -101,7 +101,7 @@ abstract final class UiPromptSpec {
         '- 状态：`<state name type="number|string|boolean|list|object" initial min max step options perceive unit required/>`；`<computed name label unit perceive expr/>`。',
       )
       ..writeln(
-        '- 表达式：双引号支持 `{expr}` 插值，动态值用 `{expr}`（算术/比较/三元/`??`/数组/对象/箭头/反引号模板）；`options` 支持 `"a,b"`/`["a","b"]`/`[{label,value}]`。',
+        '- 表达式：双引号支持 `{expr}` 插值，Math 公式和绑定的预设值按原文读取，动态值用 `{expr}`（算术/比较/三元/`??`/数组/对象/箭头/反引号模板）；`options` 支持 `"a,b"`/`["a","b"]`/`[{label,value}]`。',
       )
       ..writeln(
         '- 函数：abs/min/max/clamp/round/floor/ceil/sqrt/pow/sin/cos/tan/rad/deg/isFinite；pmt(r,nper,pv)/fv(r,nper,pmt,pv)/fixed(x,d)/formatNumber(x,d=0)/percent(x,d=1)/str/rgb/hex/hsl；range/sum/avg/count/filter/map/sortBy/take/join/at。',
@@ -132,7 +132,7 @@ abstract final class UiPromptSpec {
 
     buf
       ..writeln(
-        '动作：Button(action)/Action(kind) 支持 set(target,value)|reset|play(target,step,intervalMs,pauseLabel)|pause|step(target,step)|copy(value)|openUrl(url)|submit|followup(prompt)。',
+        '动作：Button(action)/Action(kind) 支持 set(target,value)|reset|play(target,step,intervalMs,pauseLabel)|pause|step(target,step)|copy(value)|openUrl(url)|submit|followup(prompt)。多字段同时赋值用 `action="set" value={{q:q+1,a:-1}}`（切题时清空选择）。',
       )
       ..writeln('示例：')
       ..write(coreExample);

@@ -13,7 +13,9 @@ abstract final class UiColorResolver {
   static Color? resolve(String? raw, QiaoyueColors qy) {
     if (raw == null) return null;
     final key = raw.trim().toLowerCase();
-    if (key.isEmpty || key == 'none' || key == 'transparent') {
+    // evalString 将缺省属性转为空串，只有显式透明色才应覆盖组件的主题色。
+    if (key.isEmpty) return null;
+    if (key == 'none' || key == 'transparent') {
       return Colors.transparent;
     }
 

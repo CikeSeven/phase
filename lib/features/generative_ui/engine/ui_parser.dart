@@ -569,7 +569,10 @@ abstract final class UiParser {
 
   static int _findCloseTag(String src, int from) => src.indexOf(closeTag, from);
 
-  static Map<String, UiAttrValue> _parseAttributes(String raw) {
+  static Map<String, UiAttrValue> _parseAttributes(
+    String raw, {
+    String tag = '',
+  }) {
     final attrs = <String, UiAttrValue>{};
     var i = 0;
     while (i < raw.length) {
@@ -606,12 +609,22 @@ abstract final class UiParser {
       final ch = raw[i];
       final closingQuote = _closingQuoteFor(ch);
       if (closingQuote != null) {
+        // TeX 分组与模板插值共用大括号。静态公式、初值按原文读取，动态公式用 value={expr}。
+        // 动作的目标字段可能在后面才绑定到 Math，等整棵树解析完再决定是否插值。
+        final literal = switch (tag) {
+          'math' => name == 'value' || name == 'tex' || name == 'expr',
+          'state' => name == 'initial',
+          'button' || 'action' => name == 'value',
+          _ => false,
+        };
         i++;
         final buf = StringBuffer();
         while (i < raw.length && raw[i] != closingQuote) {
           if (raw[i] == r'\' && i + 1 < raw.length) {
             final nxt = raw[i + 1];
             if (nxt == closingQuote || nxt == ch || nxt == r'\') {
+              // 双反斜杠可表示矩阵换行，成对消费，避免尾部第二个反斜杠吞掉结束引号。
+              if (literal && nxt == r'\') buf.write(nxt);
               buf.write(nxt);
               i += 2;
               continue;
@@ -621,7 +634,9 @@ abstract final class UiParser {
         }
         if (i < raw.length) i++;
         final decoded = _decodeEntities(buf.toString());
-        attrs[name] = _parseStringAttr(decoded);
+        attrs[name] = literal
+            ? UiLiteralValue(decoded)
+            : _parseStringAttr(decoded);
       } else if (ch == '{') {
         final end = _findMatchingBrace(raw, i);
         if (end == -1) break;
@@ -794,15 +809,34 @@ class _XmlBodyParser {
   int _pos = 0;
   int nodeCount = 0;
 
+  final _mathBindings = <String>{};
+  final _actionAttrs = <Map<String, UiAttrValue>>[];
+
   List<UiNode> parseChildren({
     required String pathPrefix,
     required int depth,
     String? stopTag,
-  }) => _parseChildrenWithStatus(
-    pathPrefix: pathPrefix,
-    depth: depth,
-    stopTag: stopTag,
-  ).nodes;
+  }) {
+    final result = _parseChildrenWithStatus(
+      pathPrefix: pathPrefix,
+      depth: depth,
+      stopTag: stopTag,
+    );
+    for (final attrs in _actionAttrs) {
+      final target = UiParser._asString(attrs['target'] ?? attrs['bind']);
+      final kind = UiParser._asString(attrs['action'] ?? attrs['kind']);
+      if (_mathBindings.contains(target) && (kind == null || kind == 'set')) {
+        continue;
+      }
+      final value = attrs['value'];
+      if (value case UiLiteralValue(value: final String text)) {
+        attrs['value'] = UiParser._parseStringAttr(
+          text.replaceAll(r'\\', r'\'),
+        );
+      }
+    }
+    return result.nodes;
+  }
 
   ({List<UiNode> nodes, bool matchedStopTag}) _parseChildrenWithStatus({
     required String pathPrefix,
@@ -897,7 +931,14 @@ class _XmlBodyParser {
 
       final selfClosing = tagEnd > _pos && src[tagEnd - 1] == '/';
       final attrStr = src.substring(_pos, selfClosing ? tagEnd - 1 : tagEnd);
-      final attrs = UiParser._parseAttributes(attrStr);
+      final tag = tagName.toLowerCase();
+      final attrs = UiParser._parseAttributes(attrStr, tag: tag);
+      if (tag == 'math') {
+        final formula = attrs['tex'] ?? attrs['value'] ?? attrs['expr'];
+        if (formula case UiExprValue(:final expr)) _mathBindings.add(expr);
+      } else if (tag == 'button' || tag == 'action') {
+        _actionAttrs.add(attrs);
+      }
       _pos = tagEnd + 1;
 
       if (nodeCount >= UiResourceLimits.maxNodes) {

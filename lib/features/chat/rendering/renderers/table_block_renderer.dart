@@ -124,6 +124,23 @@ class _ChatMarkdownTableViewState extends State<ChatMarkdownTableView> {
     };
   }
 
+  // 部分 TeX 装饰符用 LayoutBuilder 绘制，不能参与 Table 的固有尺寸测量。
+  // 仅为含行内公式的列预留随字号缩放的宽度，普通列继续按内容收紧。
+  Map<int, TableColumnWidth> _mathColumnWidths(double fontSize) {
+    final table = widget.payload;
+    final width = FixedColumnWidth((fontSize * 10 + 24).clamp(56.0, 280.0));
+    final widths = <int, TableColumnWidth>{};
+    for (final row in [table.headers, ...table.rows]) {
+      for (var col = 0; col < row.length; col++) {
+        if (!widths.containsKey(col) &&
+            row[col].inlines.any((item) => item is InlineMathIR)) {
+          widths[col] = width;
+        }
+      }
+    }
+    return widths;
+  }
+
   @override
   Widget build(BuildContext context) {
     final qy = context.qy;
@@ -215,6 +232,9 @@ class _ChatMarkdownTableViewState extends State<ChatMarkdownTableView> {
               ),
               ChatMarkdownScrollView(
                 child: Table(
+                  columnWidths: _mathColumnWidths(
+                    MediaQuery.textScalerOf(context).scale(cellStyle.fontSize!),
+                  ),
                   defaultColumnWidth: const IntrinsicColumnWidth(),
                   border: TableBorder(
                     top: BorderSide(color: qy.line, width: 1),
