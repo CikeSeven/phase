@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:phase/core/error/failure.dart';
 import 'package:phase/data/models/api_protocol.dart';
 import 'package:phase/data/models/attachment.dart';
@@ -530,5 +531,173 @@ void main() {
       }),
       startsWith('gemini-3-pro-image-preview'),
     );
+  });
+
+  test('GIF 参考图自动提取首帧转 JPEG 或 PNG，并拒绝损坏 GIF 及 GIF 蒙版', () async {
+    final tempDir = Directory.systemTemp.createTempSync('phase_img_gif_ref_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    // 1. 多帧不透明 GIF：首帧红色、次帧蓝色。
+    final anim = img.Image(width: 12, height: 10)
+      ..clear(img.ColorRgb8(230, 30, 30));
+    anim.addFrame(
+      img.Image(width: 12, height: 10)..clear(img.ColorRgb8(30, 30, 230)),
+    );
+    final animFile = File('${tempDir.path}/anim.gif')
+      ..writeAsBytesSync(img.encodeGif(anim));
+
+    // 2. 带透明背景的 GIF 贴纸（索引 0 为透明色）。
+    final stickerPalette = img.PaletteUint8(2, 4)
+      ..setRgba(0, 0, 0, 0, 0)
+      ..setRgba(1, 40, 180, 220, 255);
+    final sticker = img.Image(
+      width: 10,
+      height: 10,
+      numChannels: 1,
+      palette: stickerPalette,
+    );
+    for (var y = 0; y < 10; y++) {
+      for (var x = 0; x < 10; x++) {
+        final inside = x >= 2 && x < 8 && y >= 2 && y < 8;
+        sticker.setPixelIndex(x, y, inside ? 1 : 0);
+      }
+    }
+    final stickerFile = File('${tempDir.path}/sticker.gif')
+      ..writeAsBytesSync(img.encodeGif(sticker));
+
+    // 3. 仅有 GIF89a 魔数头的损坏文件。
+    final brokenBytes = Uint8List.fromList(const [
+      0x47,
+      0x49,
+      0x46,
+      0x38,
+      0x39,
+      0x61,
+      0x0a,
+      0x00,
+      0x0a,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+    ]);
+    final brokenFile = File('${tempDir.path}/broken.gif')
+      ..writeAsBytesSync(brokenBytes);
+
+    final ctx = ToolContext(
+      conversationId: 'c1',
+      runId: 'r1',
+      toolCallId: 'tc-gif-ref',
+      storage: _FakeStorage(),
+      attachments: [
+        Attachment(
+          id: 'att-anim',
+          conversationId: 'c1',
+          kind: AttachmentKind.image,
+          name: 'anim.gif',
+          mimeType: 'image/gif',
+          size: animFile.lengthSync(),
+          localPath: animFile.path,
+          createdAt: DateTime.now(),
+        ),
+        Attachment(
+          id: 'att-sticker',
+          conversationId: 'c1',
+          kind: AttachmentKind.image,
+          name: 'sticker.gif',
+          mimeType: 'image/gif',
+          size: stickerFile.lengthSync(),
+          localPath: stickerFile.path,
+          createdAt: DateTime.now(),
+        ),
+        Attachment(
+          id: 'att-broken',
+          conversationId: 'c1',
+          kind: AttachmentKind.image,
+          name: 'broken.gif',
+          mimeType: 'image/gif',
+          size: brokenBytes.length,
+          localPath: brokenFile.path,
+          createdAt: DateTime.now(),
+        ),
+      ],
+    );
+
+    List<MediaInputImage> capturedRefs = const [];
+    final tool = ImageGenerationTool(
+      _StubImageRepository((_, req) async {
+        capturedRefs = req.referenceImages;
+        return ImageGenerationResult(
+          images: [
+            (
+              bytes: _samplePng,
+              mimeType: 'image/png',
+              extension: 'png',
+              width: 1024,
+              height: 768,
+            ),
+          ],
+        );
+      }),
+      binding,
+    );
+
+    final ok = await tool.execute(
+      const {
+        'prompt': '基于这两张动图首帧融合一张海报',
+        'reference_images': ['anim.gif', 'sticker.gif'],
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(ok.ok, isTrue);
+    expect(capturedRefs.length, 2);
+
+    // 不透明 GIF 转 JPEG，后缀同步为 .jpg 且内容为首帧红色。
+    final first = capturedRefs[0];
+    expect(first.mimeType, 'image/jpeg');
+    expect(first.fileName, 'anim.jpg');
+    expect(first.width, 12);
+    expect(first.height, 10);
+    final firstDecoded = img.decodeJpg(first.bytes)!;
+    expect(firstDecoded.getPixel(5, 5).r, greaterThan(180));
+    expect(firstDecoded.getPixel(5, 5).b, lessThan(80));
+
+    // 透明 GIF 转 PNG，后缀同步为 .png 且保留透明像素。
+    final second = capturedRefs[1];
+    expect(second.mimeType, 'image/png');
+    expect(second.fileName, 'sticker.png');
+    expect(second.width, 10);
+    expect(second.height, 10);
+    final secondDecoded = img.decodePng(second.bytes)!;
+    expect(secondDecoded.getPixel(0, 0).a, 0);
+    expect(secondDecoded.getPixel(5, 5).a, 255);
+
+    // GIF 不可作为局部重绘蒙版（蒙版须为透明 PNG）。
+    final gifMask = await tool.execute(
+      const {
+        'prompt': '重绘',
+        'reference_images': ['anim.gif'],
+        'mask_image': 'sticker.gif',
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(gifMask.ok, isFalse);
+    final maskErr = jsonDecode(gifMask.content) as Map<String, dynamic>;
+    expect(maskErr['error'], contains('PNG'));
+
+    // 损坏 GIF 返回用户可读错误。
+    final broken = await tool.execute(
+      const {
+        'prompt': '重绘',
+        'reference_images': ['broken.gif'],
+      },
+      ctx,
+      RunCancellation(),
+    );
+    expect(broken.ok, isFalse);
+    final brokenErr = jsonDecode(broken.content) as Map<String, dynamic>;
+    expect(brokenErr['error'], contains('无法识别'));
   });
 }

@@ -13,7 +13,8 @@ import '../tools/tool.dart';
 ///
 /// - 优先匹配当前会话附件（ID 或文件名）；
 /// - 其次经 [ToolContext.fileAccess] 读取工作区文件（遵循工作区安全边界）；
-/// - 校验 PNG / JPEG / WebP 魔数，过大参考图自动压缩（蒙版图保留 PNG 不破坏透明通道）。
+/// - 校验 PNG / JPEG / WebP / GIF 魔数：GIF 自动提取首帧转为 PNG 或 JPEG，
+///   过大参考图自动压缩（蒙版图保留 PNG 不破坏透明通道）。
 class MediaReferenceLoader {
   const MediaReferenceLoader._();
 
@@ -100,8 +101,9 @@ class MediaReferenceLoader {
           'image/png',
           'image/jpeg',
           'image/webp',
+          'image/gif',
         }.contains(header.mimeType)) {
-      throw OperationFailure('参考图「$fileName」须为有效的 PNG、JPEG 或 WebP 图片');
+      throw OperationFailure('参考图「$fileName」须为有效的 PNG、JPEG、WebP 或 GIF 图片');
     }
     if (requirePng && header.mimeType != 'image/png') {
       throw OperationFailure('局部重绘蒙版「$fileName」须为带透明通道的 PNG 图片');
@@ -112,11 +114,13 @@ class MediaReferenceLoader {
     var width = header.width;
     var height = header.height;
 
+    final isGif = finalMime == 'image/gif';
     final compressThreshold = _compressThresholdForBatch(batchCount);
-    if (!requirePng && finalBytes.length > compressThreshold) {
+    if (!requirePng && (isGif || finalBytes.length > compressThreshold)) {
       final processed = await AttachmentImageProcessor().process(
         finalBytes,
         finalMime,
+        rasterizeGif: isGif,
       );
       cancellation.throwIfCancelled();
       finalBytes = Uint8List.fromList(processed.bytes);
@@ -165,8 +169,16 @@ class MediaReferenceLoader {
     final clean = p.basename(name).trim();
     if (clean.isEmpty) return 'reference$ext';
     final currentExt = p.extension(clean).toLowerCase();
-    if (const {'.png', '.jpg', '.jpeg', '.webp'}.contains(currentExt)) {
-      return clean;
+    final matchesMime = switch (mimeType) {
+      'image/png' => currentExt == '.png',
+      'image/webp' => currentExt == '.webp',
+      'image/jpeg' => currentExt == '.jpg' || currentExt == '.jpeg',
+      _ => false,
+    };
+    if (matchesMime) return clean;
+    if (const {'.gif', '.png', '.jpg', '.jpeg', '.webp'}.contains(currentExt)) {
+      final stem = p.basenameWithoutExtension(clean).trim();
+      return '${stem.isEmpty ? 'reference' : stem}$ext';
     }
     return '$clean$ext';
   }

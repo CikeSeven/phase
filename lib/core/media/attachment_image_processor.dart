@@ -20,11 +20,15 @@ class AttachmentImageProcessor {
   static const maxBase64Bytes = 4.5 * 1024 * 1024;
 
   /// 处理图片字节，返回（处理后的字节, mimeType）。
+  ///
+  /// 默认保留 GIF 动图；当 [rasterizeGif] 为 `true`（如生图 / 生视频参考图）时，
+  /// 提取 GIF 首帧并按是否含透明像素转码为静态 PNG 或 JPEG。
   Future<({List<int> bytes, String mimeType})> process(
     List<int> bytes,
-    String mimeType,
-  ) async {
-    if (mimeType == 'image/gif') {
+    String mimeType, {
+    bool rasterizeGif = false,
+  }) async {
+    if (mimeType == 'image/gif' && !rasterizeGif) {
       if (bytes.length * 4 / 3 > maxBase64Bytes) {
         throw const OperationFailure('GIF 图片过大，无法发送');
       }
@@ -43,7 +47,7 @@ class AttachmentImageProcessor {
     }
     return _encodeImage(
       decoded,
-      hasAlpha: decoded.numChannels > 3 && _imageHasTransparentPixel(decoded),
+      hasAlpha: decoded.hasAlpha && _imageHasTransparentPixel(decoded),
     );
   }
 
@@ -143,9 +147,9 @@ class AttachmentImageProcessor {
         height: current.width >= current.height ? null : maxDimension,
       );
     }
-    // 带透明像素用 PNG，其余 JPEG；仍超限就继续降档。
+    // 带透明像素用单帧 PNG，其余 JPEG；仍超限就继续降档。
     List<int> encoded = hasAlpha
-        ? img.encodePng(current)
+        ? img.encodePng(current, singleFrame: true)
         : img.encodeJpg(current, quality: 85);
     var resultMime = hasAlpha ? 'image/png' : 'image/jpeg';
     if (encoded.length * 4 / 3 > maxBase64Bytes) {
@@ -164,10 +168,12 @@ class AttachmentImageProcessor {
   }
 
   /// image 包对损坏内容可能抛 RangeError 而不是返回 null，统一归为无法识别。
+  /// 固定 `frame: 0` 只解码首帧，避免多帧 GIF 展开全部帧引发额外内存开销或输出 APNG。
   img.Image? _decodeWithImagePackage(Uint8List bytes) {
     try {
-      final decoded = img.decodeImage(bytes);
-      return decoded == null ? null : img.bakeOrientation(decoded);
+      final decoded = img.decodeImage(bytes, frame: 0);
+      if (decoded == null || !decoded.isValid) return null;
+      return img.bakeOrientation(decoded);
     } on Object {
       return null;
     }
