@@ -1,5 +1,4 @@
-# Keep Android JNI helper classes invoked from Rust `rustls-platform-verifier`.
--keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
-
-# Keep Android JNI bridge entrypoints called into/from `libphase_core.so`.
+# Keep Android JNI bridge entrypoints and TLS certificate verifier invoked from `libphase_core.so`.
 -keep, includedescriptorclasses class app.xiangyue.phase.nativecore.PhaseCoreNative { *; }
+-keep, includedescriptorclasses class app.xiangyue.phase.nativecore.AndroidCertificateVerifier { *; }
+-keep, includedescriptorclasses class app.xiangyue.phase.nativecore.AndroidCertVerificationResult { *; }

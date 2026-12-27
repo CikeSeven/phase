@@ -100,8 +100,9 @@ internal class NetworkStateTracker {
 
 /**
  * Process-wide JNI bridge into `libphase_core.so` for:
- * 1. Initializing `rustls-platform-verifier` with the Android Application [Context] so TLS
- *    validates against Android TrustManager & user-installed enterprise CAs.
+ * 1. Initializing [AndroidCertificateVerifier] JNI bindings so Rust TLS validates chains against
+ *    Android `AndroidCAStore` / `X509TrustManagerExtensions` (system + user/enterprise CAs)
+ *    without blocking online HTTP CRL fetches.
  * 2. Registering a process-wide [ConnectivityManager.NetworkCallback] that survives outside
  *    foreground service runs, immediately evicting half-open Rust HTTP/2 sockets on network
  *    switches (Wi-Fi <-> 5G / VPN / Doze / validation recovery) and pushing live system HTTP proxy updates.

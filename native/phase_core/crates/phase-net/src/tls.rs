@@ -1,7 +1,8 @@
 //! Process-wide rustls TLS configuration with weak-network resilience:
-//! - On Android, wraps `rustls-platform-verifier` (supporting system CAs, user/enterprise CAs,
-//!   and Android TrustManager) with:
-//!   1. `tokio::task::block_in_place` isolation so synchronous JNI / online CRL checks never starve
+//! - On Android, wraps `AndroidPlatformVerifier` (Android `AndroidCAStore` +
+//!   `X509TrustManagerExtensions`, supporting system CAs, user/enterprise CAs, and offline
+//!   stapled OCSP checks without synchronous online HTTP CRL downloads) with:
+//!   1. `tokio::task::block_in_place` isolation so synchronous JNI trust-store calls never starve
 //!      Tokio async worker threads or delay cancellation/timeouts.
 //!   2. A bounded short-TTL (3 min) verified-chain cache keyed by exact
 //!      `(normalized_server_name, cert_chain_der)` with wall-clock jump protection, bypassing cache
@@ -255,12 +256,12 @@ fn build_webpki_config() -> Arc<ClientConfig> {
 #[cfg(target_os = "android")]
 #[allow(deprecated)]
 fn build_platform_config() -> Option<Arc<ClientConfig>> {
-    use rustls_platform_verifier::Verifier;
+    use crate::android_tls::AndroidPlatformVerifier;
     ensure_crypto_provider();
     let provider = rustls::crypto::CryptoProvider::get_default()
         .cloned()
         .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
-    let inner = Arc::new(Verifier::new(provider.clone()).ok()?);
+    let inner = Arc::new(AndroidPlatformVerifier::new(provider.clone())?);
     let resilient = Arc::new(ResilientCertVerifier::new(
         inner,
         VERIFIED_CERT_CACHE_TTL,
@@ -283,9 +284,10 @@ fn build_platform_config() -> Option<Arc<ClientConfig>> {
 
 /// Returns the shared process-wide rustls `ClientConfig` (ALPN h2 + http/1.1).
 ///
-/// On Android, after `refresh_platform_tls()` is invoked from `PhaseApplication.onCreate()`
-/// JNI initialization, this automatically uses `rustls-platform-verifier` wrapped in
-/// [ResilientCertVerifier]. Elsewhere, it uses bundled `webpki-roots`.
+/// On Android, after `init_android_tls()` + `refresh_platform_tls()` are invoked from
+/// `PhaseApplication.onCreate()` JNI initialization, this automatically uses
+/// `AndroidPlatformVerifier` wrapped in [ResilientCertVerifier]. Elsewhere, it uses bundled
+/// `webpki-roots`.
 pub fn shared_tls_config() -> Arc<ClientConfig> {
     let lock = TLS_CONFIG.get_or_init(|| {
         let initial = build_platform_config().unwrap_or_else(build_webpki_config);
@@ -294,8 +296,8 @@ pub fn shared_tls_config() -> Arc<ClientConfig> {
     lock.read().unwrap().clone()
 }
 
-/// Rebuilds the process-wide TLS configuration after Android `rustls_platform_verifier::android::init_with_env`
-/// has been initialized from JNI.
+/// Rebuilds the process-wide TLS configuration after Android `init_android_tls`
+/// has captured the `JavaVM` and `AndroidCertificateVerifier` class reference from JNI.
 pub fn refresh_platform_tls() {
     if let Some(cfg) = build_platform_config() {
         let lock = TLS_CONFIG.get_or_init(|| RwLock::new(cfg.clone()));

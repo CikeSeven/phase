@@ -1,4 +1,4 @@
-//! Android JNI bootstrap for `rustls-platform-verifier` + process-wide `ConnectivityManager`
+//! Android JNI bootstrap for `AndroidCertificateVerifier` + process-wide `ConnectivityManager`
 //! hooks (`onNetworkChanged` & `setSystemProxy`) inside `libphase_core.so`.
 
 #[cfg(target_os = "android")]
@@ -15,11 +15,11 @@ mod android {
     >(
         mut unowned_env: EnvUnowned<'local>,
         _class: JClass<'local>,
-        context: JObject<'local>,
+        _context: JObject<'local>,
     ) {
         unowned_env
             .with_env(|env| -> jni::errors::Result<()> {
-                rustls_platform_verifier::android::init_with_env(env, context)?;
+                phase_net::init_android_tls(env)?;
                 phase_net::refresh_platform_tls();
                 Ok(())
             })

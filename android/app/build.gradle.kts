@@ -4,49 +4,6 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-abstract class RustlsPlatformVerifierVersion :
-    ValueSource<String, RustlsPlatformVerifierVersion.Params> {
-    interface Params : ValueSourceParameters {
-        val lockFile: RegularFileProperty
-    }
-
-    companion object {
-        const val CRATE_NAME = "rustls-platform-verifier-android"
-    }
-
-    override fun obtain(): String {
-        val lines = parameters.lockFile.get().asFile.readLines()
-        val nameIdx = lines.indexOfFirst { it.trim() == "name = \"$CRATE_NAME\"" }
-        val version = if (nameIdx < 0) {
-            null
-        } else {
-            lines.drop(nameIdx + 1)
-                .firstOrNull { it.trimStart().startsWith("version = ") }
-                ?.substringAfter('"', "")
-                ?.substringBefore('"', "")
-                ?.takeIf { it.isNotEmpty() }
-        }
-        return version ?: error("$CRATE_NAME not found in native/phase_core/Cargo.lock")
-    }
-}
-
-val rustlsPlatformVerifierVersion = providers.of(RustlsPlatformVerifierVersion::class.java) {
-    parameters.lockFile.set(layout.projectDirectory.file("../../native/phase_core/Cargo.lock"))
-}
-
-val rustlsPlatformVerifierAar by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-    isTransitive = false
-}
-
-repositories {
-    maven {
-        url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
-        content { includeGroup("org.rustls") }
-    }
-}
-
 android {
     buildFeatures { aidl = true }
     namespace = "app.xiangyue.phase"
@@ -102,18 +59,12 @@ flutter {
 }
 
 dependencies {
-    val rustlsPlatformVerifierCoord =
-        "org.rustls:rustls-platform-verifier:${rustlsPlatformVerifierVersion.get()}"
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.github.topjohnwu.libsu:service:6.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation(rustlsPlatformVerifierCoord)
-    rustlsPlatformVerifierAar(rustlsPlatformVerifierCoord)
     testImplementation("junit:junit:4.13.2")
 }
-
-apply(from = "network_security_config.gradle.kts")
 
 val buildLinuxNative by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir.parentFile)

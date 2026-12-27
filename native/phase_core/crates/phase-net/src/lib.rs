@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "android", test))]
+pub mod android_tls;
 pub mod error;
 pub mod hedging;
 pub mod pipeline;
@@ -15,6 +17,8 @@ pub use pipeline::{cancel_stream, register_stream, run_chat_stream, unregister_s
 pub use pool::{global_pool, HttpRequestSpec, HttpResponseData, PoolStats, TimeoutConfig};
 pub use proto::{ApiProtocol, CompletedPart, PartKind, ProtoEvent};
 pub use proxy::{set_system_proxy, ProxyConfig, ProxyMode};
+#[cfg(target_os = "android")]
+pub use android_tls::init_android_tls;
 pub use tls::refresh_platform_tls;
 pub use usage::{TokenUsageData, UsageField, UsageSource};
 

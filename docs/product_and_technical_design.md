@@ -7,7 +7,7 @@
 - **Flutter / Dart 应用层**：巧月界面、Riverpod 3 状态、Agent 循环、工具编排与 Drift 加密持久化。
 - **Rust 原生核心（`native/phase_core` → `libphase_core.so`）**：通过 `flutter_rust_bridge`（`phase-ffi`）向 Dart 提供统一高性能原语：
   - `phase-doc`：Markdown 块/行内解析、代码语法高亮、Diff 解析、Mermaid/图表 IR 与 SVG 净化（`RustPhaseDocEngine`）；
-  - `phase-net`：基于 `rustls-platform-verifier` 的统一 HTTP/TLS 传输、连接池、代理/对冲与四协议 SSE 流式解析管线、思考标签提取与用量归一化（`PhaseNetClient`）；
+  - `phase-net`：基于 Android 平台 `X509TrustManagerExtensions`（JNI 桥接 + 离线 stapled OCSP 校验）与 `rustls` 的统一 HTTP/TLS 传输、连接池、代理/对冲与四协议 SSE 流式解析管线、思考标签提取与用量归一化（`PhaseNetClient`）；
   - `phase-tools`：本地工作区搜索（`grep` / `find`）、流式 `tar.gz` 解压（Ubuntu rootfs）、PDF/DOCX 文档抽取、行级 Diff 与分词器原语（`PhaseToolsClient`）。
 - **Android 原生宿主（Kotlin / C，`pigeons/` + `android/`）**：无障碍与虚拟屏设备执行、Android Shell（App / Shizuku / Root）通道、内嵌 WebView 浏览器桥接、PRoot / Root chroot 进程监督与交互式 PTY 终端（`libphase_pty.so`），以及 Android SAF `PhaseWorkspaceDocumentsProvider`。
 
