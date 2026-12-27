@@ -87,6 +87,90 @@ void main() {
     );
   });
 
+  test('rasterizeGif 提取多帧 GIF 首帧为 JPEG，含透明通道时转单帧 PNG', () async {
+    // 构造 2 帧不透明 GIF：首帧纯红，第二帧纯蓝，验证只提取首帧。
+    final anim = img.Image(width: 8, height: 8)
+      ..clear(img.ColorRgb8(240, 20, 20));
+    final secondFrame = img.Image(width: 8, height: 8)
+      ..clear(img.ColorRgb8(20, 20, 240));
+    anim.addFrame(secondFrame);
+    final opaqueGif = img.encodeGif(anim);
+
+    final jpegResult = await processor.process(
+      opaqueGif,
+      'image/gif',
+      rasterizeGif: true,
+    );
+    expect(jpegResult.mimeType, 'image/jpeg');
+    final decodedJpeg = img.decodeJpg(Uint8List.fromList(jpegResult.bytes));
+    expect(decodedJpeg, isNotNull);
+    expect(decodedJpeg!.width, 8);
+    expect(decodedJpeg.height, 8);
+    final center = decodedJpeg.getPixel(4, 4);
+    expect(center.r, greaterThan(180));
+    expect(center.b, lessThan(80));
+
+    // 构造带透明索引的 2 帧 GIF：验证只提取首帧转为单帧 PNG 且保留透明像素。
+    final palette = img.PaletteUint8(2, 4)
+      ..setRgba(0, 0, 0, 0, 0)
+      ..setRgba(1, 20, 200, 80, 255);
+    final transparentFrame = img.Image(
+      width: 8,
+      height: 8,
+      numChannels: 1,
+      palette: palette,
+    );
+    for (var y = 0; y < 8; y++) {
+      for (var x = 0; x < 8; x++) {
+        transparentFrame.setPixelIndex(x, y, x >= 4 ? 1 : 0);
+      }
+    }
+    final transparentFrame2 = img.Image(
+      width: 8,
+      height: 8,
+      numChannels: 1,
+      palette: img.PaletteUint8(2, 4)
+        ..setRgba(0, 0, 0, 0, 0)
+        ..setRgba(1, 200, 20, 20, 255),
+    );
+    for (var y = 0; y < 8; y++) {
+      for (var x = 0; x < 8; x++) {
+        transparentFrame2.setPixelIndex(x, y, 1);
+      }
+    }
+    transparentFrame.addFrame(transparentFrame2);
+    final transparentGif = img.encodeGif(transparentFrame);
+
+    final pngResult = await processor.process(
+      transparentGif,
+      'image/gif',
+      rasterizeGif: true,
+    );
+    expect(pngResult.mimeType, 'image/png');
+    final decodedPng = img.decodePng(Uint8List.fromList(pngResult.bytes));
+    expect(decodedPng, isNotNull);
+    expect(decodedPng!.hasAnimation, isFalse);
+    expect(decodedPng.getPixel(1, 1).a, 0);
+    expect(decodedPng.getPixel(6, 6).a, 255);
+    expect(decodedPng.getPixel(6, 6).g, greaterThan(180));
+
+    // 损坏的 GIF 字节（仅含头部无帧）报用户可读失败。
+    final brokenGif = Uint8List.fromList([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
+    ]);
+    expect(
+      () => processor.process(brokenGif, 'image/gif', rasterizeGif: true),
+      throwsA(
+        isA<OperationFailure>().having(
+          (error) => error.userMessage,
+          'userMessage',
+          '无法识别的图片格式',
+        ),
+      ),
+    );
+  });
+
   test('无法解码的内容报用户可读的 OperationFailure 而非未知错误', () async {
     expect(
       () => processor.process([1, 2, 3, 4], 'image/jpeg'),
